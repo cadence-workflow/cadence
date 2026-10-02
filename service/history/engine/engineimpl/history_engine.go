@@ -43,6 +43,7 @@ import (
 	"github.com/uber/cadence/common/reconciliation/invariant"
 	"github.com/uber/cadence/common/types"
 	"github.com/uber/cadence/common/types/mapper/proto"
+	"github.com/uber/cadence/service/history/asyncworkflowqueue"
 	hcommon "github.com/uber/cadence/service/history/common"
 	"github.com/uber/cadence/service/history/config"
 	"github.com/uber/cadence/service/history/decision"
@@ -114,9 +115,11 @@ type historyEngineImpl struct {
 	failoverMarkerNotifier    failover.MarkerNotifier
 	dlqProcessor              taskdlq.Processor
 
+	asyncWorkflowQueueConsumer asyncworkflowqueue.Consumer
+
 	// lifecycleCtx is the parent context for background components owned by this
-	// engine (currently the DLQ processor). It is created in Start and canceled in
-	// Stop, so their lifetime is bounded by the engine's.
+	// engine (the DLQ processor and the async workflow queue consumer). It is created
+	// in Start and canceled in Stop, so their lifetime is bounded by the engine's.
 	lifecycleCtx    context.Context
 	lifecycleCancel context.CancelFunc
 
@@ -155,6 +158,7 @@ func NewEngineWithShardContext(
 	failoverCoordinator failover.Coordinator,
 	queueFactories []queue.Factory,
 	dlqHostLimiter *taskdlq.HostLimiter,
+	asyncWorkflowScheduler asyncworkflowqueue.Scheduler,
 ) engine.Engine {
 	currentClusterName := shard.GetService().GetClusterMetadata().GetCurrentClusterName()
 
@@ -316,6 +320,9 @@ func NewEngineWithShardContext(
 	)
 
 	shard.SetEngine(historyEngImpl)
+
+	// The consumer resolves the engine lazily through the shard, so it must be built after SetEngine.
+	historyEngImpl.asyncWorkflowQueueConsumer = asyncworkflowqueue.NewConsumerFromShard(shard, asyncWorkflowScheduler, config)
 	return historyEngImpl
 }
 
@@ -334,6 +341,9 @@ func (e *historyEngineImpl) Start() {
 	e.lifecycleCtx, e.lifecycleCancel = context.WithCancel(context.Background())
 	if err := e.dlqProcessor.Start(e.lifecycleCtx); err != nil {
 		e.logger.Error("failed to start history task DLQ processor", tag.Error(err))
+	}
+	if err := e.asyncWorkflowQueueConsumer.Start(e.lifecycleCtx); err != nil {
+		e.logger.Error("Failed to start async workflow queue consumer", tag.Error(err))
 	}
 	e.replicationDLQHandler.Start()
 	e.replicationMetricsEmitter.Start()
@@ -359,11 +369,17 @@ func (e *historyEngineImpl) Stop() {
 	e.logger.Info("History engine state changed", tag.LifeCycleStopping)
 	defer e.logger.Info("History engine state changed", tag.LifeCycleStopped)
 
-	for _, processor := range e.queueProcessors {
-		processor.Stop()
-	}
+	// Cancel first so in-flight async workflow queue tasks stop retrying and are left unacked, then stop the
+	// consumer before anything else this engine owns. Background ctx so its final commit is not cut short.
 	if e.lifecycleCancel != nil {
 		e.lifecycleCancel()
+	}
+	if err := e.asyncWorkflowQueueConsumer.Stop(context.Background()); err != nil {
+		e.logger.Error("Failed to stop async workflow queue consumer", tag.Error(err))
+	}
+
+	for _, processor := range e.queueProcessors {
+		processor.Stop()
 	}
 	// TODO(https://github.com/cadence-workflow/cadence/issues/8577): bound this by the
 	// shutdown context passed down by the shard controller once Engine implements

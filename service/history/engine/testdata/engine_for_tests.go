@@ -31,6 +31,7 @@ import (
 	"github.com/uber/cadence/common/clock"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/quotas"
+	"github.com/uber/cadence/service/history/asyncworkflowqueue"
 	"github.com/uber/cadence/service/history/config"
 	"github.com/uber/cadence/service/history/constants"
 	"github.com/uber/cadence/service/history/engine"
@@ -60,12 +61,33 @@ type NewEngineFn func(
 	failoverCoordinator failover.Coordinator,
 	queueFactories []queue.Factory,
 	dlqHostLimiter *taskdlq.HostLimiter,
+	asyncWorkflowScheduler asyncworkflowqueue.Scheduler,
 ) engine.Engine
 
-func NewEngineForTest(t *testing.T, newEngineFn NewEngineFn) *EngineForTest {
+type engineOptions struct {
+	configMutators []func(*config.Config)
+}
+
+// EngineOption customizes NewEngineForTest.
+type EngineOption func(*engineOptions)
+
+// WithConfig mutates the history config before the engine is constructed. Dynamic config functions
+// are captured by value at construction time, so they cannot be swapped afterwards.
+func WithConfig(mutate func(*config.Config)) EngineOption {
+	return func(o *engineOptions) { o.configMutators = append(o.configMutators, mutate) }
+}
+
+func NewEngineForTest(t *testing.T, newEngineFn NewEngineFn, opts ...EngineOption) *EngineForTest {
 	t.Helper()
 	controller := gomock.NewController(t)
 	historyCfg := config.NewForTest()
+	var o engineOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	for _, m := range o.configMutators {
+		m(historyCfg)
+	}
 	shardCtx := shard.NewTestContext(
 		t,
 		controller,
@@ -139,6 +161,15 @@ func NewEngineForTest(t *testing.T, newEngineFn NewEngineFn) *EngineForTest {
 
 	queueFactories := []queue.Factory{timerQueueFactory, transferQueueFactory}
 
+	asyncWorkflowScheduler := asyncworkflowqueue.NewScheduler(
+		shardCtx.GetLogger(),
+		shardCtx.GetMetricsClient(),
+		historyCfg.AsyncWorkflowQueueWorkerCount,
+		historyCfg.AsyncWorkflowQueueSchedulerQueueSize,
+	)
+	asyncWorkflowScheduler.Start()
+	t.Cleanup(asyncWorkflowScheduler.Stop)
+
 	engine := newEngineFn(
 		shardCtx,
 		shardCtx.Resource.VisibilityMgr,
@@ -150,6 +181,7 @@ func NewEngineForTest(t *testing.T, newEngineFn NewEngineFn) *EngineForTest {
 		failoverCoordinator,
 		queueFactories,
 		nil,
+		asyncWorkflowScheduler,
 	)
 
 	shardCtx.SetEngine(engine)

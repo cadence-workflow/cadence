@@ -48,6 +48,7 @@ import (
 	"github.com/uber/cadence/common/quotas/global/rpc"
 	"github.com/uber/cadence/common/types"
 	"github.com/uber/cadence/common/types/mapper/proto"
+	"github.com/uber/cadence/service/history/asyncworkflowqueue"
 	"github.com/uber/cadence/service/history/config"
 	"github.com/uber/cadence/service/history/constants"
 	"github.com/uber/cadence/service/history/engine"
@@ -83,6 +84,7 @@ type (
 		rateLimiter              quotas.Limiter
 		replicationTaskFetchers  replication.TaskFetchers
 		queueTaskProcessor       task.Processor
+		asyncWorkflowScheduler   asyncworkflowqueue.Scheduler
 		failoverCoordinator      failover.Coordinator
 		workflowIDCache          workflowcache.WFCache
 		ratelimitAggregator      algorithm.RequestWeighted
@@ -180,6 +182,13 @@ func (h *handlerImpl) Start() {
 	)
 	h.queueTaskProcessor = task.NewRateLimitedProcessor(taskProcessor, taskRateLimiter)
 	h.queueTaskProcessor.Start()
+	h.asyncWorkflowScheduler = asyncworkflowqueue.NewScheduler(
+		h.GetLogger(),
+		h.GetMetricsClient(),
+		h.config.AsyncWorkflowQueueWorkerCount,
+		h.config.AsyncWorkflowQueueSchedulerQueueSize,
+	)
+	h.asyncWorkflowScheduler.Start()
 
 	h.queueFactories = []queue.Factory{
 		queuev2.NewTransferQueueFactory(
@@ -223,6 +232,8 @@ func (h *handlerImpl) Stop() {
 	}
 	h.replicationTaskFetchers.Stop()
 	h.controller.Stop()
+	// all shard consumers are stopped by the controller; now drain the host-level scheduler
+	h.asyncWorkflowScheduler.Stop()
 	h.queueTaskProcessor.Stop()
 	h.historyEventNotifier.Stop()
 	h.failoverCoordinator.Stop()
@@ -262,6 +273,7 @@ func (h *handlerImpl) CreateEngine(
 		h.failoverCoordinator,
 		h.queueFactories,
 		h.dlqHostLimiter,
+		h.asyncWorkflowScheduler,
 	)
 }
 

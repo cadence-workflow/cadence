@@ -23,7 +23,9 @@ package engineimpl
 
 import (
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 
 	"github.com/uber/cadence/service/history/engine/testdata"
@@ -36,4 +38,15 @@ func TestHistoryEngineStartStop(t *testing.T) {
 
 	eft.Engine.Start()
 	eft.Engine.Stop()
+}
+
+func TestHistoryEngineStartStop_AsyncWorkflowQueueConsumerEnabled(t *testing.T) {
+	t.Cleanup(func() { goleak.VerifyNone(t) })
+
+	h := newAsyncWorkflowQueueHarness(t)
+
+	h.eft.Engine.Start()
+	defer h.eft.Engine.Stop()
+	require.Eventually(t, func() bool { return h.reads.Load() > 0 }, 10*time.Second, 10*time.Millisecond,
+		"enabled consumer must be polling the manager")
 }
