@@ -18,8 +18,8 @@ func NewConsumerFromShard(shard shard.Context, scheduler Scheduler, cfg *config.
 	processor := NewProcessorWrapper(
 		currentCluster,
 		shard.GetActiveClusterManager(),
-		NewActiveProcessor(shard.GetEngine, shard.GetTimeSource(), scope, logger),
-		NewForwardProcessor(shard.GetService().GetClientBean(), scope, logger),
+		NewActiveProcessor(shard.GetEngine, shard.GetTimeSource(), scope),
+		NewForwardProcessor(shard.GetService().GetClientBean(), scope),
 		logger,
 	)
 	return NewConsumer(ConsumerParams{
