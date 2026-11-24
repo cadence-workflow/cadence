@@ -60,7 +60,7 @@ type NewEngineFn func(
 	rawMatchingClient matching.Client,
 	failoverCoordinator failover.Coordinator,
 	queueFactories []queue.Factory,
-	dlqHostLimiter *taskdlq.HostLimiter,
+	dlqHostBudget taskdlq.HostBudget,
 	asyncWorkflowScheduler asyncworkflowqueue.Scheduler,
 ) engine.Engine
 
