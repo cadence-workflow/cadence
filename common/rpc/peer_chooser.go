@@ -52,7 +52,7 @@ type (
 		EnableConnectionRetainingDirectChooser dynamicproperties.BoolPropertyFn
 
 		// DirectPeerChooserReleaseGracePeriod is used by the connection retaining direct peer chooser.
-		// It is how long a peer that left the membership ring is kept before it is released. nil means 0.
+		// It is how long a peer that left the membership ring is kept before it is released. Nil means 0.
 		DirectPeerChooserReleaseGracePeriod dynamicproperties.DurationPropertyFn
 	}
 	PeerChooserFactory interface {
