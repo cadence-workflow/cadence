@@ -799,8 +799,8 @@ func (e *mutableStateBuilder) IsCurrentWorkflowGuaranteed() bool {
 	// 2. stateInDB being completed does not guarantee this workflow being the current workflow
 	// 3. stateInDB being zombie guarantees this workflow not being the current workflow
 	// 4. stateInDB cannot be void, void is only possible when mutable state is just initialized
-	// 5. stateInDB being preparing meaning that this workflow must be the current workflow: an
-	//  import in progress that is not the current workflow is a zombie
+	// 5. stateInDB being preparing meaning that this workflow must be the current workflow, because
+	//  an import in progress that is not the current workflow is a zombie
 
 	switch e.stateInDB {
 	case persistence.WorkflowStateVoid:
@@ -1400,7 +1400,7 @@ func (e *mutableStateBuilder) UpdateWorkflowStateCloseStatus(
 }
 
 // closeWorkflow applies the close event of the workflow. An import in progress, current or a
-// zombie, keeps its state and gets no close tasks: a run never leaves Preparing and comes back,
+// zombie, keeps its state and gets no close tasks. A run never leaves Preparing and comes back,
 // and the import generates the close tasks when it ends.
 func (e *mutableStateBuilder) closeWorkflow(
 	firstEventID int64,

@@ -158,7 +158,7 @@ func (e *WorkflowExecutionInfo) UpdateWorkflowStateCloseStatus(
 
 		case WorkflowStatePreparing:
 			// A zombie import in progress that becomes current again (Revive). This is the only
-			// transition into Preparing: the import code sets Preparing directly.
+			// transition into Preparing. The import code sets Preparing directly.
 			if !e.ImportInProgress {
 				return e.createInvalidStateTransitionErr(e.State, state, closeStatus)
 			}

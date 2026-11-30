@@ -200,8 +200,8 @@ func (r *workflowImpl) SuppressBy(
 		}
 	}
 
-	// an import in progress becomes a zombie on every cluster: its events are written by the import
-	// only, so there is no workflow progress to terminate
+	// an import in progress becomes a zombie on every cluster, because only the import writes its
+	// events, so there is no workflow progress to terminate
 	if r.mutableState.GetExecutionInfo().State == persistence.WorkflowStatePreparing {
 		return TransactionPolicyPassive, r.zombiefyWorkflow()
 	}

@@ -7,9 +7,8 @@ import (
 	"github.com/uber/cadence/common/types"
 )
 
-// IsImportedRun returns true when the start event is the start event of the imported run. A
-// reset run of an imported run copies the start event, but it has a new run ID: the import sets
-// the original execution run ID of the start event to the imported run ID.
+// IsImportedRun returns true when the run is the imported run. A reset run is not an imported run.
+// It copies the start event, but its run ID is not the original execution run ID that the import sets.
 func IsImportedRun(
 	startAttributes *types.WorkflowExecutionStartedEventAttributes,
 	runID string,
@@ -18,9 +17,10 @@ func IsImportedRun(
 		startAttributes.OriginalExecutionRunID == runID
 }
 
-// SetImportInProgress makes the new mutable state of an imported run an import in progress, with
-// the import fields of its start event. The state is set directly: after the start events, the
-// new mutable state is Created or Running, and no transition goes from these states to Preparing.
+// SetImportInProgress marks the mutable state of an imported run as an import in progress, and
+// copies the import fields from the start event. The state builder cannot mark it, because the end
+// of an import is not an event. An import in progress and a finished import have the same history.
+// The caller marks the run when it creates the imported run.
 func SetImportInProgress(
 	mutableState MutableState,
 	startAttributes *types.WorkflowExecutionStartedEventAttributes,
@@ -33,8 +33,8 @@ func SetImportInProgress(
 }
 
 // IsRunningOrImporting returns true when the workflow is running or is an import in progress.
-// Conflict resolution handles an import in progress like a running workflow: it is the current
-// run of its workflow ID, and its history is not complete.
+// Conflict resolution handles an import in progress like a running workflow, because it is the
+// current run of its workflow ID and its history is not complete.
 func IsRunningOrImporting(mutableState MutableState) bool {
 	return mutableState.IsWorkflowExecutionRunning() ||
 		mutableState.GetExecutionInfo().State == persistence.WorkflowStatePreparing

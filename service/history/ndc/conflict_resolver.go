@@ -193,7 +193,7 @@ func (r *conflictResolverImpl) rebuild(
 	// The replay does not set the import fields or the import state (Preparing or Zombie), and the
 	// rebuild refreshes tasks from the replayed state, which is Running or Completed. An import in
 	// progress has no tasks until the import ends, so the refreshed tasks are removed. The close
-	// status comes from the replay: the new current branch may not have the close event.
+	// status comes from the replay, because the new current branch may not have the close event.
 	if executionInfo.ImportInProgress {
 		rebuildMutableState.DeleteTransferTasks()
 		rebuildMutableState.DeleteTimerTasks()
