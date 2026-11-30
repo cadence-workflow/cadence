@@ -122,8 +122,8 @@ func (s *WorkflowIDRateLimitIntegrationSuite) TestWorkflowIDSpecificRateLimits()
 	ctx, cancel := createContext()
 	defer cancel()
 
-	// History's rate limiter runs on the cluster's mocked time source, so time only moves when the test advances it.
-	// The ratelimit is 5 per second with a burst of 5, so the first 5 starts are allowed and the next 5 are limited.
+	// The ratelimit is 5 per second with a burst of 5, so we should be able to start 5 workflows without any error.
+	// Exact refill/TTL timing is covered by synctest unit tests in workflowcache/quotas.
 	for i := 0; i < 5; i++ {
 		_, err := s.Engine.StartWorkflowExecution(ctx, request)
 		assert.NoError(s.T(), err)
