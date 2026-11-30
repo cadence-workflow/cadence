@@ -58,6 +58,7 @@ type Client interface {
 	RecordActivityTaskHeartbeat(context.Context, *types.HistoryRecordActivityTaskHeartbeatRequest, ...yarpc.CallOption) (*types.RecordActivityTaskHeartbeatResponse, error)
 	RecordActivityTaskStarted(context.Context, *types.RecordActivityTaskStartedRequest, ...yarpc.CallOption) (*types.RecordActivityTaskStartedResponse, error)
 	RecordChildExecutionCompleted(context.Context, *types.RecordChildExecutionCompletedRequest, ...yarpc.CallOption) error
+	RecordSemaphoreAcquired(context.Context, *types.RecordSemaphoreAcquiredRequest, ...yarpc.CallOption) (*types.RecordSemaphoreAcquiredResponse, error)
 	RecordDecisionTaskStarted(context.Context, *types.RecordDecisionTaskStartedRequest, ...yarpc.CallOption) (*types.RecordDecisionTaskStartedResponse, error)
 	RefreshWorkflowTasks(context.Context, *types.HistoryRefreshWorkflowTasksRequest, ...yarpc.CallOption) error
 	RemoveSignalMutableState(context.Context, *types.RemoveSignalMutableStateRequest, ...yarpc.CallOption) error
@@ -89,4 +90,8 @@ type Client interface {
 	// and unlike most endpoints this will NOT be forwarded to a new peer if the ring membership changes.
 	// To correctly forward keys to the new hosts, they must be re-sharded to find their new hosts.
 	RatelimitUpdate(ctx context.Context, request *types.RatelimitUpdateRequest, opts ...yarpc.CallOption) (*types.RatelimitUpdateResponse, error)
+
+	// EnqueueAsyncWorkflowMessage queues one accepted async workflow request on the history shard that owns
+	// request.WorkflowID. Routed by request.ShardID. gRPC only.
+	EnqueueAsyncWorkflowMessage(context.Context, *types.EnqueueAsyncWorkflowMessageRequest, ...yarpc.CallOption) (*types.EnqueueAsyncWorkflowMessageResponse, error)
 }

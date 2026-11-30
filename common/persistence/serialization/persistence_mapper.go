@@ -64,6 +64,7 @@ func ToInternalWorkflowExecutionInfo(info *WorkflowExecutionInfo) *persistence.I
 		HasRetryPolicy:                     info.GetHasRetryPolicy(),
 		InitialInterval:                    info.GetRetryInitialInterval(),
 		BackoffCoefficient:                 info.GetRetryBackoffCoefficient(),
+		JitterCoefficient:                  info.GetRetryJitterCoefficient(),
 		MaximumInterval:                    info.GetRetryMaximumInterval(),
 		ExpirationTime:                     info.GetRetryExpirationTimestamp(),
 		MaximumAttempts:                    info.GetRetryMaximumAttempts(),
@@ -78,6 +79,9 @@ func ToInternalWorkflowExecutionInfo(info *WorkflowExecutionInfo) *persistence.I
 		PartitionConfig:                    info.PartitionConfig,
 		IsCron:                             info.IsCron,
 		CronOverlapPolicy:                  types.CronOverlapPolicy(info.GetCronOverlapPolicy()),
+		ImportSourceExecution:              info.GetImportSourceExecution(),
+		ImportTimestamp:                    info.GetImportTimestamp(),
+		ImportInProgress:                   info.GetImportInProgress(),
 	}
 	if info.ParentDomainID != nil {
 		result.ParentDomainID = info.ParentDomainID.String()
@@ -151,6 +155,7 @@ func FromInternalWorkflowExecutionInfo(executionInfo *persistence.InternalWorkfl
 		RetryAttempt:                         int64(executionInfo.Attempt),
 		RetryInitialInterval:                 executionInfo.InitialInterval,
 		RetryBackoffCoefficient:              executionInfo.BackoffCoefficient,
+		RetryJitterCoefficient:               executionInfo.JitterCoefficient,
 		RetryMaximumInterval:                 executionInfo.MaximumInterval,
 		RetryMaximumAttempts:                 executionInfo.MaximumAttempts,
 		RetryExpiration:                      executionInfo.ExpirationInterval,
@@ -171,6 +176,9 @@ func FromInternalWorkflowExecutionInfo(executionInfo *persistence.InternalWorkfl
 		CronOverlapPolicy:                    executionInfo.CronOverlapPolicy,
 		ActiveClusterSelectionPolicy:         executionInfo.ActiveClusterSelectionPolicy.GetData(),
 		ActiveClusterSelectionPolicyEncoding: string(executionInfo.ActiveClusterSelectionPolicy.GetEncoding()),
+		ImportSourceExecution:                executionInfo.ImportSourceExecution,
+		ImportTimestamp:                      executionInfo.ImportTimestamp,
+		ImportInProgress:                     executionInfo.ImportInProgress,
 	}
 
 	if executionInfo.CompletionEvent != nil {

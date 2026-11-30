@@ -376,6 +376,7 @@ type (
 	* current_workflow: partition key(shardID), range key(domainID, workflowID), query condition column(currentRunID, lastWriteVersion, state)
 	* workflow_execution: partition key(shardID), range key(domainID, workflowID, runID), query condition column(nextEventID)
 	* transfer_task: partition key(shardID), range key(taskID)
+	* visibility_task: partition key(shardID), range key(taskID)
 	* replication_task: partition key(shardID), range key(taskID)
 	* cross_cluster_task: partition key(shardID), range key(clusterName, taskID)
 	* timer_task: partition key(shardID), range key(visibilityTimestamp)
@@ -473,6 +474,14 @@ type (
 		DeleteTransferTask(ctx context.Context, shardID int, keys []persistence.HistoryTaskKey) error
 		// delete a range of transfer tasks
 		RangeDeleteTransferTasks(ctx context.Context, shardID int, inclusiveBeginTaskID, exclusiveEndTaskID int64) error
+
+		// visibility_task table
+		// within a shard, paging through visibility tasks order by taskID(ASC), filtered by minTaskID(inclusive) and maxTaskID(exclusive)
+		SelectVisibilityTasksOrderByTaskID(ctx context.Context, shardID, pageSize int, pageToken []byte, inclusiveMinTaskID, exclusiveMaxTaskID int64) ([]*HistoryMigrationTask, []byte, error)
+		// delete one or more visibility tasks; multi-task calls are batched into a single LoggedBatch
+		DeleteVisibilityTask(ctx context.Context, shardID int, keys []persistence.HistoryTaskKey) error
+		// delete a range of visibility tasks
+		RangeDeleteVisibilityTasks(ctx context.Context, shardID int, inclusiveBeginTaskID, exclusiveEndTaskID int64) error
 
 		// timer_task table
 		// within a shard, paging through timer tasks order by taskID(ASC), filtered by visibilityTimestamp
@@ -580,18 +589,18 @@ type (
 	* semaphore_tokens: partition key(domainID, semaphoreName, bucket), range key(type, tokenID, ownerID)
 	 */
 	SemaphoreTokenCRUD interface {
-		// InsertSemaphoreTokens seeds a bucket with free token rows for the given
-		// rows' TokenIDs. It is conflict-avoiding (INSERT ... IF NOT EXISTS), so
-		// re-seeding never clobbers an already-held slot.
-		InsertSemaphoreTokens(ctx context.Context, rows []*SemaphoreOwnershipRow) error
-
-		// GrantSemaphoreToken claims a slot for an owner via a conditional batch:
-		// it sets the token row's holder only if the slot is currently free, and
-		// inserts the matching owner (reverse-index) row (IF NOT EXISTS) in the
-		// same atomic batch. The returned SemaphoreGrantResult reports whether the
-		// batch applied and, when it did not, whether this owner already holds a
-		// token (for reuse) versus the slot being taken. A not-applied batch is not
-		// an error.
+		// GrantSemaphoreToken gives a token to an owner with one atomic write that:
+		//   - sets the token row's holder to the owner, only if the token is free or has no row yet
+		//     (a token's first grant creates its row)
+		//   - adds the owner row, only if the owner holds no token yet
+		//
+		// A refused grant is not an error. The returned Outcome is one of:
+		//   - SemaphoreGrantApplied: the owner now holds the token
+		//   - SemaphoreGrantAlreadyHeld: the owner already holds a token, named by HeldToken
+		//   - SemaphoreGrantSlotTaken: another owner holds the token
+		//
+		// The caller must pass a token id the bucket owns. A missing row is created, not refused,
+		// so a token id outside the bucket's range is not caught here.
 		GrantSemaphoreToken(ctx context.Context, row *SemaphoreOwnershipRow) (SemaphoreGrantResult, error)
 
 		// ReleaseSemaphoreToken frees a slot via a guarded batch: it clears the

@@ -251,6 +251,7 @@ func TestWorkflowExecutionInfo(t *testing.T) {
 		RetryMaximumAttempts:               int32(rand.Intn(1000)),
 		RetryExpiration:                    time.Minute * time.Duration(rand.Intn(10)),
 		RetryBackoffCoefficient:            rand.Float64() * 1000,
+		RetryJitterCoefficient:             rand.Float64(),
 		RetryExpirationTimestamp:           time.UnixMilli(1752018142825),
 		RetryNonRetryableErrors:            []string{"RetryNonRetryableErrors"},
 		HasRetryPolicy:                     true,
@@ -274,11 +275,28 @@ func TestWorkflowExecutionInfo(t *testing.T) {
 		Checksum:                           []byte("Checksum"),
 		ChecksumEncoding:                   "ChecksumEncoding",
 		IsCron:                             true,
+		ImportSourceExecution:              &types.WorkflowExecution{WorkflowID: "ImportSourceWorkflowID", RunID: uuid.New()},
+		ImportTimestamp:                    time.UnixMilli(1752018142826),
+		ImportInProgress:                   true,
 	}
 	actual := workflowExecutionInfoFromThrift(workflowExecutionInfoToThrift(expected))
 	assert.Equal(t, expected, actual)
 	assert.Nil(t, workflowExecutionInfoFromThrift(nil))
 	assert.Nil(t, workflowExecutionInfoToThrift(nil))
+}
+
+func TestWorkflowExecutionInfo_NoImportFields(t *testing.T) {
+	// A run that is not imported writes no import fields, the same as a blob written before
+	// the fields were added.
+	thriftVersion := workflowExecutionInfoToThrift(&WorkflowExecutionInfo{})
+	assert.Nil(t, thriftVersion.ImportSourceExecution)
+	assert.Nil(t, thriftVersion.ImportTimestampNanos)
+	assert.Nil(t, thriftVersion.ImportInProgress)
+
+	actual := workflowExecutionInfoFromThrift(thriftVersion)
+	assert.Nil(t, actual.ImportSourceExecution)
+	assert.True(t, actual.ImportTimestamp.IsZero())
+	assert.False(t, actual.ImportInProgress)
 }
 
 func TestWorkflowExecutionInfo_NoTaskListKind(t *testing.T) {
@@ -325,6 +343,7 @@ func TestWorkflowExecutionInfo_NoTaskListKind(t *testing.T) {
 		RetryMaximumAttempts:               int32(rand.Intn(1000)),
 		RetryExpiration:                    time.Minute * time.Duration(rand.Intn(10)),
 		RetryBackoffCoefficient:            rand.Float64() * 1000,
+		RetryJitterCoefficient:             rand.Float64(),
 		RetryExpirationTimestamp:           time.UnixMilli(1752018142825),
 		RetryNonRetryableErrors:            []string{"RetryNonRetryableErrors"},
 		HasRetryPolicy:                     true,
@@ -386,6 +405,7 @@ func TestActivityInfo(t *testing.T) {
 		RetryMaximumAttempts:          int32(rand.Intn(1000)),
 		RetryExpirationTimestamp:      time.Time{},
 		RetryBackoffCoefficient:       rand.Float64() * 1000,
+		RetryJitterCoefficient:        rand.Float64(),
 		RetryNonRetryableErrors:       []string{"RetryNonRetryableErrors"},
 		RetryLastFailureReason:        "RetryLastFailureReason",
 		RetryLastWorkerIdentity:       "RetryLastWorkerIdentity",

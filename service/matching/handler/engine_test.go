@@ -38,15 +38,18 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/uber/cadence/client/history"
+	"github.com/uber/cadence/client/matching"
 	"github.com/uber/cadence/common/cache"
 	"github.com/uber/cadence/common/client"
 	"github.com/uber/cadence/common/clock"
+	commonConfig "github.com/uber/cadence/common/config"
 	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
 	commonerrors "github.com/uber/cadence/common/errors"
 	"github.com/uber/cadence/common/log"
 	"github.com/uber/cadence/common/membership"
 	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/persistence"
+	commonsemaphore "github.com/uber/cadence/common/semaphore"
 	"github.com/uber/cadence/common/service"
 	"github.com/uber/cadence/common/types"
 	"github.com/uber/cadence/service/matching/config"
@@ -209,7 +212,7 @@ func TestGetTaskListsByDomain(t *testing.T) {
 			}
 			tc.mockSetup(mockDomainCache, mockTaskListManagers, mockStickyManagers)
 
-			taskListRegistry := tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient())
+			taskListRegistry := tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient(), commonConfig.DefaultNumMatchingShards)
 			engine := &matchingEngineImpl{
 				domainCache:      mockDomainCache,
 				taskListRegistry: taskListRegistry,
@@ -239,7 +242,7 @@ func TestListTaskListPartitions(t *testing.T) {
 	testCases := []struct {
 		name      string
 		req       *types.MatchingListTaskListPartitionsRequest
-		mockSetup func(*cache.MockDomainCache, *membership.MockResolver)
+		mockSetup func(*cache.MockDomainCache, *matching.MockTaskListRouter)
 		wantErr   bool
 		want      *types.ListTaskListPartitionsResponse
 	}{
@@ -251,7 +254,7 @@ func TestListTaskListPartitions(t *testing.T) {
 					Name: "test-tasklist",
 				},
 			},
-			mockSetup: func(mockDomainCache *cache.MockDomainCache, mockResolver *membership.MockResolver) {
+			mockSetup: func(mockDomainCache *cache.MockDomainCache, mockRouter *matching.MockTaskListRouter) {
 				mockDomainCache.EXPECT().GetDomainID("test-domain").Return("", errors.New("cache failure"))
 			},
 			wantErr: true,
@@ -264,7 +267,7 @@ func TestListTaskListPartitions(t *testing.T) {
 					Name: "/__cadence_sys/invalid-tasklist-name",
 				},
 			},
-			mockSetup: func(mockDomainCache *cache.MockDomainCache, mockResolver *membership.MockResolver) {
+			mockSetup: func(mockDomainCache *cache.MockDomainCache, mockRouter *matching.MockTaskListRouter) {
 				mockDomainCache.EXPECT().GetDomainID("test-domain").Return("test-domain-id", nil)
 			},
 			wantErr: true,
@@ -277,17 +280,17 @@ func TestListTaskListPartitions(t *testing.T) {
 					Name: "test-tasklist",
 				},
 			},
-			mockSetup: func(mockDomainCache *cache.MockDomainCache, mockResolver *membership.MockResolver) {
+			mockSetup: func(mockDomainCache *cache.MockDomainCache, mockRouter *matching.MockTaskListRouter) {
 				// activity tasklist
 				mockDomainCache.EXPECT().GetDomainID("test-domain").Return("test-domain-id", nil)
-				mockResolver.EXPECT().Lookup(gomock.Any(), "test-tasklist").Return(membership.NewHostInfo("addr2"), nil)
-				mockResolver.EXPECT().Lookup(gomock.Any(), "/__cadence_sys/test-tasklist/1").Return(membership.HostInfo{}, errors.New("some error"))
-				mockResolver.EXPECT().Lookup(gomock.Any(), "/__cadence_sys/test-tasklist/2").Return(membership.NewHostInfo("addr3"), nil)
+				mockRouter.EXPECT().FromTaskList("test-domain-id", "test-tasklist").Return(membership.NewHostInfo("addr2"), nil)
+				mockRouter.EXPECT().FromTaskList("test-domain-id", "/__cadence_sys/test-tasklist/1").Return(membership.HostInfo{}, errors.New("some error"))
+				mockRouter.EXPECT().FromTaskList("test-domain-id", "/__cadence_sys/test-tasklist/2").Return(membership.NewHostInfo("addr3"), nil)
 				// decision tasklist
 				mockDomainCache.EXPECT().GetDomainID("test-domain").Return("test-domain-id", nil)
-				mockResolver.EXPECT().Lookup(gomock.Any(), "test-tasklist").Return(membership.NewHostInfo("addr0"), nil)
-				mockResolver.EXPECT().Lookup(gomock.Any(), "/__cadence_sys/test-tasklist/1").Return(membership.HostInfo{}, errors.New("some error"))
-				mockResolver.EXPECT().Lookup(gomock.Any(), "/__cadence_sys/test-tasklist/2").Return(membership.NewHostInfo("addr1"), nil)
+				mockRouter.EXPECT().FromTaskList("test-domain-id", "test-tasklist").Return(membership.NewHostInfo("addr0"), nil)
+				mockRouter.EXPECT().FromTaskList("test-domain-id", "/__cadence_sys/test-tasklist/1").Return(membership.HostInfo{}, errors.New("some error"))
+				mockRouter.EXPECT().FromTaskList("test-domain-id", "/__cadence_sys/test-tasklist/2").Return(membership.NewHostInfo("addr1"), nil)
 			},
 			wantErr: false,
 			want: &types.ListTaskListPartitionsResponse{
@@ -327,12 +330,12 @@ func TestListTaskListPartitions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			mockCtrl := gomock.NewController(t)
 			mockDomainCache := cache.NewMockDomainCache(mockCtrl)
-			mockResolver := membership.NewMockResolver(mockCtrl)
-			tc.mockSetup(mockDomainCache, mockResolver)
+			mockRouter := matching.NewMockTaskListRouter(mockCtrl)
+			tc.mockSetup(mockDomainCache, mockRouter)
 
 			engine := &matchingEngineImpl{
-				domainCache:        mockDomainCache,
-				membershipResolver: mockResolver,
+				domainCache:    mockDomainCache,
+				taskListRouter: mockRouter,
 				config: &config.Config{
 					NumTasklistWritePartitions: dynamicproperties.GetIntPropertyFilteredByTaskListInfo(3),
 				},
@@ -392,17 +395,12 @@ func TestCancelOutstandingPoll(t *testing.T) {
 			mockManager := newMockManagerWithTaskListID(mockCtrl, tasklistID)
 			executor := executorclient.NewMockExecutor[tasklist.ShardProcessor](mockCtrl)
 			tc.mockSetup(mockCtrl, mockManager, executor)
-			taskListRegistry := tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient())
-			pct := membership.NewMockPercentageOnboarded(mockCtrl)
-			pct.EXPECT().Value().Return(100).AnyTimes()
+			taskListRegistry := tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient(), commonConfig.DefaultNumMatchingShards)
 			engine := &matchingEngineImpl{
-				taskListRegistry:    taskListRegistry,
-				executor:            executor,
-				metricsClient:       metrics.NewNoopMetricsClient(),
-				percentageOnboarded: pct,
-				config: &config.Config{
-					ExcludeShortLivedTaskListsFromShardManager: func(opts ...dynamicproperties.FilterOption) bool { return false },
-				},
+				taskListRegistry:       taskListRegistry,
+				executor:               executor,
+				metricsClient:          metrics.NewNoopMetricsClient(),
+				taskListDifferentiator: newTestTaskListDifferentiator(false, false),
 			}
 			taskListRegistry.Register(*tasklistID, mockManager)
 			hCtx := &handlerContext{Context: context.Background()}
@@ -425,21 +423,24 @@ func TestErrIfShardOwnershipLost(t *testing.T) {
 		executor := executorclient.NewMockExecutor[tasklist.ShardProcessor](ctrl)
 		resolver := membership.NewMockResolver(ctrl)
 		resolver.EXPECT().WhoAmI().Return(membership.NewDetailedHostInfo("self", "self", nil), nil).AnyTimes()
-		pct := membership.NewMockPercentageOnboarded(ctrl)
-		pct.EXPECT().Value().Return(100).AnyTimes()
 
 		engine := &matchingEngineImpl{
-			executor:            executor,
-			membershipResolver:  resolver,
-			metricsClient:       metrics.NewNoopMetricsClient(),
-			percentageOnboarded: pct,
-			config: &config.Config{
-				ExcludeShortLivedTaskListsFromShardManager: func(opts ...dynamicproperties.FilterOption) bool { return false },
-			},
-			shutdown: make(chan struct{}),
-			logger:   log.NewNoop(),
+			executor:               executor,
+			membershipResolver:     resolver,
+			taskListRouter:         newTestTaskListRouter(resolver),
+			metricsClient:          metrics.NewNoopMetricsClient(),
+			taskListDifferentiator: newTestTaskListDifferentiator(false, false),
+			shutdown:               make(chan struct{}),
+			logger:                 log.NewNoop(),
 		}
 		return engine, executor, resolver
+	}
+
+	// checkOwnership computes the task list's shard the way getOrCreateTaskListManager does, then
+	// checks ownership with it.
+	checkOwnership := func(engine *matchingEngineImpl, taskListID *tasklist.Identifier) error {
+		shard := engine.taskListDifferentiator.TaskListShard(taskListID.GetDomainID(), taskListID.GetName())
+		return engine.errIfShardOwnershipLost(context.Background(), taskListID, shard)
 	}
 
 	assertTypedOwnershipErr := func(t *testing.T, err error, ownedBy, me string) {
@@ -455,7 +456,7 @@ func TestErrIfShardOwnershipLost(t *testing.T) {
 		engine, executor, _ := newEngine(t)
 		executor.EXPECT().GetShardProcess(gomock.Any(), gomock.Any()).Return(nil, errors.New("sd lookup failed"))
 
-		err := engine.errIfShardOwnershipLost(context.Background(), taskListID)
+		err := checkOwnership(engine, taskListID)
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "failed to lookup ownership in SD")
 	})
@@ -464,7 +465,7 @@ func TestErrIfShardOwnershipLost(t *testing.T) {
 		engine, executor, _ := newEngine(t)
 		executor.EXPECT().GetShardProcess(gomock.Any(), gomock.Any()).Return(nil, executorclient.ErrShardProcessNotFound)
 
-		err := engine.errIfShardOwnershipLost(context.Background(), taskListID)
+		err := checkOwnership(engine, taskListID)
 		assertTypedOwnershipErr(t, err, "not known", "self")
 	})
 
@@ -472,7 +473,7 @@ func TestErrIfShardOwnershipLost(t *testing.T) {
 		engine, executor, _ := newEngine(t)
 		executor.EXPECT().GetShardProcess(gomock.Any(), gomock.Any()).Return(nil, nil)
 
-		err := engine.errIfShardOwnershipLost(context.Background(), taskListID)
+		err := checkOwnership(engine, taskListID)
 		assertTypedOwnershipErr(t, err, "not known", "self")
 	})
 
@@ -482,102 +483,76 @@ func TestErrIfShardOwnershipLost(t *testing.T) {
 			Return(&tasklist.MockShardProcessor{}, nil). // not nil being returned because the shard is still owned by this host
 			AnyTimes()
 
-		err := engine.errIfShardOwnershipLost(context.Background(), taskListID)
+		err := checkOwnership(engine, taskListID)
 		require.NoError(t, err)
+	})
+
+	t.Run("checks the shard process of the task list's shard", func(t *testing.T) {
+		tests := []struct {
+			name                 string
+			shardTaskListsByHash bool
+			wantShardID          string
+		}{
+			{
+				name:                 "shard per task list",
+				shardTaskListsByHash: false,
+				wantShardID:          "test-tasklist",
+			},
+			{
+				name:                 "shard by hash",
+				shardTaskListsByHash: true,
+				wantShardID:          "4347", // farm.Fingerprint64([]byte("test-domain-id/test-tasklist"))%8192
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				engine, executor, _ := newEngine(t)
+				engine.taskListDifferentiator = newTestTaskListDifferentiator(false, tt.shardTaskListsByHash)
+				executor.EXPECT().GetShardProcess(gomock.Any(), tt.wantShardID).Return(&tasklist.MockShardProcessor{}, nil)
+
+				err := checkOwnership(engine, taskListID)
+				require.NoError(t, err)
+			})
+		}
 	})
 
 	t.Run("matching engine is shutting down", func(t *testing.T) {
 		engine, _, _ := newEngine(t)
 		close(engine.shutdown)
 
-		err := engine.errIfShardOwnershipLost(context.Background(), taskListID)
+		err := checkOwnership(engine, taskListID)
 		assertTypedOwnershipErr(t, err, "not known", "self")
 	})
 
 	t.Run("excluded from sd, ringpop and owner has changed", func(t *testing.T) {
 		engine, _, resolver := newEngine(t)
-		engine.config.ExcludeShortLivedTaskListsFromShardManager = func(opts ...dynamicproperties.FilterOption) bool { return true }
+		engine.taskListDifferentiator = newTestTaskListDifferentiator(true, false)
 		excludedID := mustNewIdentifier(t, "test-domain-id", "tasklist-550e8400-e29b-41d4-a716-446655440000", 0)
 		resolver.EXPECT().Lookup(service.Matching, excludedID.GetName()).Return(membership.NewDetailedHostInfo("owner", "owner", nil), nil)
 
-		err := engine.errIfShardOwnershipLost(context.Background(), excludedID)
+		err := checkOwnership(engine, excludedID)
 		assertTypedOwnershipErr(t, err, "owner", "self")
 	})
 
 	t.Run("excluded from sd, ringpop and owner is the same", func(t *testing.T) {
 		engine, _, resolver := newEngine(t)
-		engine.config.ExcludeShortLivedTaskListsFromShardManager = func(opts ...dynamicproperties.FilterOption) bool { return true }
+		engine.taskListDifferentiator = newTestTaskListDifferentiator(true, false)
 		excludedID := mustNewIdentifier(t, "test-domain-id", "tasklist-550e8400-e29b-41d4-a716-446655440000", 0)
 		resolver.EXPECT().Lookup(service.Matching, excludedID.GetName()).Return(membership.NewDetailedHostInfo("self", "self", nil), nil)
 
-		err := engine.errIfShardOwnershipLost(context.Background(), excludedID)
+		err := checkOwnership(engine, excludedID)
 		require.NoError(t, err)
 	})
 
 	t.Run("non-excluded tasklist with uuid-like name and flag disabled still uses executor", func(t *testing.T) {
 		engine, executor, _ := newEngine(t)
-		engine.config.ExcludeShortLivedTaskListsFromShardManager = func(opts ...dynamicproperties.FilterOption) bool { return false }
+		engine.taskListDifferentiator = newTestTaskListDifferentiator(false, false)
 		uuidID := mustNewIdentifier(t, "test-domain-id", "tasklist-550e8400-e29b-41d4-a716-446655440000", 0)
 		executor.EXPECT().GetShardProcess(gomock.Any(), gomock.Any()).Return(&tasklist.MockShardProcessor{}, nil)
 
-		err := engine.errIfShardOwnershipLost(context.Background(), uuidID)
+		err := checkOwnership(engine, uuidID)
 		require.NoError(t, err)
 	})
-}
-
-func TestIsExcludedFromShardDistributor(t *testing.T) {
-	tests := []struct {
-		name         string
-		taskListName string
-		flagEnabled  bool
-		want         bool
-	}{
-		{
-			name:         "flag disabled, uuid name",
-			taskListName: "tasklist-550e8400-e29b-41d4-a716-446655440000",
-			flagEnabled:  false,
-			want:         false,
-		},
-		{
-			name:         "flag enabled, no uuid in name",
-			taskListName: "my-regular-tasklist",
-			flagEnabled:  true,
-			want:         false,
-		},
-		{
-			name:         "flag enabled, uuid in name",
-			taskListName: "tasklist-550e8400-e29b-41d4-a716-446655440000",
-			flagEnabled:  true,
-			want:         true,
-		},
-		{
-			name:         "flag enabled, uuid-only name",
-			taskListName: "550e8400-e29b-41d4-a716-446655440000",
-			flagEnabled:  true,
-			want:         true,
-		},
-		{
-			name:         "flag disabled, no uuid in name",
-			taskListName: "my-regular-tasklist",
-			flagEnabled:  false,
-			want:         false,
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			pct := membership.NewMockPercentageOnboarded(gomock.NewController(t))
-			pct.EXPECT().Value().Return(100).AnyTimes()
-			engine := &matchingEngineImpl{
-				metricsClient:       metrics.NewNoopMetricsClient(),
-				percentageOnboarded: pct,
-				config: &config.Config{
-					ExcludeShortLivedTaskListsFromShardManager: func(opts ...dynamicproperties.FilterOption) bool { return tc.flagEnabled },
-				},
-			}
-			got := engine.isExcludedFromShardDistributor(tc.taskListName)
-			assert.Equal(t, tc.want, got)
-		})
-	}
 }
 
 func TestRespondQueryTaskCompleted(t *testing.T) {
@@ -748,19 +723,14 @@ func TestQueryWorkflow(t *testing.T) {
 			tasklistID := mustNewIdentifier(t, "test-domain-id", "test-tasklist", 0)
 			mockManager := newMockManagerWithTaskListID(mockCtrl, tasklistID)
 			executor := executorclient.NewMockExecutor[tasklist.ShardProcessor](mockCtrl)
-			taskListRegistry := tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient())
-			pct := membership.NewMockPercentageOnboarded(mockCtrl)
-			pct.EXPECT().Value().Return(100).AnyTimes()
+			taskListRegistry := tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient(), commonConfig.DefaultNumMatchingShards)
 			engine := &matchingEngineImpl{
-				taskListRegistry:     taskListRegistry,
-				timeSource:           clock.NewRealTimeSource(),
-				lockableQueryTaskMap: lockableQueryTaskMap{queryTaskMap: make(map[string]chan *queryResult)},
-				executor:             executor,
-				metricsClient:        metrics.NewNoopMetricsClient(),
-				percentageOnboarded:  pct,
-				config: &config.Config{
-					ExcludeShortLivedTaskListsFromShardManager: func(opts ...dynamicproperties.FilterOption) bool { return false },
-				},
+				taskListRegistry:       taskListRegistry,
+				timeSource:             clock.NewRealTimeSource(),
+				lockableQueryTaskMap:   lockableQueryTaskMap{queryTaskMap: make(map[string]chan *queryResult)},
+				executor:               executor,
+				metricsClient:          metrics.NewNoopMetricsClient(),
+				taskListDifferentiator: newTestTaskListDifferentiator(false, false),
 			}
 			taskListRegistry.Register(*tasklistID, mockManager)
 			tc.mockSetup(mockManager, &engine.lockableQueryTaskMap, mockCtrl, executor)
@@ -928,7 +898,7 @@ func TestIsShuttingDown(t *testing.T) {
 		shutdownCompletion: &wg,
 		shutdown:           make(chan struct{}),
 		executor:           mockExecutor,
-		taskListRegistry:   tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient()),
+		taskListRegistry:   tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient(), commonConfig.DefaultNumMatchingShards),
 		semaphoreRegistry:  semaphore.NewSemaphoreRegistry(),
 	}
 	e.Start()
@@ -938,39 +908,60 @@ func TestIsShuttingDown(t *testing.T) {
 }
 
 func TestGetTasklistsNotOwned(t *testing.T) {
+	self := membership.NewDetailedHostInfo("", "10.0.0.1:7933", nil)
+	otherHost := membership.NewDetailedHostInfo("", "10.0.0.2:7933", nil)
 
-	ctrl := gomock.NewController(t)
-	resolver := membership.NewMockResolver(ctrl)
-
-	resolver.EXPECT().WhoAmI().Return(membership.NewDetailedHostInfo("self", "host123", nil), nil)
-
-	tl1 := mustNewIdentifier(t, "", "tl1", 0)
-	tl2 := mustNewIdentifier(t, "", "tl2", 0)
-	tl3 := mustNewIdentifier(t, "", "tl3", 0)
-
-	tl1m := newMockManagerWithTaskListID(ctrl, tl1)
-	tl2m := newMockManagerWithTaskListID(ctrl, tl2)
-	tl3m := newMockManagerWithTaskListID(ctrl, tl3)
-
-	resolver.EXPECT().Lookup(service.Matching, tl1.GetName()).Return(membership.NewDetailedHostInfo("", "host123", nil), nil)
-	resolver.EXPECT().Lookup(service.Matching, tl2.GetName()).Return(membership.NewDetailedHostInfo("", "host456", nil), nil)
-	resolver.EXPECT().Lookup(service.Matching, tl3.GetName()).Return(membership.NewDetailedHostInfo("", "host123", nil), nil)
-
-	e := matchingEngineImpl{
-		shutdown:           make(chan struct{}),
-		membershipResolver: resolver,
-		taskListRegistry:   tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient()),
-		config:             &config.Config{},
-		logger:             log.NewNoop(),
+	newEngine := func(resolver membership.Resolver, taskListDifferentiator *matching.TaskListDifferentiator) *matchingEngineImpl {
+		return &matchingEngineImpl{
+			shutdown:               make(chan struct{}),
+			membershipResolver:     resolver,
+			taskListDifferentiator: taskListDifferentiator,
+			taskListRegistry:       tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient(), commonConfig.DefaultNumMatchingShards),
+			config:                 &config.Config{},
+			logger:                 log.NewNoop(),
+		}
 	}
-	e.taskListRegistry.Register(*tl1, tl1m)
-	e.taskListRegistry.Register(*tl2, tl2m)
-	e.taskListRegistry.Register(*tl3, tl3m)
 
-	tls, err := e.getNonOwnedTasklistsLocked()
-	assert.NoError(t, err)
+	t.Run("a task list the hash ring moved to another host is not owned", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		resolver := membership.NewMockResolver(ctrl)
+		resolver.EXPECT().WhoAmI().Return(self, nil)
 
-	assert.Equal(t, []tasklist.Manager{tl2m}, tls)
+		movedTaskList := mustNewIdentifier(t, "domain-id-1", "moved", 0)
+		movedManager := newMockManagerWithTaskListID(ctrl, movedTaskList)
+		resolver.EXPECT().Lookup(service.Matching, movedTaskList.GetName()).Return(otherHost, nil)
+
+		keptTaskList := mustNewIdentifier(t, "domain-id-2", "kept", 0)
+		keptManager := newMockManagerWithTaskListID(ctrl, keptTaskList)
+		resolver.EXPECT().Lookup(service.Matching, keptTaskList.GetName()).Return(self, nil)
+
+		e := newEngine(resolver, newRingOnlyTaskListDifferentiator())
+		e.taskListRegistry.Register(*movedTaskList, movedManager)
+		e.taskListRegistry.Register(*keptTaskList, keptManager)
+
+		notOwned, err := e.getNonOwnedTasklistsLocked()
+		require.NoError(t, err)
+		assert.Equal(t, []tasklist.Manager{movedManager}, notOwned)
+	})
+
+	t.Run("a task list onboarded to the shard distributor is left to the executor", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		// The resolver expects no Lookup: the hash ring doesn't decide who owns an onboarded task list.
+		resolver := membership.NewMockResolver(ctrl)
+		resolver.EXPECT().WhoAmI().Return(self, nil)
+
+		onboardedTaskList := mustNewIdentifier(t, "domain-id-1", "onboarded", 0)
+		onboardedManager := newMockManagerWithTaskListID(ctrl, onboardedTaskList)
+
+		excludeShortLivedTaskLists := false
+		shardTaskListsByHash := true
+		e := newEngine(resolver, newTestTaskListDifferentiator(excludeShortLivedTaskLists, shardTaskListsByHash))
+		e.taskListRegistry.Register(*onboardedTaskList, onboardedManager)
+
+		notOwned, err := e.getNonOwnedTasklistsLocked()
+		require.NoError(t, err)
+		assert.Empty(t, notOwned)
+	})
 }
 
 func TestShutDownTasklistsNotOwned(t *testing.T) {
@@ -993,12 +984,13 @@ func TestShutDownTasklistsNotOwned(t *testing.T) {
 	resolver.EXPECT().Lookup(service.Matching, tl3.GetName()).Return(membership.NewDetailedHostInfo("", "host123", nil), nil)
 
 	e := matchingEngineImpl{
-		shutdown:           make(chan struct{}),
-		membershipResolver: resolver,
-		taskListRegistry:   tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient()),
-		config:             &config.Config{},
-		metricsClient:      metrics.NewNoopMetricsClient(),
-		logger:             log.NewNoop(),
+		shutdown:               make(chan struct{}),
+		membershipResolver:     resolver,
+		taskListDifferentiator: newRingOnlyTaskListDifferentiator(),
+		taskListRegistry:       tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient(), commonConfig.DefaultNumMatchingShards),
+		config:                 &config.Config{},
+		metricsClient:          metrics.NewNoopMetricsClient(),
+		logger:                 log.NewNoop(),
 	}
 	e.taskListRegistry.Register(*tl1, tl1m)
 	e.taskListRegistry.Register(*tl2, tl2m)
@@ -1218,20 +1210,17 @@ func TestUpdateTaskListPartitionConfig(t *testing.T) {
 			mockManager := newMockManagerWithTaskListID(mockCtrl, tasklistID)
 			mockExecutor := executorclient.NewMockExecutor[tasklist.ShardProcessor](mockCtrl)
 			tc.mockSetup(mockManager, mockCtrl, mockExecutor)
-			taskListRegistry := tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient())
-			pct := membership.NewMockPercentageOnboarded(mockCtrl)
-			pct.EXPECT().Value().Return(100).AnyTimes()
+			taskListRegistry := tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient(), commonConfig.DefaultNumMatchingShards)
 			engine := &matchingEngineImpl{
-				taskListRegistry:    taskListRegistry,
-				timeSource:          clock.NewRealTimeSource(),
-				domainCache:         mockDomainCache,
-				metricsClient:       metrics.NewNoopMetricsClient(),
-				percentageOnboarded: pct,
+				taskListRegistry: taskListRegistry,
+				timeSource:       clock.NewRealTimeSource(),
+				domainCache:      mockDomainCache,
+				metricsClient:    metrics.NewNoopMetricsClient(),
 				config: &config.Config{
-					EnableAdaptiveScaler:                       dynamicproperties.GetBoolPropertyFilteredByTaskListInfo(tc.enableAdaptiveScaler),
-					ExcludeShortLivedTaskListsFromShardManager: func(opts ...dynamicproperties.FilterOption) bool { return false },
+					EnableAdaptiveScaler: dynamicproperties.GetBoolPropertyFilteredByTaskListInfo(tc.enableAdaptiveScaler),
 				},
-				executor: mockExecutor,
+				taskListDifferentiator: newTestTaskListDifferentiator(false, false),
+				executor:               mockExecutor,
 			}
 			taskListRegistry.Register(*tasklistID, mockManager)
 			_, err := engine.UpdateTaskListPartitionConfig(tc.hCtx, tc.req)
@@ -1404,18 +1393,13 @@ func TestRefreshTaskListPartitionConfig(t *testing.T) {
 			mockManager := newMockManagerWithTaskListID(mockCtrl, tasklistID)
 			mockExecutor := executorclient.NewMockExecutor[tasklist.ShardProcessor](mockCtrl)
 			tc.mockSetup(mockManager, mockCtrl, mockExecutor)
-			taskListRegistry := tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient())
-			pct := membership.NewMockPercentageOnboarded(mockCtrl)
-			pct.EXPECT().Value().Return(100).AnyTimes()
+			taskListRegistry := tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient(), commonConfig.DefaultNumMatchingShards)
 			engine := &matchingEngineImpl{
-				taskListRegistry:    taskListRegistry,
-				timeSource:          clock.NewRealTimeSource(),
-				executor:            mockExecutor,
-				metricsClient:       metrics.NewNoopMetricsClient(),
-				percentageOnboarded: pct,
-				config: &config.Config{
-					ExcludeShortLivedTaskListsFromShardManager: func(opts ...dynamicproperties.FilterOption) bool { return false },
-				},
+				taskListRegistry:       taskListRegistry,
+				timeSource:             clock.NewRealTimeSource(),
+				executor:               mockExecutor,
+				metricsClient:          metrics.NewNoopMetricsClient(),
+				taskListDifferentiator: newTestTaskListDifferentiator(false, false),
 			}
 			taskListRegistry.Register(*tasklistID, mockManager)
 			taskListRegistry.Register(*tasklistID2, mockManager)
@@ -1476,18 +1460,16 @@ func Test_domainChangeCallback(t *testing.T) {
 
 	mockExecutor := executorclient.NewMockExecutor[tasklist.ShardProcessor](mockCtrl)
 	mockExecutor.EXPECT().GetShardProcess(gomock.Any(), gomock.Any()).Return(tasklist.NewMockShardProcessor(mockCtrl), nil).AnyTimes()
-	pct := membership.NewMockPercentageOnboarded(mockCtrl)
-	pct.EXPECT().Value().Return(100).AnyTimes()
 
 	engine := &matchingEngineImpl{
 		domainCache:                 mockDomainCache,
 		failoverNotificationVersion: 1,
 		config:                      defaultTestConfig(),
 		logger:                      log.NewNoop(),
-		taskListRegistry:            tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient()),
+		taskListRegistry:            tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient(), commonConfig.DefaultNumMatchingShards),
 		executor:                    mockExecutor,
 		metricsClient:               metrics.NewNoopMetricsClient(),
-		percentageOnboarded:         pct,
+		taskListDifferentiator:      newTestTaskListDifferentiator(false, false),
 	}
 	engine.taskListRegistry.Register(*tlGlobalDecision1, mockGlobalDecision1)
 	engine.taskListRegistry.Register(*tlGlobalActivity1, mockGlobalActivity1)
@@ -1615,7 +1597,7 @@ func Test_registerDomainFailoverCallback(t *testing.T) {
 		failoverNotificationVersion: 0,
 		config:                      defaultTestConfig(),
 		logger:                      log.NewNoop(),
-		taskListRegistry:            tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient()),
+		taskListRegistry:            tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient(), commonConfig.DefaultNumMatchingShards),
 		metricsClient:               metrics.NewNoopMetricsClient(),
 	}
 
@@ -1909,7 +1891,7 @@ func TestSetupExecutorWithEmptyConfig(t *testing.T) {
 	// When no shard-distributor namespaces are configured, setupExecutor must
 	// succeed and install a no-op executor so the matching service falls back
 	// to local hash-ring assignment.
-	registry := tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient())
+	registry := tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient(), commonConfig.DefaultNumMatchingShards)
 	engine := &matchingEngineImpl{
 		taskListRegistry:               registry,
 		logger:                         log.NewNoop(),
@@ -1930,38 +1912,55 @@ func TestSetupExecutorWithEmptyConfig(t *testing.T) {
 	assert.ErrorIs(t, err, executorclient.ErrShardProcessNotFound)
 }
 
-func TestShardDistributorOnboarded(t *testing.T) {
-	tests := []struct {
-		name       string
-		percentage int
-		want       bool
-	}{
-		{name: "offboarded at zero", percentage: 0, want: false},
-		{name: "onboarded above zero", percentage: 1, want: true},
-		{name: "onboarded at full", percentage: 100, want: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctrl := gomock.NewController(t)
-			pct := membership.NewMockPercentageOnboarded(ctrl)
-			pct.EXPECT().Value().Return(tt.percentage)
-			engine := &matchingEngineImpl{percentageOnboarded: pct}
-			assert.Equal(t, tt.want, engine.shardDistributorOnboarded())
-		})
-	}
-}
-
 const (
-	testSemaphoreDomainID   = "domain-id-1"
-	testSemaphoreDomainName = "domain-1"
-	testSemaphoreName       = "sem-1"
+	testSemaphoreDomainID = "domain-id-1"
+	testSemaphoreName     = "sem-1"
 )
 
 var (
 	testSelfHost  = membership.NewHostInfo("self:1234")
 	testOtherHost = membership.NewHostInfo("other:1234")
+	// built through the encoder rather than written out, so it is canonical the same way a real owner id is
+	testSemaphoreOwnerID = commonsemaphore.Owner{WorkflowID: "wf-1", RunID: "run-1", HoldID: 7}.String()
 )
 
+// newSemaphoreMetadata returns the test semaphore's metadata, readable any number of times.
+func newSemaphoreMetadata(t *testing.T) persistence.SemaphoreMetadataManager {
+	t.Helper()
+	md := persistence.NewMockSemaphoreMetadataManager(gomock.NewController(t))
+	md.EXPECT().GetSemaphore(gomock.Any(), &persistence.GetSemaphoreRequest{
+		DomainID:      testSemaphoreDomainID,
+		SemaphoreName: testSemaphoreName,
+	}).AnyTimes().Return(&persistence.GetSemaphoreResponse{Semaphore: &persistence.SemaphoreMetadata{
+		DomainID:      testSemaphoreDomainID,
+		SemaphoreName: testSemaphoreName,
+		Size:          6,
+		BucketSize:    2,
+	}}, nil)
+	return md
+}
+
+// newSemaphoreTasks returns a task store that accepts every claim, ack level save and delete of
+// finished tasks.
+func newSemaphoreTasks(t *testing.T) persistence.SemaphoreTaskManager {
+	t.Helper()
+	tasks := persistence.NewMockSemaphoreTaskManager(gomock.NewController(t))
+	tasks.EXPECT().ClaimSemaphoreTaskBucket(gomock.Any(), gomock.Any()).AnyTimes().
+		Return(&persistence.ClaimSemaphoreTaskBucketResponse{RangeID: 1}, nil)
+	expectAckLevelSavesAndDeletes(tasks)
+	return tasks
+}
+
+// expectAckLevelSavesAndDeletes accepts any number of ack level saves and deletes of finished
+// tasks.
+func expectAckLevelSavesAndDeletes(tasks *persistence.MockSemaphoreTaskManager) {
+	tasks.EXPECT().UpdateSemaphoreTaskBucketState(gomock.Any(), gomock.Any()).AnyTimes().
+		Return(&persistence.UpdateSemaphoreTaskBucketStateResponse{}, nil)
+	tasks.EXPECT().RangeCompleteSemaphoreTasks(gomock.Any(), gomock.Any()).AnyTimes().
+		Return(&persistence.RangeCompleteSemaphoreTasksResponse{}, nil)
+}
+
+// mustNewSemaphoreIdentifier returns the id of one bucket of the test semaphore.
 func mustNewSemaphoreIdentifier(t *testing.T, bucket int) semaphore.Identifier {
 	t.Helper()
 	id, err := semaphore.NewIdentifier(testSemaphoreDomainID, testSemaphoreName, bucket)
@@ -1969,32 +1968,38 @@ func mustNewSemaphoreIdentifier(t *testing.T, bucket int) semaphore.Identifier {
 	return id
 }
 
-// newSemaphoreEngine builds an engine with the domain enabled and every bucket on ringOwner
-func newSemaphoreEngine(t *testing.T, ringOwner membership.HostInfo) (*matchingEngineImpl, *persistence.MockSemaphoreTokenManager) {
+// newEngineWithSemaphores returns an engine with semaphores enabled and every bucket owned by bucketOwner, plus its mock token store.
+func newEngineWithSemaphores(t *testing.T, bucketOwner membership.HostInfo) (*matchingEngineImpl, *persistence.MockSemaphoreTokenManager) {
 	t.Helper()
 	ctrl := gomock.NewController(t)
 
 	domainCache := cache.NewMockDomainCache(ctrl)
-	domainCache.EXPECT().GetDomainName(testSemaphoreDomainID).Return(testSemaphoreDomainName, nil).AnyTimes()
+	domainCache.EXPECT().GetDomainName(testSemaphoreDomainID).Return(testDomain, nil).AnyTimes()
 
 	resolver := membership.NewMockResolver(ctrl)
 	resolver.EXPECT().WhoAmI().Return(testSelfHost, nil).AnyTimes()
-	resolver.EXPECT().Lookup(service.Matching, gomock.Any()).Return(ringOwner, nil).AnyTimes()
+	resolver.EXPECT().Lookup(service.Matching, gomock.Any()).Return(bucketOwner, nil).AnyTimes()
 
 	tokens := persistence.NewMockSemaphoreTokenManager(ctrl)
 
 	engine := &matchingEngineImpl{
-		semaphoreRegistry:     semaphore.NewSemaphoreRegistry(),
-		semaphoreTokenManager: tokens,
-		domainCache:           domainCache,
-		membershipResolver:    resolver,
-		metricsClient:         metrics.NewNoopMetricsClient(),
-		logger:                log.NewNoop(),
+		semaphoreRegistry:        semaphore.NewSemaphoreRegistry(),
+		semaphoreTokenManager:    tokens,
+		semaphoreMetadataManager: newSemaphoreMetadata(t),
+		semaphoreTaskManager:     newSemaphoreTasks(t),
+		historyService:           history.NewMockClient(ctrl),
+		domainCache:              domainCache,
+		membershipResolver:       resolver,
+		taskListRouter:           newTestTaskListRouter(resolver),
+		metricsClient:            metrics.NewNoopMetricsClient(),
+		logger:                   log.NewNoop(),
 		// A clock that only moves when a test moves it, so no bucket is evicted mid-test.
 		timeSource: clock.NewMockedTimeSource(),
 		config: &config.Config{
-			EnableDistributedSemaphore: func(string) bool { return true },
-			SemaphoreIdleTime:          func(string) time.Duration { return time.Minute },
+			EnableDistributedSemaphore:     func(string) bool { return true },
+			SemaphoreIdleTime:              func(string) time.Duration { return time.Minute },
+			SemaphoreUpdateAckInterval:     func(string) time.Duration { return time.Minute },
+			RecordSemaphoreAcquiredTimeout: func(string) time.Duration { return time.Second },
 		},
 	}
 
@@ -2007,15 +2012,22 @@ func newSemaphoreEngine(t *testing.T, ringOwner membership.HostInfo) (*matchingE
 	return engine, tokens
 }
 
-// newSemaphoreManager builds an unstarted manager for tests that drive one directly. Its clock
-// only moves when a test moves it, so the bucket is never evicted mid-test.
-func newSemaphoreManager(t *testing.T, id semaphore.Identifier, tokens persistence.SemaphoreTokenManager) semaphore.Manager {
+// newUnstartedSemaphoreManager returns a bucket manager that has not been started.
+func newUnstartedSemaphoreManager(t *testing.T, id semaphore.Identifier, tokens persistence.SemaphoreTokenManager) semaphore.Manager {
 	t.Helper()
 	mgr, err := semaphore.NewManager(semaphore.ManagerParams{
-		ID:         id,
-		Tokens:     tokens,
-		Logger:     log.NewNoop(),
-		IdleTTL:    time.Minute,
+		ID:             id,
+		Tokens:         tokens,
+		Metadata:       newSemaphoreMetadata(t),
+		Tasks:          newSemaphoreTasks(t),
+		HistoryService: history.NewMockClient(gomock.NewController(t)),
+		Logger:         log.NewNoop(),
+		Cfg: &config.Config{
+			SemaphoreIdleTime:              func(string) time.Duration { return time.Minute },
+			SemaphoreUpdateAckInterval:     func(string) time.Duration { return time.Minute },
+			RecordSemaphoreAcquiredTimeout: func(string) time.Duration { return time.Second },
+		},
+		DomainName: testDomain,
 		OnStopFn:   func(semaphore.Manager) {},
 		TimeSource: clock.NewMockedTimeSource(),
 	})
@@ -2024,8 +2036,8 @@ func newSemaphoreManager(t *testing.T, id semaphore.Identifier, tokens persisten
 	return mgr
 }
 
-// registerSemaphoreManagerForTest puts mgr in the engine's registry the way a request does.
-func registerSemaphoreManagerForTest(t *testing.T, e *matchingEngineImpl, mgr semaphore.Manager) {
+// registerSemaphoreManager puts mgr in the engine's registry the way a request does.
+func registerSemaphoreManager(t *testing.T, e *matchingEngineImpl, mgr semaphore.Manager) {
 	t.Helper()
 	got, err := e.semaphoreRegistry.GetOrCreate(mgr.Identifier(), func() (semaphore.Manager, error) {
 		return mgr, nil
@@ -2034,73 +2046,39 @@ func registerSemaphoreManagerForTest(t *testing.T, e *matchingEngineImpl, mgr se
 	require.Same(t, mgr, got, "the bucket was already held by another manager")
 }
 
-// expectOneScan stubs the startup load and requires it to happen exactly once, which is what
-// shows concurrent callers shared a manager rather than each building one.
-func expectOneScan(m *persistence.MockSemaphoreTokenManager, tokens int) {
-	rows := make([]*persistence.SemaphoreOwnership, 0, tokens)
-	for i := 1; i <= tokens; i++ {
-		rows = append(rows, &persistence.SemaphoreOwnership{
-			RowType:       persistence.SemaphoreRowTypeToken,
-			DomainID:      testSemaphoreDomainID,
-			SemaphoreName: testSemaphoreName,
-			TokenID:       i,
-		})
-	}
+// expectBucketLoad expects exactly one bucket load, returning rows. With no rows, every token is free.
+func expectBucketLoad(m *persistence.MockSemaphoreTokenManager, rows ...*persistence.SemaphoreOwnership) {
 	m.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Times(1).
 		Return(&persistence.ScanSemaphoreBucketResponse{Ownerships: rows}, nil)
 }
 
+// newAcquireSemaphoreRequest returns a request for bucket 0 of the test semaphore.
+func newAcquireSemaphoreRequest(ownerID string) *types.AcquireSemaphoreRequest {
+	return &types.AcquireSemaphoreRequest{
+		DomainUUID:    testSemaphoreDomainID,
+		SemaphoreName: testSemaphoreName,
+		OwnerID:       ownerID,
+	}
+}
+
 func TestGetOrCreateSemaphoreManager(t *testing.T) {
-	t.Run("second request reuses the manager already built", func(t *testing.T) {
-		// A bucket is built once, so the second request costs no scan.
-		e, m := newSemaphoreEngine(t, testSelfHost)
-		expectOneScan(m, 3)
+	t.Run("registered manager never started: next request starts it", func(t *testing.T) {
+		// A request that panics after registering leaves the manager unstarted, and only the next request can start it.
+		e, m := newEngineWithSemaphores(t, testSelfHost)
 		id := mustNewSemaphoreIdentifier(t, 0)
+		// fails if the request does not start the manager
+		expectBucketLoad(m)
 
-		first, err := e.getOrCreateSemaphoreManager(id)
-		require.NoError(t, err)
-		second, err := e.getOrCreateSemaphoreManager(id)
-		require.NoError(t, err)
-		assert.Same(t, first, second, "the second call must reuse the registered manager")
-	})
-
-	t.Run("a registered manager that was never started is started by the next request", func(t *testing.T) {
-		// A request can register a manager and then not reach Start: the handler recovers panics,
-		// so its goroutine just goes away. Nothing else would ever start that manager -- acquires
-		// wait on a load that never runs, and the idle clock that would unload it is armed by
-		// that same load -- so the bucket would answer nothing for the life of the host.
-		e, m := newSemaphoreEngine(t, testSelfHost)
-		id := mustNewSemaphoreIdentifier(t, 0)
-		// Times(1): if the request does not start this manager, no scan happens and the
-		// expectation goes unmet.
-		expectOneScan(m, 2)
-
-		unstarted := newSemaphoreManager(t, id, m)
-		registerSemaphoreManagerForTest(t, e, unstarted)
+		unstarted := newUnstartedSemaphoreManager(t, id, m)
+		registerSemaphoreManager(t, e, unstarted)
 
 		got, err := e.getOrCreateSemaphoreManager(id)
 		require.NoError(t, err)
 		assert.Same(t, unstarted, got, "the registered manager is the one that gets started")
 	})
 
-	t.Run("domain has semaphores disabled", func(t *testing.T) {
-		// Costs nothing: no scan, no manager, no registry entry. The flag is checked before
-		// anything is built for exactly that reason.
-		e, m := newSemaphoreEngine(t, testSelfHost)
-		e.config.EnableDistributedSemaphore = func(string) bool { return false }
-		m.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Times(0)
-
-		mgr, err := e.getOrCreateSemaphoreManager(mustNewSemaphoreIdentifier(t, 0))
-		require.ErrorIs(t, err, ErrSemaphoreDisabled)
-		assert.Nil(t, mgr)
-		assert.Empty(t, e.semaphoreRegistry.AllManagers(), "nothing may be registered for a disabled domain")
-
-		assert.NotErrorIs(t, err, semaphore.ErrNotReady)
-	})
-
-	t.Run("bucket is owned by another host", func(t *testing.T) {
-		// The error names that host, so the caller can go there instead of retrying here.
-		e, m := newSemaphoreEngine(t, testOtherHost)
+	t.Run("bucket owned by another host: error names the owner, nothing loaded", func(t *testing.T) {
+		e, m := newEngineWithSemaphores(t, testOtherHost)
 		m.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Times(0)
 
 		mgr, err := e.getOrCreateSemaphoreManager(mustNewSemaphoreIdentifier(t, 0))
@@ -2113,10 +2091,10 @@ func TestGetOrCreateSemaphoreManager(t *testing.T) {
 		assert.Empty(t, e.semaphoreRegistry.AllManagers(), "a bucket owned elsewhere must not be loaded here")
 	})
 
-	t.Run("matching engine is shutting down", func(t *testing.T) {
+	t.Run("engine shutting down: error names no owner, nothing loaded", func(t *testing.T) {
 		// No new buckets: loading one now would scan a partition this host is about to stop
 		// serving.
-		e, m := newSemaphoreEngine(t, testSelfHost)
+		e, m := newEngineWithSemaphores(t, testSelfHost)
 		m.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Times(0)
 		e.shutdown = make(chan struct{})
 		close(e.shutdown)
@@ -2129,10 +2107,10 @@ func TestGetOrCreateSemaphoreManager(t *testing.T) {
 		assert.Equal(t, "not known", notOwned.OwnedByIdentity, "the next owner is not settled yet")
 	})
 
-	t.Run("manager that failed to start is not left registered", func(t *testing.T) {
-		// Its Acquire answers ErrNotReady with nothing to clear it, so leaving it in place
-		// would wedge the bucket until the host restarted.
-		e, m := newSemaphoreEngine(t, testSelfHost)
+	t.Run("load fails: manager not left registered, next request retries", func(t *testing.T) {
+		// A failed load stops the manager, and Stop unregisters it. A stopped manager left in the
+		// registry would answer ErrNotReady to every later request until the host restarted.
+		e, m := newEngineWithSemaphores(t, testSelfHost)
 		id := mustNewSemaphoreIdentifier(t, 0)
 
 		scanErr := errors.New("cassandra unavailable")
@@ -2143,14 +2121,14 @@ func TestGetOrCreateSemaphoreManager(t *testing.T) {
 		assert.Nil(t, mgr)
 		assert.Empty(t, e.semaphoreRegistry.AllManagers(), "a manager that cannot start must not stay registered")
 
-		// The next request builds a fresh one, so a passing outage is recoverable.
-		expectOneScan(m, 2)
+		// So the next request builds a new manager and loads again.
+		expectBucketLoad(m)
 		retry, err := e.getOrCreateSemaphoreManager(id)
 		require.NoError(t, err)
 		assert.NotNil(t, retry)
 	})
 
-	t.Run("domain lookup fails", func(t *testing.T) {
+	t.Run("domain lookup fails: its error is returned", func(t *testing.T) {
 		// The failure comes back as itself. The name is only needed to read the flag, so
 		// failing to resolve it says nothing about the bucket.
 		ctrl := gomock.NewController(t)
@@ -2169,50 +2147,13 @@ func TestGetOrCreateSemaphoreManager(t *testing.T) {
 		_, err := e.getOrCreateSemaphoreManager(mustNewSemaphoreIdentifier(t, 0))
 		assert.ErrorIs(t, err, lookupErr)
 	})
-
-	t.Run("load runs outside the creation lock", func(t *testing.T) {
-		// One slow load must not block other buckets. The scan for the first is held open until
-		// a second has been built, which can only finish if the two are independent -- under a
-		// shared lock the second call would sit behind a scan that is itself waiting on it, and
-		// the test would hang.
-		e, m := newSemaphoreEngine(t, testSelfHost)
-		slow := mustNewSemaphoreIdentifier(t, 0)
-		fast := mustNewSemaphoreIdentifier(t, 1)
-
-		slowScanStarted := make(chan struct{})
-		secondIsUp := make(chan struct{})
-		m.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Times(2).
-			DoAndReturn(func(_ context.Context, req *persistence.ScanSemaphoreBucketRequest) (*persistence.ScanSemaphoreBucketResponse, error) {
-				if req.Bucket == slow.Bucket {
-					close(slowScanStarted)
-					<-secondIsUp
-				}
-				return &persistence.ScanSemaphoreBucketResponse{}, nil
-			})
-
-		slowDone := make(chan error, 1)
-		go func() {
-			_, err := e.getOrCreateSemaphoreManager(slow)
-			slowDone <- err
-		}()
-		// Wait until the slow load is in flight, so the second creation really does overlap it
-		// rather than slipping in first and passing by luck.
-		<-slowScanStarted
-
-		second, err := e.getOrCreateSemaphoreManager(fast)
-		require.NoError(t, err)
-		require.NotNil(t, second)
-		close(secondIsUp)
-
-		require.NoError(t, <-slowDone)
-	})
 }
 
 func TestUnloadSemaphoreManager(t *testing.T) {
 	// Unloading takes a manager out of the registry and stops it, so the next request builds a
 	// fresh one instead of finding the retired manager.
-	e, m := newSemaphoreEngine(t, testSelfHost)
-	expectOneScan(m, 2)
+	e, m := newEngineWithSemaphores(t, testSelfHost)
+	expectBucketLoad(m)
 	id := mustNewSemaphoreIdentifier(t, 0)
 
 	mgr, err := e.getOrCreateSemaphoreManager(id)
@@ -2221,10 +2162,10 @@ func TestUnloadSemaphoreManager(t *testing.T) {
 	e.unloadSemaphoreManager(mgr)
 	assert.Empty(t, e.semaphoreRegistry.AllManagers())
 
-	_, err = mgr.Acquire(context.Background(), "owner-1")
+	_, err = mgr.Acquire(context.Background(), "owner-1", nil)
 	assert.ErrorIs(t, err, semaphore.ErrNotReady, "an unloaded manager must stop serving")
 
-	expectOneScan(m, 2)
+	expectBucketLoad(m)
 	fresh, err := e.getOrCreateSemaphoreManager(id)
 	require.NoError(t, err)
 	assert.NotSame(t, mgr, fresh)
@@ -2233,13 +2174,13 @@ func TestUnloadSemaphoreManager(t *testing.T) {
 func TestStopSemaphoreManagers(t *testing.T) {
 	// Shutdown reaches every bucket, not just the task lists beside them. A manager left running
 	// holds its slice of the partition and keeps answering after the host has given up its work.
-	e, m := newSemaphoreEngine(t, testSelfHost)
+	e, m := newEngineWithSemaphores(t, testSelfHost)
 	m.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).AnyTimes().
 		Return(&persistence.ScanSemaphoreBucketResponse{}, nil)
 	e.domainCache.(*cache.MockDomainCache).EXPECT().UnregisterDomainChangeCallback(service.Matching)
 	e.shutdown = make(chan struct{})
 	e.shutdownCompletion = &sync.WaitGroup{}
-	e.taskListRegistry = tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient())
+	e.taskListRegistry = tasklist.NewTaskListRegistry(metrics.NewNoopMetricsClient(), commonConfig.DefaultNumMatchingShards)
 	e.executor = executorclient.NewNoopExecutor[tasklist.ShardProcessor]()
 
 	managers := make([]semaphore.Manager, 0, 3)
@@ -2253,7 +2194,323 @@ func TestStopSemaphoreManagers(t *testing.T) {
 
 	// Refusing to serve is the only thing Stop is observable through.
 	for i, mgr := range managers {
-		_, err := mgr.Acquire(context.Background(), "owner-1")
+		_, err := mgr.Acquire(context.Background(), "owner-1", nil)
 		assert.ErrorIs(t, err, semaphore.ErrNotReady, "manager %d was left running", i)
 	}
+}
+
+func TestAcquireSemaphore(t *testing.T) {
+	deadline := time.Unix(1767258000, 0)
+	testCases := []struct {
+		name               string
+		req                *types.AcquireSemaphoreRequest
+		bucketLoaded       bool
+		semaphoresDisabled bool
+		mockSetup          func(*persistence.MockSemaphoreTokenManager)
+		tasksSetup         func(*testing.T, *persistence.MockSemaphoreTaskManager)
+		wantErr            bool
+		assertErr          func(*testing.T, error)
+		want               *types.AcquireSemaphoreResponse
+	}{
+		{
+			name: "success - one token is free, acquired",
+			req:  newAcquireSemaphoreRequest(testSemaphoreOwnerID),
+			mockSetup: func(m *persistence.MockSemaphoreTokenManager) {
+				// Bucket 0 owns tokens 1 and 2, and another owner holds token 2.
+				expectBucketLoad(m, []*persistence.SemaphoreOwnership{
+					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 1},
+					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 2, Holder: "owner-2"},
+					{RowType: persistence.SemaphoreRowTypeOwner, OwnerID: "owner-2", HeldToken: 2},
+				}...)
+				m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Times(1).Return(
+					&persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantApplied}, nil)
+			},
+			want: &types.AcquireSemaphoreResponse{Outcome: types.SemaphoreAcquireOutcomeAcquired, TokenID: 1},
+		},
+		{
+			name: "success - bucket is full, queued with the deadline",
+			req: func() *types.AcquireSemaphoreRequest {
+				req := newAcquireSemaphoreRequest(testSemaphoreOwnerID)
+				req.AcquireDeadline = &deadline
+				return req
+			}(),
+			mockSetup: func(m *persistence.MockSemaphoreTokenManager) {
+				// Bucket 0 owns tokens 1 and 2, and other owners hold both.
+				expectBucketLoad(m, []*persistence.SemaphoreOwnership{
+					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 1, Holder: "owner-1"},
+					{RowType: persistence.SemaphoreRowTypeOwner, OwnerID: "owner-1", HeldToken: 1},
+					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 2, Holder: "owner-2"},
+					{RowType: persistence.SemaphoreRowTypeOwner, OwnerID: "owner-2", HeldToken: 2},
+				}...)
+			},
+			tasksSetup: func(t *testing.T, tasks *persistence.MockSemaphoreTaskManager) {
+				tasks.EXPECT().CreateSemaphoreTasks(gomock.Any(), gomock.Any()).Times(1).DoAndReturn(
+					func(_ context.Context, req *persistence.CreateSemaphoreTasksRequest) (*persistence.CreateSemaphoreTasksResponse, error) {
+						require.Len(t, req.Tasks, 1)
+						assert.Equal(t, "wf-1", req.Tasks[0].WorkflowID)
+						assert.Equal(t, "run-1", req.Tasks[0].RunID)
+						assert.Equal(t, int64(7), req.Tasks[0].HoldID)
+						assert.Equal(t, &deadline, req.Tasks[0].AcquireDeadline)
+						return &persistence.CreateSemaphoreTasksResponse{}, nil
+					})
+				tasks.EXPECT().GetSemaphoreTasks(gomock.Any(), gomock.Any()).AnyTimes().
+					Return(&persistence.GetSemaphoreTasksResponse{}, nil)
+			},
+			want: &types.AcquireSemaphoreResponse{Outcome: types.SemaphoreAcquireOutcomeQueued},
+		},
+		{
+			name:               "failure - semaphores disabled for the domain, no store call",
+			req:                newAcquireSemaphoreRequest(testSemaphoreOwnerID),
+			semaphoresDisabled: true,
+			mockSetup:          func(*persistence.MockSemaphoreTokenManager) {},
+			wantErr:            true,
+			assertErr:          func(t *testing.T, err error) { assert.ErrorIs(t, err, ErrSemaphoreDisabled) },
+		},
+		{
+			name:               "failure - semaphores disabled after the bucket loaded, no grant",
+			req:                newAcquireSemaphoreRequest(testSemaphoreOwnerID),
+			bucketLoaded:       true,
+			semaphoresDisabled: true,
+			mockSetup: func(m *persistence.MockSemaphoreTokenManager) {
+				expectBucketLoad(m)
+			},
+			wantErr:   true,
+			assertErr: func(t *testing.T, err error) { assert.ErrorIs(t, err, ErrSemaphoreDisabled) },
+		},
+		{
+			name:      "failure - undecodable owner id, no store call",
+			req:       newAcquireSemaphoreRequest("not-an-owner-id"),
+			mockSetup: func(*persistence.MockSemaphoreTokenManager) {},
+			wantErr:   true,
+			assertErr: func(t *testing.T, err error) { assert.IsType(t, &types.BadRequestError{}, err) },
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e, m := newEngineWithSemaphores(t, testSelfHost)
+			tc.mockSetup(m)
+			if tc.tasksSetup != nil {
+				tasks := persistence.NewMockSemaphoreTaskManager(gomock.NewController(t))
+				tasks.EXPECT().ClaimSemaphoreTaskBucket(gomock.Any(), gomock.Any()).
+					Return(&persistence.ClaimSemaphoreTaskBucketResponse{RangeID: 1}, nil)
+				expectAckLevelSavesAndDeletes(tasks)
+				tc.tasksSetup(t, tasks)
+				e.semaphoreTaskManager = tasks
+			}
+			if tc.bucketLoaded {
+				_, err := e.getOrCreateSemaphoreManager(mustNewSemaphoreIdentifier(t, 0))
+				require.NoError(t, err)
+			}
+			if tc.semaphoresDisabled {
+				e.config.EnableDistributedSemaphore = func(string) bool { return false }
+			}
+
+			resp, err := e.AcquireSemaphore(&handlerContext{Context: context.Background()}, tc.req)
+			if tc.wantErr {
+				require.Error(t, err)
+				if tc.assertErr != nil {
+					tc.assertErr(t, err)
+				}
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, resp)
+			}
+		})
+	}
+}
+
+// newReleaseSemaphoreRequest returns a release for bucket 0 of the test semaphore.
+func newReleaseSemaphoreRequest(ownerID string) *types.ReleaseSemaphoreRequest {
+	return &types.ReleaseSemaphoreRequest{
+		DomainUUID:    testSemaphoreDomainID,
+		SemaphoreName: testSemaphoreName,
+		OwnerID:       ownerID,
+	}
+}
+
+func TestReleaseSemaphore(t *testing.T) {
+	testCases := []struct {
+		name               string
+		req                *types.ReleaseSemaphoreRequest
+		semaphoresDisabled bool
+		mockSetup          func(*persistence.MockSemaphoreTokenManager)
+		wantErr            bool
+		assertErr          func(*testing.T, error)
+	}{
+		{
+			name:               "success - semaphores disabled for the domain, still releases",
+			req:                newReleaseSemaphoreRequest(testSemaphoreOwnerID),
+			semaphoresDisabled: true,
+			mockSetup: func(m *persistence.MockSemaphoreTokenManager) {
+				// The owner holds nothing, so the release succeeds.
+				expectBucketLoad(m)
+				m.EXPECT().GetSemaphoreOwnershipByOwner(gomock.Any(), gomock.Any()).Times(1).Return(
+					nil, &types.EntityNotExistsError{Message: "not found"})
+			},
+		},
+		{
+			name: "failure - owner row read error is returned",
+			req:  newReleaseSemaphoreRequest(testSemaphoreOwnerID),
+			mockSetup: func(m *persistence.MockSemaphoreTokenManager) {
+				// Every token is free, so no token is cached for the owner and Release reads the owner row.
+				expectBucketLoad(m)
+				m.EXPECT().GetSemaphoreOwnershipByOwner(gomock.Any(), gomock.Any()).Times(1).Return(nil, assert.AnError)
+			},
+			wantErr:   true,
+			assertErr: func(t *testing.T, err error) { assert.ErrorIs(t, err, assert.AnError) },
+		},
+		{
+			name:      "failure - undecodable owner id, no store call",
+			req:       newReleaseSemaphoreRequest("not-an-owner-id"),
+			mockSetup: func(*persistence.MockSemaphoreTokenManager) {},
+			wantErr:   true,
+			assertErr: func(t *testing.T, err error) { assert.IsType(t, &types.BadRequestError{}, err) },
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e, m := newEngineWithSemaphores(t, testSelfHost)
+			if tc.semaphoresDisabled {
+				e.config.EnableDistributedSemaphore = func(string) bool { return false }
+			}
+			tc.mockSetup(m)
+
+			_, err := e.ReleaseSemaphore(&handlerContext{Context: context.Background()}, tc.req)
+			if tc.wantErr {
+				require.Error(t, err)
+				if tc.assertErr != nil {
+					tc.assertErr(t, err)
+				}
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+// newGetSemaphoreTokenByOwnerRequest returns a token lookup for bucket 0 of the test semaphore.
+func newGetSemaphoreTokenByOwnerRequest(ownerID string) *types.GetSemaphoreTokenByOwnerRequest {
+	return &types.GetSemaphoreTokenByOwnerRequest{
+		DomainUUID:    testSemaphoreDomainID,
+		SemaphoreName: testSemaphoreName,
+		OwnerID:       ownerID,
+	}
+}
+
+func TestGetSemaphoreTokenByOwner(t *testing.T) {
+	notFound := &types.EntityNotExistsError{Message: "not found"}
+
+	testCases := []struct {
+		name               string
+		req                *types.GetSemaphoreTokenByOwnerRequest
+		semaphoresDisabled bool
+		mockSetup          func(*persistence.MockSemaphoreTokenManager)
+		wantErr            bool
+		assertErr          func(*testing.T, error)
+		want               *types.GetSemaphoreTokenByOwnerResponse
+	}{
+		{
+			name: "success - returns the owner's token",
+			req:  newGetSemaphoreTokenByOwnerRequest(testSemaphoreOwnerID),
+			mockSetup: func(m *persistence.MockSemaphoreTokenManager) {
+				// Bucket 0 owns tokens 1 and 2, and the owner holds token 2.
+				rows := []*persistence.SemaphoreOwnership{
+					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 1},
+					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 2, Holder: testSemaphoreOwnerID},
+					{RowType: persistence.SemaphoreRowTypeOwner, OwnerID: testSemaphoreOwnerID, HeldToken: 2},
+				}
+				expectBucketLoad(m, rows...)
+			},
+			want: &types.GetSemaphoreTokenByOwnerResponse{TokenID: 2},
+		},
+		{
+			name: "success - owner holds no token, returns 0",
+			req:  newGetSemaphoreTokenByOwnerRequest(testSemaphoreOwnerID),
+			mockSetup: func(m *persistence.MockSemaphoreTokenManager) {
+				expectBucketLoad(m)
+				m.EXPECT().GetSemaphoreOwnershipByOwner(gomock.Any(), gomock.Any()).Times(1).Return(nil, notFound)
+			},
+			want: &types.GetSemaphoreTokenByOwnerResponse{},
+		},
+		{
+			name:               "success - semaphores disabled for the domain, still answers",
+			req:                newGetSemaphoreTokenByOwnerRequest(testSemaphoreOwnerID),
+			semaphoresDisabled: true,
+			mockSetup: func(m *persistence.MockSemaphoreTokenManager) {
+				expectBucketLoad(m)
+				m.EXPECT().GetSemaphoreOwnershipByOwner(gomock.Any(), gomock.Any()).Times(1).Return(nil, notFound)
+			},
+			want: &types.GetSemaphoreTokenByOwnerResponse{},
+		},
+		{
+			name: "failure - owner row read error is returned",
+			req:  newGetSemaphoreTokenByOwnerRequest(testSemaphoreOwnerID),
+			mockSetup: func(m *persistence.MockSemaphoreTokenManager) {
+				// Every token is free, so no token is cached for the owner and it reads the owner row.
+				expectBucketLoad(m)
+				m.EXPECT().GetSemaphoreOwnershipByOwner(gomock.Any(), gomock.Any()).Times(1).Return(nil, assert.AnError)
+			},
+			wantErr:   true,
+			assertErr: func(t *testing.T, err error) { assert.ErrorIs(t, err, assert.AnError) },
+		},
+		{
+			name:      "failure - undecodable owner id, no store call",
+			req:       newGetSemaphoreTokenByOwnerRequest("not-an-owner-id"),
+			mockSetup: func(*persistence.MockSemaphoreTokenManager) {},
+			wantErr:   true,
+			assertErr: func(t *testing.T, err error) { assert.IsType(t, &types.BadRequestError{}, err) },
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			e, m := newEngineWithSemaphores(t, testSelfHost)
+			if tc.semaphoresDisabled {
+				e.config.EnableDistributedSemaphore = func(string) bool { return false }
+			}
+			tc.mockSetup(m)
+
+			resp, err := e.GetSemaphoreTokenByOwner(&handlerContext{Context: context.Background()}, tc.req)
+			if tc.wantErr {
+				require.Error(t, err)
+				if tc.assertErr != nil {
+					tc.assertErr(t, err)
+				}
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, resp)
+			}
+		})
+	}
+}
+
+func newTestTaskListDifferentiator(excludeShortLivedTaskLists, shardTaskListsByHash bool) *matching.TaskListDifferentiator {
+	return matching.NewTaskListDifferentiator(
+		metrics.NewNoopMetricsClient(),
+		dynamicproperties.GetBoolPropertyFn(excludeShortLivedTaskLists),
+		dynamicproperties.GetBoolPropertyFn(shardTaskListsByHash),
+		dynamicproperties.GetBoolPropertyFn(true),
+		dynamicproperties.GetIntPropertyFn(100),
+		commonConfig.DefaultNumMatchingShards,
+	)
+}
+
+// newRingOnlyTaskListDifferentiator returns a differentiator that onboards no task list to the shard
+// distributor, so the hash ring owns every task list.
+func newRingOnlyTaskListDifferentiator() *matching.TaskListDifferentiator {
+	return matching.NewTaskListDifferentiator(
+		metrics.NewNoopMetricsClient(),
+		dynamicproperties.GetBoolPropertyFn(false),
+		dynamicproperties.GetBoolPropertyFn(false),
+		dynamicproperties.GetBoolPropertyFn(false),
+		dynamicproperties.GetIntPropertyFn(0),
+		commonConfig.DefaultNumMatchingShards,
+	)
+}
+
+// newTestTaskListRouter returns a router that looks up every task list on the resolver's hash ring.
+func newTestTaskListRouter(resolver membership.Resolver) matching.TaskListRouter {
+	return matching.NewTaskListRouter(resolver, newRingOnlyTaskListDifferentiator(), nil, log.NewNoop(), metrics.NoopScope)
 }

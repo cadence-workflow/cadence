@@ -89,6 +89,10 @@ func (h *historyHandler) DescribeWorkflowExecution(ctx context.Context, hp1 *typ
 	return h.wrapped.DescribeWorkflowExecution(ctx, hp1)
 }
 
+func (h *historyHandler) EnqueueAsyncWorkflowMessage(ctx context.Context, ep1 *types.EnqueueAsyncWorkflowMessageRequest) (ep2 *types.EnqueueAsyncWorkflowMessageResponse, err error) {
+	return h.wrapped.EnqueueAsyncWorkflowMessage(ctx, ep1)
+}
+
 func (h *historyHandler) GetCrossClusterTasks(ctx context.Context, gp1 *types.GetCrossClusterTasksRequest) (gp2 *types.GetCrossClusterTasksResponse, err error) {
 	return h.wrapped.GetCrossClusterTasks(ctx, gp1)
 }
@@ -163,6 +167,10 @@ func (h *historyHandler) RecordChildExecutionCompleted(ctx context.Context, rp1 
 
 func (h *historyHandler) RecordDecisionTaskStarted(ctx context.Context, rp1 *types.RecordDecisionTaskStartedRequest) (rp2 *types.RecordDecisionTaskStartedResponse, err error) {
 	return h.wrapped.RecordDecisionTaskStarted(ctx, rp1)
+}
+
+func (h *historyHandler) RecordSemaphoreAcquired(ctx context.Context, rp1 *types.RecordSemaphoreAcquiredRequest) (rp2 *types.RecordSemaphoreAcquiredResponse, err error) {
+	return h.wrapped.RecordSemaphoreAcquired(ctx, rp1)
 }
 
 func (h *historyHandler) RefreshWorkflowTasks(ctx context.Context, hp1 *types.HistoryRefreshWorkflowTasksRequest) (err error) {

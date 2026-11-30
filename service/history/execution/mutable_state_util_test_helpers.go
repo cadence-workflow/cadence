@@ -147,6 +147,7 @@ func CopyWorkflowExecutionInfo(t *testing.T, sourceInfo *persistence.WorkflowExe
 		HasRetryPolicy:                     sourceInfo.HasRetryPolicy,
 		InitialInterval:                    sourceInfo.InitialInterval,
 		BackoffCoefficient:                 sourceInfo.BackoffCoefficient,
+		JitterCoefficient:                  sourceInfo.JitterCoefficient,
 		MaximumInterval:                    sourceInfo.MaximumInterval,
 		ExpirationTime:                     sourceInfo.ExpirationTime,
 		MaximumAttempts:                    sourceInfo.MaximumAttempts,
@@ -155,6 +156,9 @@ func CopyWorkflowExecutionInfo(t *testing.T, sourceInfo *persistence.WorkflowExe
 		ExpirationSeconds:                  sourceInfo.ExpirationSeconds,
 		CronOverlapPolicy:                  sourceInfo.CronOverlapPolicy,
 		ActiveClusterSelectionPolicy:       sourceInfo.ActiveClusterSelectionPolicy,
+		ImportSourceExecution:              sourceInfo.ImportSourceExecution,
+		ImportTimestamp:                    sourceInfo.ImportTimestamp,
+		ImportInProgress:                   sourceInfo.ImportInProgress,
 	}
 }
 
@@ -190,6 +194,7 @@ func CopyActivityInfo(t *testing.T, sourceInfo *persistence.ActivityInfo) *persi
 		HasRetryPolicy:           sourceInfo.HasRetryPolicy,
 		InitialInterval:          sourceInfo.InitialInterval,
 		BackoffCoefficient:       sourceInfo.BackoffCoefficient,
+		JitterCoefficient:        sourceInfo.JitterCoefficient,
 		MaximumInterval:          sourceInfo.MaximumInterval,
 		ExpirationTime:           sourceInfo.ExpirationTime,
 		MaximumAttempts:          sourceInfo.MaximumAttempts,

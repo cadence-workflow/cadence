@@ -404,6 +404,14 @@ func (w *WorkflowExecutionInfo) GetRetryBackoffCoefficient() (o float64) {
 	return
 }
 
+// GetRetryJitterCoefficient internal sql blob getter
+func (w *WorkflowExecutionInfo) GetRetryJitterCoefficient() (o float64) {
+	if w != nil {
+		return w.RetryJitterCoefficient
+	}
+	return
+}
+
 // GetParentWorkflowID internal sql blob getter
 func (w *WorkflowExecutionInfo) GetParentWorkflowID() (o string) {
 	if w != nil {
@@ -915,6 +923,30 @@ func (w *WorkflowExecutionInfo) GetChecksumEncoding() (o string) {
 	return
 }
 
+// GetImportSourceExecution internal sql blob getter
+func (w *WorkflowExecutionInfo) GetImportSourceExecution() (o *types.WorkflowExecution) {
+	if w != nil {
+		return w.ImportSourceExecution
+	}
+	return
+}
+
+// GetImportTimestamp internal sql blob getter
+func (w *WorkflowExecutionInfo) GetImportTimestamp() (o time.Time) {
+	if w != nil {
+		return w.ImportTimestamp
+	}
+	return
+}
+
+// GetImportInProgress internal sql blob getter
+func (w *WorkflowExecutionInfo) GetImportInProgress() (o bool) {
+	if w != nil {
+		return w.ImportInProgress
+	}
+	return
+}
+
 // GetVersion internal sql blob getter
 func (a *ActivityInfo) GetVersion() (o int64) {
 	if a != nil {
@@ -1158,6 +1190,14 @@ func (a *ActivityInfo) GetHasRetryPolicy() (o bool) {
 func (a *ActivityInfo) GetRetryBackoffCoefficient() (o float64) {
 	if a != nil {
 		return a.RetryBackoffCoefficient
+	}
+	return
+}
+
+// GetRetryJitterCoefficient internal sql blob getter
+func (a *ActivityInfo) GetRetryJitterCoefficient() (o float64) {
+	if a != nil {
+		return a.RetryJitterCoefficient
 	}
 	return
 }
@@ -1586,6 +1626,14 @@ func (t *TransferTaskInfo) GetOriginalTaskList() (o string) {
 func (t *TransferTaskInfo) GetOriginalTaskListKind() (o types.TaskListKind) {
 	if t != nil {
 		return t.OriginalTaskListKind
+	}
+	return
+}
+
+// GetSemaphoreName internal sql blob getter
+func (t *TransferTaskInfo) GetSemaphoreName() (o string) {
+	if t != nil {
+		return t.SemaphoreName
 	}
 	return
 }

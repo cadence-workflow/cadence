@@ -181,10 +181,19 @@ func (s *matchingEngineSuite) TearDownTest() {
 func (s *matchingEngineSuite) newMatchingEngine(
 	config *config.Config, taskMgr persistence.TaskManager,
 ) *matchingEngineImpl {
-	pct := membership.NewMockPercentageOnboarded(s.controller)
-	pct.EXPECT().Value().Return(0).AnyTimes()
+	taskListDifferentiator := matching.NewTaskListDifferentiator(
+		metrics.NewNoopMetricsClient(),
+		config.ExcludeShortLivedTaskListsFromShardManager,
+		dynamicproperties.GetBoolPropertyFn(false),
+		dynamicproperties.GetBoolPropertyFn(false),
+		dynamicproperties.GetIntPropertyFn(0),
+		commonConfig.DefaultNumMatchingShards,
+	)
 	e := NewEngine(
 		taskMgr,
+		persistence.NewMockSemaphoreTokenManager(s.controller),
+		persistence.NewMockSemaphoreMetadataManager(s.controller),
+		persistence.NewMockSemaphoreTaskManager(s.controller),
 		cluster.GetTestClusterMetadata(true),
 		s.mockHistoryClient,
 		s.mockMatchingClient,
@@ -195,12 +204,13 @@ func (s *matchingEngineSuite) newMatchingEngine(
 		tally.NoopScope,
 		s.mockDomainCache,
 		s.mockMembershipResolver,
+		newTestTaskListRouter(s.mockMembershipResolver),
 		s.isolationState,
 		s.mockTimeSource,
 		s.mockShardExecutorClient,
 		defaultSDExecutorConfig(),
+		taskListDifferentiator,
 		nil,
-		pct,
 	).(*matchingEngineImpl)
 	// Replace the real executor with a mock that behaves as a fully onboarded SD executor.
 	mockExec := executorclient.NewMockExecutor[tasklist.ShardProcessor](s.controller)

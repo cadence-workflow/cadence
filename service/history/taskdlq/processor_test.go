@@ -25,12 +25,14 @@ package taskdlq
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/uber-go/tally"
 	"go.uber.org/mock/gomock"
 
 	"github.com/uber/cadence/common/cache"
@@ -40,86 +42,10 @@ import (
 	"github.com/uber/cadence/common/log/testlogger"
 	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/persistence"
+	"github.com/uber/cadence/common/types"
 	"github.com/uber/cadence/service/history/constants"
 	"github.com/uber/cadence/service/history/shard"
 )
-
-func TestHostLimiter_BoundsConcurrentProcessingAcrossShards(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	limiter := NewHostLimiter(1)
-	mgr := persistence.NewMockHistoryTaskDLQManager(ctrl)
-	reinjector := NewMockTaskReinjector(ctrl)
-
-	newProc := func(shardID int) *ProcessorImpl {
-		return NewProcessor(ProcessorParams{
-			ShardID:                shardID,
-			Manager:                mgr,
-			DomainName:             func(id string) (string, error) { return id, nil },
-			Reinjector:             reinjector,
-			PageSize:               10,
-			Interval:               dynamicproperties.GetDurationPropertyFnFilteredByShardID(time.Hour),
-			FailoverJitterMaxDelay: dynamicproperties.GetDurationPropertyFn(0),
-			DomainMode:             dynamicproperties.GetStringPropertyFnFilteredByDomain(constants.HistoryTaskDLQModeEnabled),
-			Enabled:                dynamicproperties.GetBoolPropertyFn(true),
-			HostLimiter:            limiter,
-			TimeSource:             clock.NewMockedTimeSource(),
-			MetricsClient:          metrics.NewNoopMetricsClient(),
-			Logger:                 testlogger.New(t),
-		})
-	}
-	proc1 := newProc(1)
-	proc2 := newProc(2)
-
-	entered1 := make(chan struct{})
-	release1 := make(chan struct{})
-	var secondStarted atomic.Bool
-	done2 := make(chan struct{})
-
-	mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{
-		ShardID:  1,
-		DomainID: "test-domain",
-	}).DoAndReturn(func(ctx context.Context, req persistence.HistoryDLQGetAckLevelsRequest) ([]persistence.HistoryDLQAckLevel, error) {
-		close(entered1)
-		select {
-		case <-release1:
-		case <-ctx.Done():
-		}
-		return nil, nil
-	})
-	mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{
-		ShardID:  2,
-		DomainID: "test-domain",
-	}).DoAndReturn(func(ctx context.Context, req persistence.HistoryDLQGetAckLevelsRequest) ([]persistence.HistoryDLQAckLevel, error) {
-		secondStarted.Store(true)
-		close(done2)
-		return nil, nil
-	})
-
-	require.NoError(t, proc1.Start(context.Background()))
-	defer proc1.Stop(context.Background())
-	require.NoError(t, proc2.Start(context.Background()))
-	defer proc2.Stop(context.Background())
-
-	proc1.FailoverPartitions([]Partition{{DomainID: "test-domain"}})
-	select {
-	case <-entered1: // proc1 now holds the single host slot inside its DB call
-	case <-time.After(5 * time.Second):
-		t.Fatal("first shard's DLQ processing never started")
-	}
-
-	proc2.FailoverPartitions([]Partition{{DomainID: "test-domain"}})
-	time.Sleep(100 * time.Millisecond)
-	require.False(t, secondStarted.Load(), "second shard's DLQ query ran while the host slot was held")
-
-	close(release1)
-	select {
-	case <-done2:
-	case <-time.After(5 * time.Second):
-		t.Fatal("second shard's DLQ processing never ran after the slot freed")
-	}
-}
 
 const (
 	defaultTestProcessingInterval = 15 * time.Second
@@ -149,6 +75,7 @@ type newProcessorParams struct {
 	ProcessingEnabled bool
 	TimeSource        clock.TimeSource
 	MaxReadLevel      MaxReadLevelFn
+	HostBudget        HostBudget
 }
 
 // newProcessor builds a ProcessorImpl with the given dependencies and sensible test defaults.
@@ -175,6 +102,7 @@ func newProcessor(
 		MetricsClient:          metrics.NewNoopMetricsClient(),
 		Logger:                 testlogger.New(t),
 		MaxReadLevel:           params.MaxReadLevel,
+		HostBudget:             params.HostBudget,
 	})
 }
 
@@ -685,24 +613,209 @@ func TestProcessShard_WhenOnePartitionFails_ReturnsErrorButProcessesRemainingPar
 	assert.ErrorIs(t, err, getTasksErr)
 }
 
-func TestProcessPartition_WhenGetAckLevelsFails_ReturnsError(t *testing.T) {
+func TestProcessPartitions_ReadsAckLevelsOncePerBatch(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	proc, mgr, _ := setupProcessor(t, ctrl)
+
+	level := func(domainID, scope, name string) persistence.HistoryDLQAckLevel {
+		return persistence.HistoryDLQAckLevel{
+			ShardID: 1, DomainID: domainID, ClusterAttributeScope: scope, ClusterAttributeName: name,
+			TaskCategory:         persistence.HistoryTaskCategoryTransfer,
+			AckLevelVisibilityTS: time.Unix(0, 0).UTC(), AckLevelTaskID: -1,
+		}
+	}
+	inBatch := []persistence.HistoryDLQAckLevel{
+		level("d1", "region", "r1"),
+		level("d1", "region", "r2"),
+		level("d2", "", ""),
+	}
+	outside := []persistence.HistoryDLQAckLevel{
+		level("d1", "region", "r3"), // same domain, partition not in the batch
+		level("d3", "", ""),         // other domain
+	}
+
+	// Exactly one shard-scoped read for the whole batch.
+	mgr.EXPECT().
+		GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}).
+		Return(append(append([]persistence.HistoryDLQAckLevel{}, inBatch...), outside...), nil).
+		Times(1)
+
+	// One task read per row in the batch, none for rows outside it.
+	read := make(map[Partition]int)
+	mgr.EXPECT().GetHistoryDLQTasks(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req persistence.HistoryDLQGetTasksRequest) (persistence.HistoryDLQGetTasksResponse, error) {
+			read[Partition{DomainID: req.DomainID, ClusterAttributeScope: req.ClusterAttributeScope, ClusterAttributeName: req.ClusterAttributeName}]++
+			return persistence.HistoryDLQGetTasksResponse{}, nil
+		}).Times(len(inBatch))
+
+	require.NoError(t, proc.ProcessPartitions(context.Background(), []Partition{
+		{DomainID: "d1", ClusterAttributeScope: "region", ClusterAttributeName: "r1"},
+		{DomainID: "d1", ClusterAttributeScope: "region", ClusterAttributeName: "r2"},
+		{DomainID: "d2"},
+	}))
+	assert.Equal(t, map[Partition]int{
+		{DomainID: "d1", ClusterAttributeScope: "region", ClusterAttributeName: "r1"}: 1,
+		{DomainID: "d1", ClusterAttributeScope: "region", ClusterAttributeName: "r2"}: 1,
+		{DomainID: "d2"}: 1,
+	}, read)
+}
+
+func TestProcessPartitions_DefaultPartitionMatchesEveryRowOfItsDomain(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	proc, mgr, _ := setupProcessor(t, ctrl)
+
+	level := func(domainID, scope, name string) persistence.HistoryDLQAckLevel {
+		return persistence.HistoryDLQAckLevel{
+			ShardID: 1, DomainID: domainID, ClusterAttributeScope: scope, ClusterAttributeName: name,
+			TaskCategory:         persistence.HistoryTaskCategoryTransfer,
+			AckLevelVisibilityTS: time.Unix(0, 0).UTC(), AckLevelTaskID: -1,
+		}
+	}
+	mgr.EXPECT().
+		GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}).
+		Return([]persistence.HistoryDLQAckLevel{
+			level("ap", "", ""),
+			level("ap", "region", "r1"), // left over from when the domain was active-active
+			level("aa", "region", "r1"),
+			level("aa", "region", "r2"), // not in the batch
+		}, nil).
+		Times(1)
+
+	read := make(map[Partition]int)
+	mgr.EXPECT().GetHistoryDLQTasks(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req persistence.HistoryDLQGetTasksRequest) (persistence.HistoryDLQGetTasksResponse, error) {
+			read[Partition{DomainID: req.DomainID, ClusterAttributeScope: req.ClusterAttributeScope, ClusterAttributeName: req.ClusterAttributeName}]++
+			return persistence.HistoryDLQGetTasksResponse{}, nil
+		}).Times(3)
+
+	// The active-passive failover callback enqueues Partition{DomainID} with no attribute. Like the
+	// by-domain read it replaces, it covers every row of the domain.
+	require.NoError(t, proc.ProcessPartitions(context.Background(), []Partition{
+		{DomainID: "ap"},
+		{DomainID: "aa", ClusterAttributeScope: "region", ClusterAttributeName: "r1"},
+	}))
+	assert.Equal(t, map[Partition]int{
+		{DomainID: "ap"}: 1,
+		{DomainID: "ap", ClusterAttributeScope: "region", ClusterAttributeName: "r1"}: 1,
+		{DomainID: "aa", ClusterAttributeScope: "region", ClusterAttributeName: "r1"}: 1,
+	}, read)
+}
+
+func TestProcessPartitions_ChecksDomainModeOncePerDomain(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mgr := persistence.NewMockHistoryTaskDLQManager(ctrl)
+	modeChecks := make(map[string]int)
+	proc := NewProcessor(ProcessorParams{
+		ShardID:    1,
+		Manager:    mgr,
+		DomainName: func(id string) (string, error) { return id, nil },
+		Reinjector: NewMockTaskReinjector(ctrl),
+		PageSize:   10,
+		Interval:   dynamicproperties.GetDurationPropertyFnFilteredByShardID(defaultTestProcessingInterval),
+		DomainMode: func(domain string) string {
+			modeChecks[domain]++
+			return constants.HistoryTaskDLQModeDisabled
+		},
+		Enabled:       dynamicproperties.GetBoolPropertyFn(true),
+		TimeSource:    clock.NewMockedTimeSource(),
+		MetricsClient: metrics.NewNoopMetricsClient(),
+		Logger:        testlogger.New(t),
+	})
+
+	var parts []Partition
+	for i := 0; i < 50; i++ {
+		parts = append(parts, Partition{DomainID: "d", ClusterAttributeScope: "region", ClusterAttributeName: fmt.Sprintf("r%d", i)})
+	}
+	parts = append(parts, Partition{DomainID: "e"})
+
+	require.NoError(t, proc.ProcessPartitions(context.Background(), parts))
+	assert.Equal(t, map[string]int{"d": 1, "e": 1}, modeChecks)
+}
+
+func TestProcessPartitions_DomainMode(t *testing.T) {
+	tests := []struct {
+		name          string
+		partitions    []Partition
+		enabled       map[string]bool
+		ackLevels     []persistence.HistoryDLQAckLevel
+		wantAckReads  int
+		wantTaskReads int
+	}{
+		{
+			name:         "all partitions disabled makes no persistence call",
+			partitions:   []Partition{{DomainID: "off1"}, {DomainID: "off2", ClusterAttributeScope: "s", ClusterAttributeName: "n"}},
+			enabled:      map[string]bool{},
+			wantAckReads: 0,
+		},
+		{
+			name:       "disabled partitions are dropped from the batch",
+			partitions: []Partition{{DomainID: "on"}, {DomainID: "off"}},
+			enabled:    map[string]bool{"on": true},
+			ackLevels: []persistence.HistoryDLQAckLevel{
+				{ShardID: 1, DomainID: "on", TaskCategory: persistence.HistoryTaskCategoryTransfer, AckLevelVisibilityTS: time.Unix(0, 0).UTC(), AckLevelTaskID: -1},
+				{ShardID: 1, DomainID: "off", TaskCategory: persistence.HistoryTaskCategoryTransfer, AckLevelVisibilityTS: time.Unix(0, 0).UTC(), AckLevelTaskID: -1},
+			},
+			wantAckReads:  1,
+			wantTaskReads: 1,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+
+			mgr := persistence.NewMockHistoryTaskDLQManager(ctrl)
+			proc := NewProcessor(ProcessorParams{
+				ShardID:    1,
+				Manager:    mgr,
+				DomainName: func(id string) (string, error) { return id, nil },
+				Reinjector: NewMockTaskReinjector(ctrl),
+				PageSize:   10,
+				Interval:   dynamicproperties.GetDurationPropertyFnFilteredByShardID(defaultTestProcessingInterval),
+				DomainMode: func(domain string) string {
+					if tc.enabled[domain] {
+						return constants.HistoryTaskDLQModeEnabled
+					}
+					return constants.HistoryTaskDLQModeDisabled
+				},
+				Enabled:       dynamicproperties.GetBoolPropertyFn(true),
+				TimeSource:    clock.NewMockedTimeSource(),
+				MetricsClient: metrics.NewNoopMetricsClient(),
+				Logger:        testlogger.New(t),
+			})
+
+			mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}).
+				Return(tc.ackLevels, nil).Times(tc.wantAckReads)
+			mgr.EXPECT().GetHistoryDLQTasks(gomock.Any(), gomock.Any()).
+				Return(persistence.HistoryDLQGetTasksResponse{}, nil).Times(tc.wantTaskReads)
+
+			require.NoError(t, proc.ProcessPartitions(context.Background(), tc.partitions))
+		})
+	}
+}
+
+func TestProcessPartitions_WhenGetAckLevelsFails_ReturnsError(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
 	proc, mgr, _ := setupProcessor(t, ctrl)
 	storeErr := errors.New("partition error")
 	mgr.EXPECT().
-		GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{
-			ShardID: 1, DomainID: "d", ClusterAttributeScope: "s", ClusterAttributeName: "n",
-		}).
+		GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}).
 		Return(nil, storeErr)
 
-	err := proc.ProcessPartition(context.Background(), "d", "s", "n")
+	err := proc.ProcessPartitions(context.Background(), []Partition{{DomainID: "d", ClusterAttributeScope: "s", ClusterAttributeName: "n"}})
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "partition error")
 }
 
-func TestProcessPartition_WhenMultipleTaskTypes_ProcessesAll(t *testing.T) {
+func TestProcessPartitions_WhenMultipleTaskTypes_ProcessesAll(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
@@ -720,14 +833,12 @@ func TestProcessPartition_WhenMultipleTaskTypes_ProcessesAll(t *testing.T) {
 	}
 
 	mgr.EXPECT().
-		GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{
-			ShardID: 1, DomainID: "d", ClusterAttributeScope: "s", ClusterAttributeName: "n",
-		}).
+		GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}).
 		Return([]persistence.HistoryDLQAckLevel{transferAL, timerAL}, nil)
 	mgr.EXPECT().GetHistoryDLQTasks(gomock.Any(), gomock.Any()).Return(persistence.HistoryDLQGetTasksResponse{}, nil)
 	mgr.EXPECT().GetHistoryDLQTasks(gomock.Any(), gomock.Any()).Return(persistence.HistoryDLQGetTasksResponse{}, nil)
 
-	assert.NoError(t, proc.ProcessPartition(context.Background(), "d", "s", "n"))
+	assert.NoError(t, proc.ProcessPartitions(context.Background(), []Partition{{DomainID: "d", ClusterAttributeScope: "s", ClusterAttributeName: "n"}}))
 }
 
 func TestAdvanceAckLevel(t *testing.T) {
@@ -807,7 +918,7 @@ func TestProcessShard_WhenReinjectAndAdvanceAckLevelBothFail_ReturnsBothErrors(t
 	assert.ErrorIs(t, err, updateErr)
 }
 
-func TestProcessShard_AndProcessPartition_AreSerializedByMutex(t *testing.T) {
+func TestProcessShard_AndProcessPartitions_AreSerializedByMutex(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
@@ -829,7 +940,7 @@ func TestProcessShard_AndProcessPartition_AreSerializedByMutex(t *testing.T) {
 		<-shardBlocked
 		return nil, nil
 	})
-	mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), gomock.Any()).DoAndReturn(
+	mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}).DoAndReturn(
 		func(_ context.Context, _ persistence.HistoryDLQGetAckLevelsRequest) ([]persistence.HistoryDLQAckLevel, error) {
 			close(partitionRan)
 			return nil, nil
@@ -842,12 +953,14 @@ func TestProcessShard_AndProcessPartition_AreSerializedByMutex(t *testing.T) {
 	<-shardStarted
 
 	partitionDone := make(chan error, 1)
-	go func() { partitionDone <- proc.ProcessPartition(context.Background(), "d", "s", "n") }()
+	go func() {
+		partitionDone <- proc.ProcessPartitions(context.Background(), []Partition{{DomainID: "d", ClusterAttributeScope: "s", ClusterAttributeName: "n"}})
+	}()
 
-	// ProcessPartition must not run while ProcessShard holds the mutex.
+	// ProcessPartitions must not run while ProcessShard holds the mutex.
 	select {
 	case <-partitionRan:
-		t.Fatal("ProcessPartition ran while ProcessShard held the mutex")
+		t.Fatal("ProcessPartitions ran while ProcessShard held the mutex")
 	case <-time.After(10 * time.Millisecond):
 	}
 
@@ -858,7 +971,7 @@ func TestProcessShard_AndProcessPartition_AreSerializedByMutex(t *testing.T) {
 	case err := <-partitionDone:
 		assert.NoError(t, err)
 	case <-time.After(time.Second):
-		t.Fatal("ProcessPartition did not run after ProcessShard released the mutex")
+		t.Fatal("ProcessPartitions did not run after ProcessShard released the mutex")
 	}
 }
 
@@ -1136,7 +1249,7 @@ func TestProcessShard_WhenDomainNotEnabled_SkipsProcessing(t *testing.T) {
 	assert.NoError(t, proc.ProcessShard(context.Background()))
 }
 
-func TestFailoverPartitions_DispatchesToProcessPartition(t *testing.T) {
+func TestFailoverPartitions_DispatchesToProcessPartitions(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
@@ -1169,16 +1282,10 @@ func TestFailoverPartitions_DispatchesToProcessPartition(t *testing.T) {
 
 	select {
 	case req := <-processed:
-		// The partition keys must be passed through verbatim so the store issues a
-		// by-cluster-attribute query for exactly this partition.
-		assert.Equal(t, persistence.HistoryDLQGetAckLevelsRequest{
-			ShardID:               1,
-			DomainID:              "test-domain",
-			ClusterAttributeScope: "scope",
-			ClusterAttributeName:  "name",
-		}, req)
+		// A failover batch issues one shard-scoped read, never a partition-filtered one.
+		assert.Equal(t, persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}, req)
 	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for FailoverPartitions to trigger ProcessPartition")
+		t.Fatal("timed out waiting for FailoverPartitions to trigger ProcessPartitions")
 	}
 }
 
@@ -1237,8 +1344,7 @@ func TestFailoverPartitions_PreemptsInProgressSweep(t *testing.T) {
 	ts := clock.NewMockedTimeSource()
 	mgr := persistence.NewMockHistoryTaskDLQManager(ctrl)
 
-	// Buffered so the restarted sweep after preemption can send again without a second reader.
-	sweepStarted := make(chan struct{}, 10)
+	sweepStarted := make(chan struct{}, 1)
 	partitionRan := make(chan persistence.HistoryDLQGetAckLevelsRequest, 1)
 
 	// Shard-level sweep query: blocks until its context is canceled by the preemption.
@@ -1247,18 +1353,16 @@ func TestFailoverPartitions_PreemptsInProgressSweep(t *testing.T) {
 			sweepStarted <- struct{}{}
 			<-ctx.Done()
 			return nil, ctx.Err()
-		}).AnyTimes()
-	// Partition-level failover query: must run once the sweep has been preempted.
-	mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{
-		ShardID: 1, DomainID: "d", ClusterAttributeScope: "s", ClusterAttributeName: "n",
-	}).DoAndReturn(
+		})
+	// Failover batch query: must run once the sweep has been preempted.
+	mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}).DoAndReturn(
 		func(_ context.Context, req persistence.HistoryDLQGetAckLevelsRequest) ([]persistence.HistoryDLQAckLevel, error) {
 			select {
 			case partitionRan <- req:
 			default:
 			}
 			return nil, nil
-		}).AnyTimes()
+		})
 
 	proc := newProcessor(t, newProcessorParams{
 		Manager:           mgr,
@@ -1284,9 +1388,7 @@ func TestFailoverPartitions_PreemptsInProgressSweep(t *testing.T) {
 
 	select {
 	case req := <-partitionRan:
-		assert.Equal(t, "d", req.DomainID)
-		assert.Equal(t, "s", req.ClusterAttributeScope)
-		assert.Equal(t, "n", req.ClusterAttributeName)
+		assert.Equal(t, persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}, req)
 	case <-time.After(5 * time.Second):
 		t.Fatal("failover partition was not processed after preempting the sweep")
 	}
@@ -1322,7 +1424,7 @@ func TestFailoverPartitions_WhenNotEnabled_DoesNotProcess(t *testing.T) {
 	// enabled() is false, so the loop drains the request but must not process it.
 	select {
 	case <-called:
-		t.Fatal("ProcessPartition ran while the processor was disabled")
+		t.Fatal("ProcessPartitions ran while the processor was disabled")
 	case <-time.After(200 * time.Millisecond):
 	}
 }
@@ -1350,10 +1452,7 @@ func TestFailoverPartitions_JitterDelaysProcessing(t *testing.T) {
 	})
 
 	processed := make(chan struct{}, 1)
-	mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{
-		ShardID:  1,
-		DomainID: "test-domain",
-	}).DoAndReturn(func(ctx context.Context, req persistence.HistoryDLQGetAckLevelsRequest) ([]persistence.HistoryDLQAckLevel, error) {
+	mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}).DoAndReturn(func(ctx context.Context, req persistence.HistoryDLQGetAckLevelsRequest) ([]persistence.HistoryDLQAckLevel, error) {
 		processed <- struct{}{}
 		return nil, nil
 	})
@@ -1403,10 +1502,7 @@ func TestFailoverPartitions_ZeroJitterProcessesImmediately(t *testing.T) {
 	})
 
 	processed := make(chan struct{}, 1)
-	mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{
-		ShardID:  1,
-		DomainID: "test-domain",
-	}).DoAndReturn(func(ctx context.Context, req persistence.HistoryDLQGetAckLevelsRequest) ([]persistence.HistoryDLQAckLevel, error) {
+	mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}).DoAndReturn(func(ctx context.Context, req persistence.HistoryDLQGetAckLevelsRequest) ([]persistence.HistoryDLQAckLevel, error) {
 		processed <- struct{}{}
 		return nil, nil
 	})
@@ -1422,9 +1518,9 @@ func TestFailoverPartitions_ZeroJitterProcessesImmediately(t *testing.T) {
 	}
 }
 
-// TestProcessPartition_ChecksDomainModeByDomainName verifies the domain mode filter is queried
+// TestProcessPartitions_ChecksDomainModeByDomainName verifies the domain mode filter is queried
 // by domain name, not domain ID.
-func TestProcessPartition_ChecksDomainModeByDomainName(t *testing.T) {
+func TestProcessPartitions_ChecksDomainModeByDomainName(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
@@ -1452,7 +1548,7 @@ func TestProcessPartition_ChecksDomainModeByDomainName(t *testing.T) {
 		Logger:        testlogger.New(t),
 	})
 
-	assert.NoError(t, proc.ProcessPartition(context.Background(), "domain-id-1", "scope", "name"))
+	assert.NoError(t, proc.ProcessPartitions(context.Background(), []Partition{{DomainID: "domain-id-1", ClusterAttributeScope: "scope", ClusterAttributeName: "name"}}))
 	assert.Equal(t, "domain-name-1", capturedDomain)
 }
 
@@ -1492,4 +1588,285 @@ func TestProcessShard_ChecksDomainModeByDomainName(t *testing.T) {
 
 	assert.NoError(t, proc.ProcessShard(context.Background()))
 	assert.Equal(t, "domain-name-2", capturedDomain)
+}
+
+// countingBudget records every Wait; it never blocks.
+type countingBudget struct {
+	waits atomic.Int64
+}
+
+func (b *countingBudget) Wait(ctx context.Context) error {
+	b.waits.Add(1)
+	return ctx.Err()
+}
+
+func TestProcessShard_WaitsOnHostBudgetBeforeEachPersistenceCall(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	budget := &countingBudget{}
+	mgr := persistence.NewMockHistoryTaskDLQManager(ctrl)
+	reinjector := NewMockTaskReinjector(ctrl)
+	proc := newProcessor(t, newProcessorParams{
+		Manager:           mgr,
+		Reinjector:        reinjector,
+		DomainMode:        constants.HistoryTaskDLQModeEnabled,
+		ProcessingEnabled: true,
+		TimeSource:        clock.NewMockedTimeSource(),
+		HostBudget:        budget,
+	})
+
+	al := baseAckLevel(1)
+	page1 := []persistence.Task{newMockTask(ctrl, 10)}
+	page2 := []persistence.Task{newMockTask(ctrl, 20)}
+	mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}).
+		Return([]persistence.HistoryDLQAckLevel{al}, nil)
+	mgr.EXPECT().GetHistoryDLQTasks(gomock.Any(), gomock.Any()).
+		Return(persistence.HistoryDLQGetTasksResponse{Tasks: page1, NextPageToken: []byte("next")}, nil)
+	mgr.EXPECT().GetHistoryDLQTasks(gomock.Any(), gomock.Any()).
+		Return(persistence.HistoryDLQGetTasksResponse{Tasks: page2}, nil)
+	reinjector.EXPECT().ReinjectHistoryTasks(gomock.Any(), page1).Return(nil)
+	reinjector.EXPECT().ReinjectHistoryTasks(gomock.Any(), page2).Return(nil)
+	mgr.EXPECT().UpdateHistoryDLQAckLevel(gomock.Any(), gomock.Any()).Return(nil)
+	mgr.EXPECT().DeleteHistoryDLQTasks(gomock.Any(), gomock.Any()).Return(nil)
+
+	require.NoError(t, proc.ProcessShard(context.Background()))
+	// 1 ack-level read + 2 task pages + 2 reinjections + 1 ack update + 1 task delete.
+	assert.Equal(t, int64(7), budget.waits.Load())
+}
+
+func TestProcessShard_RetriesServiceBusyWithBackoff(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	ts := clock.NewMockedTimeSource()
+	testScope := tally.NewTestScope("", nil)
+	mgr := persistence.NewMockHistoryTaskDLQManager(ctrl)
+	proc := NewProcessor(ProcessorParams{
+		ShardID:                1,
+		Manager:                mgr,
+		DomainName:             func(id string) (string, error) { return id, nil },
+		Reinjector:             NewMockTaskReinjector(ctrl),
+		PageSize:               10,
+		Interval:               dynamicproperties.GetDurationPropertyFnFilteredByShardID(time.Hour),
+		FailoverJitterMaxDelay: dynamicproperties.GetDurationPropertyFn(0),
+		DomainMode:             dynamicproperties.GetStringPropertyFnFilteredByDomain(constants.HistoryTaskDLQModeEnabled),
+		Enabled:                dynamicproperties.GetBoolPropertyFn(true),
+		HostBudget:             &countingBudget{},
+		TimeSource:             ts,
+		MetricsClient:          metrics.NewClient(testScope, metrics.History, metrics.MigrationConfig{}),
+		Logger:                 testlogger.New(t),
+	})
+
+	al := baseAckLevel(1)
+	mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}).
+		Return([]persistence.HistoryDLQAckLevel{al}, nil)
+	// Two ServiceBusy responses, then success: three calls in total.
+	busy := &types.ServiceBusyError{Message: "Persistence Max QPS Reached."}
+	gomock.InOrder(
+		mgr.EXPECT().GetHistoryDLQTasks(gomock.Any(), gomock.Any()).Return(persistence.HistoryDLQGetTasksResponse{}, busy),
+		mgr.EXPECT().GetHistoryDLQTasks(gomock.Any(), gomock.Any()).Return(persistence.HistoryDLQGetTasksResponse{}, fmt.Errorf("wrapped: %w", busy)),
+		mgr.EXPECT().GetHistoryDLQTasks(gomock.Any(), gomock.Any()).Return(persistence.HistoryDLQGetTasksResponse{}, nil),
+	)
+
+	done := make(chan error, 1)
+	go func() { done <- proc.ProcessShard(context.Background()) }()
+	// Each ServiceBusy arms one backoff timer on the mocked clock; advancing past the maximum
+	// interval (5s) fires it. Two busy responses → two timers.
+	for i := 0; i < 2; i++ {
+		ts.BlockUntil(1)
+		ts.Advance(5 * time.Second)
+	}
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("ProcessShard did not finish after the backoff timers fired")
+	}
+
+	assert.Equal(t, int64(2), busyResponses(testScope))
+}
+
+// TestFailoverPreemptsSweepSleepingInBusyBackoff pins that a failover arriving while the
+// periodic sweep sleeps in a ServiceBusy backoff does not wait for the backoff to elapse:
+// FailoverPartitions cancels the sweep context, the retrier's sleep selects on it, and the
+// failover batch is processed without the clock advancing.
+func TestFailoverPreemptsSweepSleepingInBusyBackoff(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	ts := clock.NewMockedTimeSource()
+	testScope := tally.NewTestScope("", nil)
+	mgr := persistence.NewMockHistoryTaskDLQManager(ctrl)
+	proc := NewProcessor(ProcessorParams{
+		ShardID:                1,
+		Manager:                mgr,
+		DomainName:             func(id string) (string, error) { return id, nil },
+		Reinjector:             NewMockTaskReinjector(ctrl),
+		PageSize:               10,
+		Interval:               dynamicproperties.GetDurationPropertyFnFilteredByShardID(time.Hour),
+		FailoverJitterMaxDelay: dynamicproperties.GetDurationPropertyFn(0),
+		DomainMode:             dynamicproperties.GetStringPropertyFnFilteredByDomain(constants.HistoryTaskDLQModeEnabled),
+		Enabled:                dynamicproperties.GetBoolPropertyFn(true),
+		HostBudget:             &countingBudget{},
+		TimeSource:             ts,
+		MetricsClient:          metrics.NewClient(testScope, metrics.History, metrics.MigrationConfig{}),
+		Logger:                 testlogger.New(t),
+	})
+
+	al := baseAckLevel(1)
+	// One ack-level read for the sweep, one for the failover batch.
+	mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}).
+		Return([]persistence.HistoryDLQAckLevel{al}, nil).Times(2)
+	failoverRead := make(chan struct{})
+	busy := &types.ServiceBusyError{Message: "Persistence Max QPS Reached."}
+	gomock.InOrder(
+		// The sweep's task read is busy exactly once: a second call would mean the backoff
+		// sleep ran to completion instead of being cut short by the failover.
+		mgr.EXPECT().GetHistoryDLQTasks(gomock.Any(), gomock.Any()).Return(persistence.HistoryDLQGetTasksResponse{}, busy).Times(1),
+		// The failover's task read.
+		mgr.EXPECT().GetHistoryDLQTasks(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, persistence.HistoryDLQGetTasksRequest) (persistence.HistoryDLQGetTasksResponse, error) {
+			close(failoverRead)
+			return persistence.HistoryDLQGetTasksResponse{}, nil
+		}),
+	)
+
+	require.NoError(t, proc.Start(context.Background()))
+	defer proc.Stop(context.Background())
+
+	// Fire the sweep timer (interval 1h plus jitter).
+	ts.BlockUntil(1)
+	ts.Advance(2 * time.Hour)
+	// The sweep timer is reset only after runSweep returns, so the one pending timer now is
+	// the busy backoff sleep.
+	ts.BlockUntil(1)
+
+	proc.FailoverPartitions([]Partition{{DomainID: "test-domain"}})
+	// Deliberately no ts.Advance: the failover must not wait for the backoff.
+	select {
+	case <-failoverRead:
+	case <-time.After(5 * time.Second):
+		t.Fatal("failover waited on the sweep's busy backoff instead of preempting it")
+	}
+
+	assert.Equal(t, int64(1), busyResponses(testScope))
+}
+
+// busyResponses sums the busy-responses counter across every tag set in the scope.
+func busyResponses(scope tally.TestScope) int64 {
+	var n int64
+	for _, c := range scope.Snapshot().Counters() {
+		if c.Name() == "history_task_dlq_busy_responses" {
+			n += c.Value()
+		}
+	}
+	return n
+}
+
+func TestProcessShard_ServiceBusyExhausted_ReturnsError(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	ts := clock.NewMockedTimeSource()
+	mgr := persistence.NewMockHistoryTaskDLQManager(ctrl)
+	proc := newProcessor(t, newProcessorParams{
+		Manager:           mgr,
+		Reinjector:        NewMockTaskReinjector(ctrl),
+		DomainMode:        constants.HistoryTaskDLQModeEnabled,
+		ProcessingEnabled: true,
+		TimeSource:        ts,
+		HostBudget:        &countingBudget{},
+	})
+	testScope := tally.NewTestScope("", nil)
+	proc.metricsClient = metrics.NewClient(testScope, metrics.History, metrics.MigrationConfig{})
+
+	al := baseAckLevel(1)
+	mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}).
+		Return([]persistence.HistoryDLQAckLevel{al}, nil)
+	busy := &types.ServiceBusyError{Message: "Persistence Max QPS Reached."}
+	// MaximumAttempts is 5: five busy responses exhaust the retrier.
+	mgr.EXPECT().GetHistoryDLQTasks(gomock.Any(), gomock.Any()).Return(persistence.HistoryDLQGetTasksResponse{}, busy).Times(5)
+
+	done := make(chan error, 1)
+	go func() { done <- proc.ProcessShard(context.Background()) }()
+	for i := 0; i < 4; i++ { // 5 attempts → 4 backoff sleeps
+		ts.BlockUntil(1)
+		ts.Advance(5 * time.Second)
+	}
+	select {
+	case err := <-done:
+		require.Error(t, err)
+		var got *types.ServiceBusyError
+		assert.ErrorAs(t, err, &got)
+	case <-time.After(5 * time.Second):
+		t.Fatal("ProcessShard did not finish after exhausting retries")
+	}
+	// Every busy response is counted, including the fifth one that is not retried.
+	assert.Equal(t, int64(5), busyResponses(testScope))
+}
+
+func TestProcessShard_NonBusyErrorIsNotRetried(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mgr := persistence.NewMockHistoryTaskDLQManager(ctrl)
+	proc := newProcessor(t, newProcessorParams{
+		Manager:           mgr,
+		Reinjector:        NewMockTaskReinjector(ctrl),
+		DomainMode:        constants.HistoryTaskDLQModeEnabled,
+		ProcessingEnabled: true,
+		TimeSource:        clock.NewMockedTimeSource(),
+		HostBudget:        &countingBudget{},
+	})
+
+	al := baseAckLevel(1)
+	mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}).
+		Return([]persistence.HistoryDLQAckLevel{al}, nil)
+	mgr.EXPECT().GetHistoryDLQTasks(gomock.Any(), gomock.Any()).Return(persistence.HistoryDLQGetTasksResponse{}, errors.New("db error")).Times(1)
+
+	err := proc.ProcessShard(context.Background())
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "db error")
+}
+
+func TestProcessShard_BusyThenNonBusyError_ReturnsTheNonBusyError(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	ts := clock.NewMockedTimeSource()
+	mgr := persistence.NewMockHistoryTaskDLQManager(ctrl)
+	proc := newProcessor(t, newProcessorParams{
+		Manager:           mgr,
+		Reinjector:        NewMockTaskReinjector(ctrl),
+		DomainMode:        constants.HistoryTaskDLQModeEnabled,
+		ProcessingEnabled: true,
+		TimeSource:        ts,
+		HostBudget:        &countingBudget{},
+	})
+
+	al := baseAckLevel(1)
+	mgr.EXPECT().GetHistoryDLQAckLevels(gomock.Any(), persistence.HistoryDLQGetAckLevelsRequest{ShardID: 1}).
+		Return([]persistence.HistoryDLQAckLevel{al}, nil)
+	lost := &types.ShardOwnershipLostError{Message: "shard moved"}
+	gomock.InOrder(
+		mgr.EXPECT().GetHistoryDLQTasks(gomock.Any(), gomock.Any()).
+			Return(persistence.HistoryDLQGetTasksResponse{}, &types.ServiceBusyError{Message: "busy"}),
+		mgr.EXPECT().GetHistoryDLQTasks(gomock.Any(), gomock.Any()).
+			Return(persistence.HistoryDLQGetTasksResponse{}, lost),
+	)
+
+	done := make(chan error, 1)
+	go func() { done <- proc.ProcessShard(context.Background()) }()
+	ts.BlockUntil(1)
+	ts.Advance(5 * time.Second)
+	select {
+	case err := <-done:
+		require.Error(t, err)
+		var gotLost *types.ShardOwnershipLostError
+		assert.ErrorAs(t, err, &gotLost, "the last attempt's error must surface")
+		var gotBusy *types.ServiceBusyError
+		assert.False(t, errors.As(err, &gotBusy), "an earlier busy error must not mask the real failure")
+	case <-time.After(5 * time.Second):
+		t.Fatal("ProcessShard did not finish")
+	}
 }

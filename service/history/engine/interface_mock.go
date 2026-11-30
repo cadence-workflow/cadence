@@ -119,6 +119,21 @@ func (mr *MockEngineMockRecorder) DescribeWorkflowExecution(ctx, request any) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DescribeWorkflowExecution", reflect.TypeOf((*MockEngine)(nil).DescribeWorkflowExecution), ctx, request)
 }
 
+// EnqueueAsyncWorkflowMessage mocks base method.
+func (m *MockEngine) EnqueueAsyncWorkflowMessage(ctx context.Context, request *types.EnqueueAsyncWorkflowMessageRequest) (*types.EnqueueAsyncWorkflowMessageResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "EnqueueAsyncWorkflowMessage", ctx, request)
+	ret0, _ := ret[0].(*types.EnqueueAsyncWorkflowMessageResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// EnqueueAsyncWorkflowMessage indicates an expected call of EnqueueAsyncWorkflowMessage.
+func (mr *MockEngineMockRecorder) EnqueueAsyncWorkflowMessage(ctx, request any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EnqueueAsyncWorkflowMessage", reflect.TypeOf((*MockEngine)(nil).EnqueueAsyncWorkflowMessage), ctx, request)
+}
+
 // GetDLQReplicationMessages mocks base method.
 func (m *MockEngine) GetDLQReplicationMessages(ctx context.Context, taskInfos []*types.ReplicationTaskInfo) ([]*types.ReplicationTask, error) {
 	m.ctrl.T.Helper()
@@ -225,6 +240,18 @@ func (m *MockEngine) NotifyNewTransferTasks(info *common.NotifyTaskInfo) {
 func (mr *MockEngineMockRecorder) NotifyNewTransferTasks(info any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NotifyNewTransferTasks", reflect.TypeOf((*MockEngine)(nil).NotifyNewTransferTasks), info)
+}
+
+// NotifyNewVisibilityTasks mocks base method.
+func (m *MockEngine) NotifyNewVisibilityTasks(info *common.NotifyTaskInfo) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "NotifyNewVisibilityTasks", info)
+}
+
+// NotifyNewVisibilityTasks indicates an expected call of NotifyNewVisibilityTasks.
+func (mr *MockEngineMockRecorder) NotifyNewVisibilityTasks(info any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NotifyNewVisibilityTasks", reflect.TypeOf((*MockEngine)(nil).NotifyNewVisibilityTasks), info)
 }
 
 // PollMutableState mocks base method.
@@ -357,6 +384,21 @@ func (m *MockEngine) RecordDecisionTaskStarted(ctx context.Context, request *typ
 func (mr *MockEngineMockRecorder) RecordDecisionTaskStarted(ctx, request any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordDecisionTaskStarted", reflect.TypeOf((*MockEngine)(nil).RecordDecisionTaskStarted), ctx, request)
+}
+
+// RecordSemaphoreAcquired mocks base method.
+func (m *MockEngine) RecordSemaphoreAcquired(ctx context.Context, request *types.RecordSemaphoreAcquiredRequest) (*types.RecordSemaphoreAcquiredResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RecordSemaphoreAcquired", ctx, request)
+	ret0, _ := ret[0].(*types.RecordSemaphoreAcquiredResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RecordSemaphoreAcquired indicates an expected call of RecordSemaphoreAcquired.
+func (mr *MockEngineMockRecorder) RecordSemaphoreAcquired(ctx, request any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordSemaphoreAcquired", reflect.TypeOf((*MockEngine)(nil).RecordSemaphoreAcquired), ctx, request)
 }
 
 // RefreshWorkflowTasks mocks base method.

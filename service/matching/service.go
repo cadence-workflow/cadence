@@ -26,8 +26,8 @@ import (
 
 	"github.com/cadence-workflow/shard-manager/service/sharddistributor/client/clientcommon"
 
+	matchingClient "github.com/uber/cadence/client/matching"
 	"github.com/uber/cadence/common"
-	"github.com/uber/cadence/common/membership"
 	"github.com/uber/cadence/common/resource"
 	"github.com/uber/cadence/common/service"
 	"github.com/uber/cadence/service/matching/config"
@@ -45,15 +45,14 @@ type Service struct {
 	stopC                          chan struct{}
 	config                         *config.Config
 	ShardDistributorMatchingConfig clientcommon.Config
+	taskListDifferentiator         *matchingClient.TaskListDifferentiator
 	drainObserver                  clientcommon.DrainSignalObserver
-	percentageOnboarded            membership.PercentageOnboarded
 }
 
 // NewService builds a new cadence-matching service
 func NewService(
 	params *resource.Params,
 ) (resource.Resource, error) {
-
 	serviceConfig := config.NewConfig(
 		params.DynamicCollection,
 		params.OperationalDynamicConfig,
@@ -83,8 +82,8 @@ func NewService(
 		config:                         serviceConfig,
 		stopC:                          make(chan struct{}),
 		ShardDistributorMatchingConfig: params.ShardDistributorMatchingConfig,
+		taskListDifferentiator:         params.TaskListDifferentiator,
 		drainObserver:                  params.DrainObserver,
-		percentageOnboarded:            params.PercentageOnboarded,
 	}, nil
 }
 
@@ -99,6 +98,9 @@ func (s *Service) Start() {
 
 	engine := handler.NewEngine(
 		s.GetTaskManager(),
+		s.GetSemaphoreTokenManager(),
+		s.GetSemaphoreMetadataManager(),
+		s.GetSemaphoreTaskManager(),
 		s.GetClusterMetadata(),
 		s.GetHistoryClient(),
 		s.GetMatchingRawClient(), // Use non retry client inside matching
@@ -109,12 +111,13 @@ func (s *Service) Start() {
 		s.GetMetricsScope(),
 		s.GetDomainCache(),
 		s.GetMembershipResolver(),
+		s.GetTaskListRouter(),
 		s.GetIsolationGroupState(),
 		s.GetTimeSource(),
 		s.GetShardDistributorExecutorClient(),
 		s.ShardDistributorMatchingConfig,
+		s.taskListDifferentiator,
 		s.drainObserver,
-		s.percentageOnboarded,
 	)
 
 	s.handler = handler.NewHandler(engine, s.config, s.GetDomainCache(), s.GetMetricsClient(), s.GetLogger(), s.GetThrottledLogger())

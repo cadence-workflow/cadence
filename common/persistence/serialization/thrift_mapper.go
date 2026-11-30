@@ -264,6 +264,7 @@ func workflowExecutionInfoToThrift(info *WorkflowExecutionInfo) *sqlblobs.Workfl
 		RetryMaximumAttempts:                    &info.RetryMaximumAttempts,
 		RetryExpirationSeconds:                  durationToSecondsInt32Ptr(info.RetryExpiration),
 		RetryBackoffCoefficient:                 &info.RetryBackoffCoefficient,
+		RetryJitterCoefficient:                  &info.RetryJitterCoefficient,
 		RetryExpirationTimeNanos:                timeToUnixNanoPtr(info.RetryExpirationTimestamp),
 		RetryNonRetryableErrors:                 info.RetryNonRetryableErrors,
 		HasRetryPolicy:                          &info.HasRetryPolicy,
@@ -288,6 +289,9 @@ func workflowExecutionInfoToThrift(info *WorkflowExecutionInfo) *sqlblobs.Workfl
 		ChecksumEncoding:                        &info.ChecksumEncoding,
 		ActiveClusterSelectionPolicy:            info.ActiveClusterSelectionPolicy,
 		ActiveClusterSelectionPolicyEncoding:    &info.ActiveClusterSelectionPolicyEncoding,
+		ImportSourceExecution:                   thrift.FromWorkflowExecution(info.ImportSourceExecution),
+		ImportTimestampNanos:                    timeToUnixNanoPtrIfSet(info.ImportTimestamp),
+		ImportInProgress:                        boolPtrIfTrue(info.ImportInProgress),
 	}
 }
 
@@ -338,6 +342,7 @@ func workflowExecutionInfoFromThrift(info *sqlblobs.WorkflowExecutionInfo) *Work
 		RetryMaximumAttempts:                 info.GetRetryMaximumAttempts(),
 		RetryExpiration:                      common.SecondsToDuration(int64(info.GetRetryExpirationSeconds())),
 		RetryBackoffCoefficient:              info.GetRetryBackoffCoefficient(),
+		RetryJitterCoefficient:               info.GetRetryJitterCoefficient(),
 		RetryExpirationTimestamp:             timeFromUnixNano(info.GetRetryExpirationTimeNanos()),
 		RetryNonRetryableErrors:              info.RetryNonRetryableErrors,
 		HasRetryPolicy:                       info.GetHasRetryPolicy(),
@@ -363,6 +368,9 @@ func workflowExecutionInfoFromThrift(info *sqlblobs.WorkflowExecutionInfo) *Work
 		ChecksumEncoding:                     info.GetChecksumEncoding(),
 		ActiveClusterSelectionPolicy:         info.ActiveClusterSelectionPolicy,
 		ActiveClusterSelectionPolicyEncoding: info.GetActiveClusterSelectionPolicyEncoding(),
+		ImportSourceExecution:                thrift.ToWorkflowExecution(info.ImportSourceExecution),
+		ImportTimestamp:                      timeFromUnixNanoPtr(info.ImportTimestampNanos),
+		ImportInProgress:                     info.GetImportInProgress(),
 	}
 }
 
@@ -399,6 +407,7 @@ func activityInfoToThrift(info *ActivityInfo) *sqlblobs.ActivityInfo {
 		RetryMaximumAttempts:          &info.RetryMaximumAttempts,
 		RetryExpirationTimeNanos:      timeToUnixNanoPtr(info.RetryExpirationTimestamp),
 		RetryBackoffCoefficient:       &info.RetryBackoffCoefficient,
+		RetryJitterCoefficient:        &info.RetryJitterCoefficient,
 		RetryNonRetryableErrors:       info.RetryNonRetryableErrors,
 		RetryLastFailureReason:        &info.RetryLastFailureReason,
 		RetryLastWorkerIdentity:       &info.RetryLastWorkerIdentity,
@@ -443,6 +452,7 @@ func activityInfoFromThrift(info *sqlblobs.ActivityInfo) *ActivityInfo {
 		RetryMaximumAttempts:          info.GetRetryMaximumAttempts(),
 		RetryExpirationTimestamp:      timeFromUnixNano(info.GetRetryExpirationTimeNanos()),
 		RetryBackoffCoefficient:       info.GetRetryBackoffCoefficient(),
+		RetryJitterCoefficient:        info.GetRetryJitterCoefficient(),
 		RetryNonRetryableErrors:       info.RetryNonRetryableErrors,
 		RetryLastFailureReason:        info.GetRetryLastFailureReason(),
 		RetryLastWorkerIdentity:       info.GetRetryLastWorkerIdentity(),
@@ -702,6 +712,7 @@ func transferTaskInfoToThrift(info *TransferTaskInfo) *sqlblobs.TransferTaskInfo
 		VisibilityTimestampNanos: timeToUnixNanoPtr(info.VisibilityTimestamp),
 		OriginalTaskList:         &info.OriginalTaskList,
 		OriginalTaskListKind:     thrift.FromTaskListKind(&info.OriginalTaskListKind),
+		SemaphoreName:            &info.SemaphoreName,
 	}
 	if len(info.TargetDomainIDs) > 0 {
 		thriftTaskInfo.TargetDomainIDs = [][]byte{}
@@ -732,6 +743,7 @@ func transferTaskInfoFromThrift(info *sqlblobs.TransferTaskInfo) *TransferTaskIn
 		VisibilityTimestamp:     timeFromUnixNano(info.GetVisibilityTimestampNanos()),
 		OriginalTaskList:        info.GetOriginalTaskList(),
 		OriginalTaskListKind:    taskListKindFromThrift(info.OriginalTaskListKind),
+		SemaphoreName:           info.GetSemaphoreName(),
 	}
 	if len(info.GetTargetDomainIDs()) > 0 {
 		transferTaskInfo.TargetDomainIDs = []UUID{}
@@ -839,6 +851,21 @@ func timeToUnixNanoPtr(t time.Time) *int64 {
 	return common.Int64Ptr(t.UnixNano())
 }
 
+// timeToUnixNanoPtrIfSet and boolPtrIfTrue leave a field that is not set out of the blob.
+func timeToUnixNanoPtrIfSet(t time.Time) *int64 {
+	if t.IsZero() {
+		return nil
+	}
+	return timeToUnixNanoPtr(t)
+}
+
+func boolPtrIfTrue(b bool) *bool {
+	if !b {
+		return nil
+	}
+	return &b
+}
+
 func timePtr(t *int64) *time.Time {
 	if t == nil {
 		return nil
@@ -858,6 +885,15 @@ func timeFromUnixNano(t int64) time.Time {
 		return time.Time{}
 	}
 	return time.Unix(0, t)
+}
+
+// timeFromUnixNanoPtr returns the zero time when the field is not set, for example in blobs
+// written before the field was added.
+func timeFromUnixNanoPtr(t *int64) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return timeFromUnixNano(*t)
 }
 
 func durationToSecondsInt32Ptr(t time.Duration) *int32 {

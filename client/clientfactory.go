@@ -26,7 +26,6 @@ import (
 
 	sharddistributorv1 "github.com/cadence-workflow/shard-manager/.gen/proto/sharddistributor/v1"
 	smgrpc "github.com/cadence-workflow/shard-manager/client/wrappers/grpc"
-	smtimeoutwrapper "github.com/cadence-workflow/shard-manager/client/wrappers/timeout"
 	"github.com/cadence-workflow/shard-manager/service/sharddistributor/client/executorclient"
 	adminv1 "github.com/uber/cadence-idl/go/proto/admin/v1"
 	apiv1 "github.com/uber/cadence-idl/go/proto/api/v1"
@@ -77,11 +76,13 @@ type (
 	rpcClientFactory struct {
 		rpcFactory            rpc.Factory
 		resolver              membership.Resolver
+		taskListRouter        matching.TaskListRouter
 		metricsClient         metrics.Client
 		dynConfig             *dynamicconfig.Collection
 		numberOfHistoryShards int
 		allIsolationGroups    func() []string
 		logger                log.Logger
+		matchingPollTracker   matching.PollTracker
 	}
 )
 
@@ -89,20 +90,24 @@ type (
 func NewRPCClientFactory(
 	rpcFactory rpc.Factory,
 	resolver membership.Resolver,
+	taskListRouter matching.TaskListRouter,
 	metricsClient metrics.Client,
 	dc *dynamicconfig.Collection,
 	numberOfHistoryShards int,
 	allIsolationGroups func() []string,
+	matchingPollTracker matching.PollTracker,
 	logger log.Logger,
 ) Factory {
 	return &rpcClientFactory{
 		rpcFactory:            rpcFactory,
 		resolver:              resolver,
+		taskListRouter:        taskListRouter,
 		metricsClient:         metricsClient,
 		dynConfig:             dc,
 		numberOfHistoryShards: numberOfHistoryShards,
 		allIsolationGroups:    allIsolationGroups,
 		logger:                logger,
+		matchingPollTracker:   matchingPollTracker,
 	}
 }
 
@@ -160,7 +165,7 @@ func (cf *rpcClientFactory) NewMatchingClientWithTimeout(
 		rawClient = thrift.NewMatchingClient(matchingserviceclient.New(outboundConfig))
 	}
 
-	peerResolver := matching.NewPeerResolver(cf.resolver, namedPort)
+	peerResolver := matching.NewPeerResolver(cf.resolver, cf.taskListRouter, namedPort)
 
 	partitionConfigProvider := matching.NewPartitionConfigProvider(cf.logger, cf.metricsClient, domainIDToName, cf.dynConfig)
 	defaultLoadBalancer := matching.NewLoadBalancer(partitionConfigProvider)
@@ -178,6 +183,7 @@ func (cf *rpcClientFactory) NewMatchingClientWithTimeout(
 		peerResolver,
 		matching.NewMultiLoadBalancer(defaultLoadBalancer, loadBalancers, domainIDToName, cf.dynConfig, cf.logger),
 		partitionConfigProvider,
+		cf.matchingPollTracker,
 	)
 	client = timeoutwrapper.NewMatchingClient(client, longPollTimeout, timeout)
 	if errorRate := cf.dynConfig.GetFloat64Property(dynamicproperties.MatchingErrorInjectionRate)(); errorRate != 0 {
@@ -224,6 +230,8 @@ func (cf *rpcClientFactory) NewFrontendClientWithTimeoutAndConfig(
 			apiv1.NewWorkerAPIYARPCClient(config),
 			apiv1.NewVisibilityAPIYARPCClient(config),
 			apiv1.NewScheduleAPIYARPCClient(config),
+			apiv1.NewBatchAPIYARPCClient(config),
+			apiv1.NewSemaphoreAPIYARPCClient(config),
 		)
 	} else {
 		client = thrift.NewFrontendClient(workflowserviceclient.New(config))
@@ -249,8 +257,5 @@ func (cf *rpcClientFactory) NewShardDistributorExecutorClient() (executorclient.
 		return nil, fmt.Errorf("shard distributor client does not support non-GRPC outbound")
 	}
 
-	client := smgrpc.NewShardDistributorExecutorClient(sharddistributorv1.NewShardDistributorExecutorAPIYARPCClient(outboundConfig))
-	client = smtimeoutwrapper.NewShardDistributorExecutorClient(client, smtimeoutwrapper.ShardDistributorExecutorDefaultTimeout)
-
-	return client, nil
+	return smgrpc.NewShardDistributorExecutorClient(sharddistributorv1.NewShardDistributorExecutorAPIYARPCClient(outboundConfig)), nil
 }

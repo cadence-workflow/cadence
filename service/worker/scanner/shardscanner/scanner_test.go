@@ -39,6 +39,7 @@ import (
 	"github.com/uber/cadence/common/reconciliation/entity"
 	"github.com/uber/cadence/common/reconciliation/invariant"
 	"github.com/uber/cadence/common/reconciliation/store"
+	"github.com/uber/cadence/common/types"
 )
 
 type ScannerSuite struct {
@@ -81,7 +82,6 @@ func (s *ScannerSuite) TestScan_Failure_FirstIteratorError() {
 				InfoDetails: "iterator error",
 			},
 		},
-		DomainStats: make(map[string]*ScanStats),
 	}, result)
 }
 
@@ -128,12 +128,6 @@ func (s *ScannerSuite) TestScan_Failure_NonFirstError() {
 				InfoDetails: "iterator got error on: 4",
 			},
 		},
-		DomainStats: map[string]*ScanStats{
-			"ABC": &ScanStats{
-				EntitiesCount:    4,
-				CorruptionByType: make(map[invariant.Name]int64),
-			},
-		},
 	}, result)
 }
 
@@ -170,12 +164,6 @@ func (s *ScannerSuite) TestScan_Failure_CorruptedWriterError() {
 			ControlFlowFailure: &ControlFlowFailure{
 				Info:        "blobstore add failed for corrupted execution check",
 				InfoDetails: "corrupted writer add failed",
-			},
-		},
-		DomainStats: map[string]*ScanStats{
-			"ABC": &ScanStats{
-				EntitiesCount:    1,
-				CorruptionByType: make(map[invariant.Name]int64),
 			},
 		},
 	}, result)
@@ -216,12 +204,6 @@ func (s *ScannerSuite) TestScan_Failure_FailedWriterError() {
 				InfoDetails: "failed writer add failed",
 			},
 		},
-		DomainStats: map[string]*ScanStats{
-			"ABC": &ScanStats{
-				EntitiesCount:    1,
-				CorruptionByType: make(map[invariant.Name]int64),
-			},
-		},
 	}, result)
 }
 
@@ -249,7 +231,6 @@ func (s *ScannerSuite) TestScan_Failure_FailedWriterFlushError() {
 				InfoDetails: "failed writer flush failed",
 			},
 		},
-		DomainStats: make(map[string]*ScanStats),
 	}, result)
 }
 
@@ -280,7 +261,6 @@ func (s *ScannerSuite) TestScan_Failure_CorruptedWriterFlushError() {
 				InfoDetails: "corrupted writer flush failed",
 			},
 		},
-		DomainStats: make(map[string]*ScanStats),
 	}, result)
 }
 
@@ -477,31 +457,6 @@ func (s *ScannerSuite) TestScan_Success() {
 				Failed:  &store.Keys{UUID: "failed_keys_uuid"},
 			},
 		},
-		DomainStats: map[string]*ScanStats{
-			"failed": &ScanStats{
-				EntitiesCount:    2,
-				CheckFailedCount: 2,
-				CorruptionByType: make(map[invariant.Name]int64),
-			},
-			"healthy": &ScanStats{
-				EntitiesCount:    4,
-				CorruptionByType: make(map[invariant.Name]int64),
-			},
-			"history_missing": &ScanStats{
-				EntitiesCount:  3,
-				CorruptedCount: 3,
-				CorruptionByType: map[invariant.Name]int64{
-					invariant.HistoryExists: 3,
-				},
-			},
-			"orphan_execution": &ScanStats{
-				EntitiesCount:  1,
-				CorruptedCount: 1,
-				CorruptionByType: map[invariant.Name]int64{
-					invariant.OpenCurrentExecution: 1,
-				},
-			},
-		},
 	}, result)
 }
 
@@ -527,4 +482,65 @@ func (s *ScannerSuite) TestGetDomainIDFromEntity() {
 	result, err := scanner.getDomainIDFromEntity(&baseExecution)
 	s.Nil(result)
 	s.Error(err)
+}
+
+func TestScan_DomainLookupError(t *testing.T) {
+	tests := map[string]struct {
+		domainErr    error
+		wantEntities int64
+		wantFailure  *ControlFlowFailure
+	}{
+		"domain not found continues the scan": {
+			domainErr:    &types.EntityNotExistsError{Message: "domain not found"},
+			wantEntities: 2,
+		},
+		"other errors abort the scan": {
+			domainErr: errors.New("timeout"),
+			wantFailure: &ControlFlowFailure{
+				Info:        "failed to get domain name from cache",
+				InfoDetails: "timeout",
+			},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			execution := &entity.ConcreteExecution{Execution: entity.Execution{DomainID: "missing"}}
+			calls := 0
+			mockItr := pagination.NewMockIterator(ctrl)
+			mockItr.EXPECT().HasNext().DoAndReturn(func() bool { return calls < 2 }).AnyTimes()
+			mockItr.EXPECT().Next().DoAndReturn(func() (pagination.Entity, error) {
+				calls++
+				return execution, nil
+			}).AnyTimes()
+			mockInvariantManager := invariant.NewMockManager(ctrl)
+			mockInvariantManager.EXPECT().RunChecks(gomock.Any(), execution).Return(invariant.ManagerCheckResult{
+				CheckResultType: invariant.CheckResultTypeFailed,
+			}).AnyTimes()
+			domainCache := cache.NewMockDomainCache(ctrl)
+			domainCache.EXPECT().GetDomainName("missing").Return("", tc.domainErr).AnyTimes()
+			failedWriter := store.NewMockExecutionWriter(ctrl)
+			failedWriter.EXPECT().Add(gomock.Any()).Return(nil).AnyTimes()
+			failedWriter.EXPECT().Flush().Return(nil).AnyTimes()
+			failedWriter.EXPECT().FlushedKeys().Return(nil).AnyTimes()
+			corruptedWriter := store.NewMockExecutionWriter(ctrl)
+			corruptedWriter.EXPECT().Flush().Return(nil).AnyTimes()
+			corruptedWriter.EXPECT().FlushedKeys().Return(nil).AnyTimes()
+
+			scanner := &ShardScanner{
+				itr:              mockItr,
+				failedWriter:     failedWriter,
+				corruptedWriter:  corruptedWriter,
+				invariantManager: mockInvariantManager,
+				progressReportFn: func() {},
+				domainCache:      domainCache,
+				scope:            metrics.NoopScope,
+			}
+			result := scanner.Scan(context.Background())
+
+			require.Equal(t, tc.wantFailure, result.Result.ControlFlowFailure)
+			require.Equal(t, tc.wantEntities, result.Stats.EntitiesCount)
+		})
+	}
 }

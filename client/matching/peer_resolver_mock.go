@@ -54,19 +54,34 @@ func (mr *MockPeerResolverMockRecorder) FromHostAddress(hostAddress any) *gomock
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FromHostAddress", reflect.TypeOf((*MockPeerResolver)(nil).FromHostAddress), hostAddress)
 }
 
-// FromTaskList mocks base method.
-func (m *MockPeerResolver) FromTaskList(taskListName string) (string, error) {
+// FromSemaphoreBucket mocks base method.
+func (m *MockPeerResolver) FromSemaphoreBucket(domainID, semaphoreName string, bucket int) (string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "FromTaskList", taskListName)
+	ret := m.ctrl.Call(m, "FromSemaphoreBucket", domainID, semaphoreName, bucket)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FromSemaphoreBucket indicates an expected call of FromSemaphoreBucket.
+func (mr *MockPeerResolverMockRecorder) FromSemaphoreBucket(domainID, semaphoreName, bucket any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FromSemaphoreBucket", reflect.TypeOf((*MockPeerResolver)(nil).FromSemaphoreBucket), domainID, semaphoreName, bucket)
+}
+
+// FromTaskList mocks base method.
+func (m *MockPeerResolver) FromTaskList(domainID, taskListName string) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FromTaskList", domainID, taskListName)
 	ret0, _ := ret[0].(string)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // FromTaskList indicates an expected call of FromTaskList.
-func (mr *MockPeerResolverMockRecorder) FromTaskList(taskListName any) *gomock.Call {
+func (mr *MockPeerResolverMockRecorder) FromTaskList(domainID, taskListName any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FromTaskList", reflect.TypeOf((*MockPeerResolver)(nil).FromTaskList), taskListName)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FromTaskList", reflect.TypeOf((*MockPeerResolver)(nil).FromTaskList), domainID, taskListName)
 }
 
 // GetAllPeers mocks base method.

@@ -35,6 +35,9 @@ var (
 var expectedNil = map[string]map[string]any{
 	"*serialization.WorkflowExecutionInfo": {
 		"GetActiveClusterSelectionPolicyEncoding": string(""),
+		"GetImportSourceExecution":                (*types.WorkflowExecution)(nil),
+		"GetImportTimestamp":                      time.Time{},
+		"GetImportInProgress":                     false,
 		"GetAutoResetPoints":                      []uint8(nil),
 		"GetAutoResetPointsEncoding":              "",
 		"GetCancelRequestID":                      "",
@@ -82,6 +85,7 @@ var expectedNil = map[string]map[string]any{
 		"GetHistorySize":                          int64(0),
 		"GetRetryAttempt":                         int64(0),
 		"GetRetryBackoffCoefficient":              float64(0),
+		"GetRetryJitterCoefficient":               float64(0),
 		"GetRetryExpiration":                      time.Duration(0),
 		"GetRetryExpirationTimestamp":             zeroUnix,
 		"GetRetryInitialInterval":                 time.Duration(0),
@@ -117,6 +121,7 @@ var expectedNil = map[string]map[string]any{
 		"GetVisibilityTimestamp":     zeroUnix,
 		"GetOriginalTaskList":        "",
 		"GetOriginalTaskListKind":    types.TaskListKindNormal,
+		"GetSemaphoreName":           "",
 	},
 	"*serialization.TimerTaskInfo": {
 		"GetDomainID":        []uint8(nil),
@@ -202,6 +207,7 @@ var expectedNil = map[string]map[string]any{
 		"GetHeartbeatTimeout":         time.Duration(0),
 		"GetRequestID":                "",
 		"GetRetryBackoffCoefficient":  float64(0),
+		"GetRetryJitterCoefficient":   float64(0),
 		"GetRetryExpirationTimestamp": zeroUnix,
 		"GetRetryInitialInterval":     time.Duration(0),
 		"GetRetryLastFailureDetails":  []uint8(nil),
@@ -283,6 +289,9 @@ var expectedNil = map[string]map[string]any{
 var expectedEmpty = map[string]map[string]any{
 	"*serialization.WorkflowExecutionInfo": {
 		"GetActiveClusterSelectionPolicyEncoding": string(""),
+		"GetImportSourceExecution":                (*types.WorkflowExecution)(nil),
+		"GetImportTimestamp":                      time.Time{},
+		"GetImportInProgress":                     false,
 		"GetAutoResetPoints":                      []uint8(nil),
 		"GetAutoResetPointsEncoding":              "",
 		"GetCancelRequestID":                      "",
@@ -330,6 +339,7 @@ var expectedEmpty = map[string]map[string]any{
 		"GetHistorySize":                          int64(0),
 		"GetRetryAttempt":                         int64(0),
 		"GetRetryBackoffCoefficient":              float64(0),
+		"GetRetryJitterCoefficient":               float64(0),
 		"GetRetryExpiration":                      time.Duration(0),
 		"GetRetryExpirationTimestamp":             time.Time{},
 		"GetRetryInitialInterval":                 time.Duration(0),
@@ -365,6 +375,7 @@ var expectedEmpty = map[string]map[string]any{
 		"GetVisibilityTimestamp":     time.Time{},
 		"GetOriginalTaskList":        "",
 		"GetOriginalTaskListKind":    types.TaskListKindNormal,
+		"GetSemaphoreName":           "",
 	},
 	"*serialization.TimerTaskInfo": {
 		"GetDomainID":        []uint8(nil),
@@ -450,6 +461,7 @@ var expectedEmpty = map[string]map[string]any{
 		"GetHeartbeatTimeout":         time.Duration(0),
 		"GetRequestID":                "",
 		"GetRetryBackoffCoefficient":  float64(0),
+		"GetRetryJitterCoefficient":   float64(0),
 		"GetRetryExpirationTimestamp": time.Time{},
 		"GetRetryInitialInterval":     time.Duration(0),
 		"GetRetryLastFailureDetails":  []uint8(nil),
@@ -530,6 +542,9 @@ var expectedEmpty = map[string]map[string]any{
 
 var expectedNonEmpty = map[string]map[string]any{
 	"*serialization.WorkflowExecutionInfo": {
+		"GetImportSourceExecution":              &types.WorkflowExecution{WorkflowID: "importSourceWorkflowID", RunID: "importSourceRunID"},
+		"GetImportTimestamp":                    importTimestamp,
+		"GetImportInProgress":                   true,
 		"GetAutoResetPoints":                    []byte("resetpoints"),
 		"GetAutoResetPointsEncoding":            "",
 		"GetCancelRequestID":                    "",
@@ -577,6 +592,7 @@ var expectedNonEmpty = map[string]map[string]any{
 		"GetHistorySize":                        int64(0),
 		"GetRetryAttempt":                       int64(0),
 		"GetRetryBackoffCoefficient":            float64(0),
+		"GetRetryJitterCoefficient":             float64(0),
 		"GetRetryExpiration":                    time.Duration(0),
 		"GetRetryExpirationTimestamp":           time.Time{},
 		"GetRetryInitialInterval":               time.Duration(0),
@@ -615,6 +631,7 @@ var expectedNonEmpty = map[string]map[string]any{
 		"GetVisibilityTimestamp":     taskInfoCreateTime,
 		"GetOriginalTaskList":        "originalTaskList",
 		"GetOriginalTaskListKind":    types.TaskListKindEphemeral,
+		"GetSemaphoreName":           "semaphoreName",
 	},
 	"*serialization.TimerTaskInfo": {
 		"GetDomainID":        []byte(taskDomainID),
@@ -700,6 +717,7 @@ var expectedNonEmpty = map[string]map[string]any{
 		"GetHeartbeatTimeout":         time.Duration(4),
 		"GetRequestID":                "requestID",
 		"GetRetryBackoffCoefficient":  float64(8),
+		"GetRetryJitterCoefficient":   float64(0.5),
 		"GetRetryExpirationTimestamp": activeInfoRetryExpirationTime,
 		"GetRetryInitialInterval":     time.Duration(5),
 		"GetRetryLastFailureDetails":  []byte("retryLastFailureDetails"),
