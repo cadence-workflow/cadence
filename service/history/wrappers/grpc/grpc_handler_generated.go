@@ -50,6 +50,11 @@ func (g GRPCHandler) DescribeWorkflowExecution(ctx context.Context, request *his
 	return proto.FromHistoryDescribeWorkflowExecutionResponse(response), proto.FromError(err)
 }
 
+func (g GRPCHandler) EnqueueAsyncWorkflowMessage(ctx context.Context, request *historyv1.EnqueueAsyncWorkflowMessageRequest) (*historyv1.EnqueueAsyncWorkflowMessageResponse, error) {
+	response, err := g.h.EnqueueAsyncWorkflowMessage(ctx, proto.ToHistoryEnqueueAsyncWorkflowMessageRequest(request))
+	return proto.FromHistoryEnqueueAsyncWorkflowMessageResponse(response), proto.FromError(err)
+}
+
 func (g GRPCHandler) GetCrossClusterTasks(ctx context.Context, request *historyv1.GetCrossClusterTasksRequest) (*historyv1.GetCrossClusterTasksResponse, error) {
 	response, err := g.h.GetCrossClusterTasks(ctx, proto.ToHistoryGetCrossClusterTasksRequest(request))
 	return proto.FromHistoryGetCrossClusterTasksResponse(response), proto.FromError(err)
@@ -133,6 +138,11 @@ func (g GRPCHandler) RecordChildExecutionCompleted(ctx context.Context, request 
 func (g GRPCHandler) RecordDecisionTaskStarted(ctx context.Context, request *historyv1.RecordDecisionTaskStartedRequest) (*historyv1.RecordDecisionTaskStartedResponse, error) {
 	response, err := g.h.RecordDecisionTaskStarted(ctx, proto.ToHistoryRecordDecisionTaskStartedRequest(request))
 	return proto.FromHistoryRecordDecisionTaskStartedResponse(response), proto.FromError(err)
+}
+
+func (g GRPCHandler) RecordSemaphoreAcquired(ctx context.Context, request *historyv1.RecordSemaphoreAcquiredRequest) (*historyv1.RecordSemaphoreAcquiredResponse, error) {
+	response, err := g.h.RecordSemaphoreAcquired(ctx, proto.ToHistoryRecordSemaphoreAcquiredRequest(request))
+	return proto.FromHistoryRecordSemaphoreAcquiredResponse(response), proto.FromError(err)
 }
 
 func (g GRPCHandler) RefreshWorkflowTasks(ctx context.Context, request *historyv1.RefreshWorkflowTasksRequest) (*historyv1.RefreshWorkflowTasksResponse, error) {

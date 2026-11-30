@@ -26,6 +26,11 @@ func (g APIHandler) CreateSchedule(ctx context.Context, Request *shared.CreateSc
 	return mapper.FromCreateScheduleResponse(response), mapper.FromError(err)
 }
 
+func (g APIHandler) CreateSemaphore(ctx context.Context, Request *shared.CreateSemaphoreRequest) (cp1 *shared.CreateSemaphoreResponse, err error) {
+	response, err := g.h.CreateSemaphore(ctx, mapper.ToCreateSemaphoreRequest(Request))
+	return mapper.FromCreateSemaphoreResponse(response), mapper.FromError(err)
+}
+
 func (g APIHandler) DeleteDomain(ctx context.Context, DeleteRequest *shared.DeleteDomainRequest) (err error) {
 	err = g.h.DeleteDomain(ctx, mapper.ToDeleteDomainRequest(DeleteRequest))
 	return mapper.FromError(err)
@@ -64,6 +69,11 @@ func (g APIHandler) DescribeWorkflowExecution(ctx context.Context, DescribeReque
 func (g APIHandler) DiagnoseWorkflowExecution(ctx context.Context, DiagnoseRequest *shared.DiagnoseWorkflowExecutionRequest) (dp1 *shared.DiagnoseWorkflowExecutionResponse, err error) {
 	response, err := g.h.DiagnoseWorkflowExecution(ctx, mapper.ToDiagnoseWorkflowExecutionRequest(DiagnoseRequest))
 	return mapper.FromDiagnoseWorkflowExecutionResponse(response), mapper.FromError(err)
+}
+
+func (g APIHandler) ExportWorkflowExecution(ctx context.Context, Request *shared.ExportWorkflowExecutionRequest) (ep1 *shared.ExportWorkflowExecutionResponse, err error) {
+	response, err := g.h.ExportWorkflowExecution(ctx, mapper.ToExportWorkflowExecutionRequest(Request))
+	return mapper.FromExportWorkflowExecutionResponse(response), mapper.FromError(err)
 }
 
 func (g APIHandler) FailoverDomain(ctx context.Context, FailoverRequest *shared.FailoverDomainRequest) (fp1 *shared.FailoverDomainResponse, err error) {

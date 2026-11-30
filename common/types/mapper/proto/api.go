@@ -760,6 +760,7 @@ func FromDataBlob(t *types.DataBlob) *apiv1.DataBlob {
 	return &apiv1.DataBlob{
 		EncodingType: FromEncodingType(t.EncodingType),
 		Data:         t.Data,
+		Checksum:     t.Checksum,
 	}
 }
 
@@ -770,6 +771,7 @@ func ToDataBlob(t *apiv1.DataBlob) *types.DataBlob {
 	return &types.DataBlob{
 		EncodingType: ToEncodingType(t.EncodingType),
 		Data:         t.Data,
+		Checksum:     t.Checksum,
 	}
 }
 
@@ -850,6 +852,10 @@ func FromDecisionTaskFailedCause(t *types.DecisionTaskFailedCause) apiv1.Decisio
 		return apiv1.DecisionTaskFailedCause_DECISION_TASK_FAILED_CAUSE_SCHEDULE_ACTIVITY_DUPLICATE_ID
 	case types.DecisionTaskFailedCauseBadSearchAttributes:
 		return apiv1.DecisionTaskFailedCause_DECISION_TASK_FAILED_CAUSE_BAD_SEARCH_ATTRIBUTES
+	case types.DecisionTaskFailedCauseBadAcquireSemaphoreAttributes:
+		return apiv1.DecisionTaskFailedCause_DECISION_TASK_FAILED_CAUSE_BAD_ACQUIRE_SEMAPHORE_ATTRIBUTES
+	case types.DecisionTaskFailedCauseBadReleaseSemaphoreAttributes:
+		return apiv1.DecisionTaskFailedCause_DECISION_TASK_FAILED_CAUSE_BAD_RELEASE_SEMAPHORE_ATTRIBUTES
 	}
 	return apiv1.DecisionTaskFailedCause_DECISION_TASK_FAILED_CAUSE_INVALID
 }
@@ -904,6 +910,10 @@ func ToDecisionTaskFailedCause(t apiv1.DecisionTaskFailedCause) *types.DecisionT
 		return types.DecisionTaskFailedCauseScheduleActivityDuplicateID.Ptr()
 	case apiv1.DecisionTaskFailedCause_DECISION_TASK_FAILED_CAUSE_BAD_SEARCH_ATTRIBUTES:
 		return types.DecisionTaskFailedCauseBadSearchAttributes.Ptr()
+	case apiv1.DecisionTaskFailedCause_DECISION_TASK_FAILED_CAUSE_BAD_ACQUIRE_SEMAPHORE_ATTRIBUTES:
+		return types.DecisionTaskFailedCauseBadAcquireSemaphoreAttributes.Ptr()
+	case apiv1.DecisionTaskFailedCause_DECISION_TASK_FAILED_CAUSE_BAD_RELEASE_SEMAPHORE_ATTRIBUTES:
+		return types.DecisionTaskFailedCauseBadReleaseSemaphoreAttributes.Ptr()
 	}
 	return nil
 }
@@ -3220,6 +3230,7 @@ func FromRetryPolicy(t *types.RetryPolicy) *apiv1.RetryPolicy {
 		MaximumAttempts:          t.MaximumAttempts,
 		NonRetryableErrorReasons: t.NonRetriableErrorReasons,
 		ExpirationInterval:       secondsToDuration(common.Int32Ptr(t.ExpirationIntervalInSeconds)),
+		JitterCoefficient:        t.JitterCoefficient,
 	}
 }
 
@@ -3234,6 +3245,7 @@ func ToRetryPolicy(t *apiv1.RetryPolicy) *types.RetryPolicy {
 		MaximumAttempts:             t.MaximumAttempts,
 		NonRetriableErrorReasons:    t.NonRetryableErrorReasons,
 		ExpirationIntervalInSeconds: common.Int32Default(durationToSeconds(t.ExpirationInterval)),
+		JitterCoefficient:           t.JitterCoefficient,
 	}
 }
 
@@ -4886,6 +4898,200 @@ func ToUpsertWorkflowSearchAttributesDecisionAttributes(t *apiv1.UpsertWorkflowS
 	}
 }
 
+func FromAcquireSemaphoreDecisionAttributes(t *types.AcquireSemaphoreDecisionAttributes) *apiv1.AcquireSemaphoreDecisionAttributes {
+	if t == nil {
+		return nil
+	}
+	return &apiv1.AcquireSemaphoreDecisionAttributes{
+		SemaphoreName: t.SemaphoreName,
+		WaitTimeout:   secondsToDuration(t.WaitTimeoutSeconds),
+	}
+}
+
+func ToAcquireSemaphoreDecisionAttributes(t *apiv1.AcquireSemaphoreDecisionAttributes) *types.AcquireSemaphoreDecisionAttributes {
+	if t == nil {
+		return nil
+	}
+	return &types.AcquireSemaphoreDecisionAttributes{
+		SemaphoreName:      t.SemaphoreName,
+		WaitTimeoutSeconds: durationToSeconds(t.WaitTimeout),
+	}
+}
+
+func FromReleaseSemaphoreDecisionAttributes(t *types.ReleaseSemaphoreDecisionAttributes) *apiv1.ReleaseSemaphoreDecisionAttributes {
+	if t == nil {
+		return nil
+	}
+	return &apiv1.ReleaseSemaphoreDecisionAttributes{
+		InitiatedEventId: t.InitiatedEventID,
+	}
+}
+
+func ToReleaseSemaphoreDecisionAttributes(t *apiv1.ReleaseSemaphoreDecisionAttributes) *types.ReleaseSemaphoreDecisionAttributes {
+	if t == nil {
+		return nil
+	}
+	return &types.ReleaseSemaphoreDecisionAttributes{
+		InitiatedEventID: t.InitiatedEventId,
+	}
+}
+
+func FromSemaphoreAcquireInitiatedEventAttributes(t *types.SemaphoreAcquireInitiatedEventAttributes) *apiv1.SemaphoreAcquireInitiatedEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &apiv1.SemaphoreAcquireInitiatedEventAttributes{
+		SemaphoreName:                t.SemaphoreName,
+		WaitTimeout:                  secondsToDuration(t.WaitTimeoutSeconds),
+		DecisionTaskCompletedEventId: t.DecisionTaskCompletedEventID,
+	}
+}
+
+func ToSemaphoreAcquireInitiatedEventAttributes(t *apiv1.SemaphoreAcquireInitiatedEventAttributes) *types.SemaphoreAcquireInitiatedEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &types.SemaphoreAcquireInitiatedEventAttributes{
+		SemaphoreName:                t.SemaphoreName,
+		WaitTimeoutSeconds:           durationToSeconds(t.WaitTimeout),
+		DecisionTaskCompletedEventID: t.DecisionTaskCompletedEventId,
+	}
+}
+
+func FromSemaphoreAcquiredEventAttributes(t *types.SemaphoreAcquiredEventAttributes) *apiv1.SemaphoreAcquiredEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &apiv1.SemaphoreAcquiredEventAttributes{
+		TokenId:          t.TokenID,
+		InitiatedEventId: t.InitiatedEventID,
+	}
+}
+
+func ToSemaphoreAcquiredEventAttributes(t *apiv1.SemaphoreAcquiredEventAttributes) *types.SemaphoreAcquiredEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &types.SemaphoreAcquiredEventAttributes{
+		TokenID:          t.TokenId,
+		InitiatedEventID: t.InitiatedEventId,
+	}
+}
+
+func FromSemaphoreReleasedEventAttributes(t *types.SemaphoreReleasedEventAttributes) *apiv1.SemaphoreReleasedEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &apiv1.SemaphoreReleasedEventAttributes{
+		TokenId:                      t.TokenID,
+		InitiatedEventId:             t.InitiatedEventID,
+		DecisionTaskCompletedEventId: t.DecisionTaskCompletedEventID,
+	}
+}
+
+func ToSemaphoreReleasedEventAttributes(t *apiv1.SemaphoreReleasedEventAttributes) *types.SemaphoreReleasedEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &types.SemaphoreReleasedEventAttributes{
+		TokenID:                      t.TokenId,
+		InitiatedEventID:             t.InitiatedEventId,
+		DecisionTaskCompletedEventID: t.DecisionTaskCompletedEventId,
+	}
+}
+
+func FromSemaphoreAcquireFailedCause(t *types.SemaphoreAcquireFailedCause) apiv1.SemaphoreAcquireFailedCause {
+	if t == nil {
+		return apiv1.SemaphoreAcquireFailedCause_SEMAPHORE_ACQUIRE_FAILED_CAUSE_INVALID
+	}
+	switch *t {
+	case types.SemaphoreAcquireFailedCauseNotFound:
+		return apiv1.SemaphoreAcquireFailedCause_SEMAPHORE_ACQUIRE_FAILED_CAUSE_NOT_FOUND
+	case types.SemaphoreAcquireFailedCauseTimedOut:
+		return apiv1.SemaphoreAcquireFailedCause_SEMAPHORE_ACQUIRE_FAILED_CAUSE_TIMED_OUT
+	}
+	return apiv1.SemaphoreAcquireFailedCause_SEMAPHORE_ACQUIRE_FAILED_CAUSE_INVALID
+}
+
+func ToSemaphoreAcquireFailedCause(t apiv1.SemaphoreAcquireFailedCause) *types.SemaphoreAcquireFailedCause {
+	switch t {
+	case apiv1.SemaphoreAcquireFailedCause_SEMAPHORE_ACQUIRE_FAILED_CAUSE_INVALID:
+		return nil
+	case apiv1.SemaphoreAcquireFailedCause_SEMAPHORE_ACQUIRE_FAILED_CAUSE_NOT_FOUND:
+		return types.SemaphoreAcquireFailedCauseNotFound.Ptr()
+	case apiv1.SemaphoreAcquireFailedCause_SEMAPHORE_ACQUIRE_FAILED_CAUSE_TIMED_OUT:
+		return types.SemaphoreAcquireFailedCauseTimedOut.Ptr()
+	}
+	return nil
+}
+
+func FromSemaphoreAcquireFailedEventAttributes(t *types.SemaphoreAcquireFailedEventAttributes) *apiv1.SemaphoreAcquireFailedEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &apiv1.SemaphoreAcquireFailedEventAttributes{
+		Cause:            FromSemaphoreAcquireFailedCause(t.Cause),
+		InitiatedEventId: t.InitiatedEventID,
+	}
+}
+
+func ToSemaphoreAcquireFailedEventAttributes(t *apiv1.SemaphoreAcquireFailedEventAttributes) *types.SemaphoreAcquireFailedEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &types.SemaphoreAcquireFailedEventAttributes{
+		Cause:            ToSemaphoreAcquireFailedCause(t.Cause),
+		InitiatedEventID: t.InitiatedEventId,
+	}
+}
+
+func FromSemaphoreTokenLostCause(t *types.SemaphoreTokenLostCause) apiv1.SemaphoreTokenLostCause {
+	if t == nil {
+		return apiv1.SemaphoreTokenLostCause_SEMAPHORE_TOKEN_LOST_CAUSE_INVALID
+	}
+	switch *t {
+	case types.SemaphoreTokenLostCauseNotHeld:
+		return apiv1.SemaphoreTokenLostCause_SEMAPHORE_TOKEN_LOST_CAUSE_NOT_HELD
+	case types.SemaphoreTokenLostCauseReset:
+		return apiv1.SemaphoreTokenLostCause_SEMAPHORE_TOKEN_LOST_CAUSE_RESET
+	}
+	return apiv1.SemaphoreTokenLostCause_SEMAPHORE_TOKEN_LOST_CAUSE_INVALID
+}
+
+func ToSemaphoreTokenLostCause(t apiv1.SemaphoreTokenLostCause) *types.SemaphoreTokenLostCause {
+	switch t {
+	case apiv1.SemaphoreTokenLostCause_SEMAPHORE_TOKEN_LOST_CAUSE_INVALID:
+		return nil
+	case apiv1.SemaphoreTokenLostCause_SEMAPHORE_TOKEN_LOST_CAUSE_NOT_HELD:
+		return types.SemaphoreTokenLostCauseNotHeld.Ptr()
+	case apiv1.SemaphoreTokenLostCause_SEMAPHORE_TOKEN_LOST_CAUSE_RESET:
+		return types.SemaphoreTokenLostCauseReset.Ptr()
+	}
+	return nil
+}
+
+func FromSemaphoreTokenLostEventAttributes(t *types.SemaphoreTokenLostEventAttributes) *apiv1.SemaphoreTokenLostEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &apiv1.SemaphoreTokenLostEventAttributes{
+		Cause:            FromSemaphoreTokenLostCause(t.Cause),
+		TokenId:          t.TokenID,
+		InitiatedEventId: t.InitiatedEventID,
+	}
+}
+
+func ToSemaphoreTokenLostEventAttributes(t *apiv1.SemaphoreTokenLostEventAttributes) *types.SemaphoreTokenLostEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &types.SemaphoreTokenLostEventAttributes{
+		Cause:            ToSemaphoreTokenLostCause(t.Cause),
+		TokenID:          t.TokenId,
+		InitiatedEventID: t.InitiatedEventId,
+	}
+}
+
 func FromUpsertWorkflowSearchAttributesEventAttributes(t *types.UpsertWorkflowSearchAttributesEventAttributes) *apiv1.UpsertWorkflowSearchAttributesEventAttributes {
 	if t == nil {
 		return nil
@@ -5098,6 +5304,8 @@ func FromWorkflowExecutionStatus(t *types.WorkflowExecutionStatus) apiv1.Workflo
 		return apiv1.WorkflowExecutionStatus_WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW
 	case types.WorkflowExecutionStatusTimedOut:
 		return apiv1.WorkflowExecutionStatus_WORKFLOW_EXECUTION_STATUS_TIMED_OUT
+	case types.WorkflowExecutionStatusPreparing:
+		return apiv1.WorkflowExecutionStatus_WORKFLOW_EXECUTION_STATUS_PREPARING
 	}
 	return apiv1.WorkflowExecutionStatus_WORKFLOW_EXECUTION_STATUS_INVALID
 }
@@ -5122,6 +5330,8 @@ func ToWorkflowExecutionStatus(t apiv1.WorkflowExecutionStatus) *types.WorkflowE
 		return types.WorkflowExecutionStatusContinuedAsNew.Ptr()
 	case apiv1.WorkflowExecutionStatus_WORKFLOW_EXECUTION_STATUS_TIMED_OUT:
 		return types.WorkflowExecutionStatusTimedOut.Ptr()
+	case apiv1.WorkflowExecutionStatus_WORKFLOW_EXECUTION_STATUS_PREPARING:
+		return types.WorkflowExecutionStatusPreparing.Ptr()
 	}
 	return nil
 }
@@ -5455,6 +5665,9 @@ func FromWorkflowExecutionStartedEventAttributes(t *types.WorkflowExecutionStart
 		RequestId:                    t.RequestID,
 		CronOverlapPolicy:            FromCronOverlapPolicy(t.CronOverlapPolicy),
 		ActiveClusterSelectionPolicy: FromActiveClusterSelectionPolicy(t.ActiveClusterSelectionPolicy),
+		ImportSourceExecution:        FromWorkflowExecution(t.ImportSourceExecution),
+		ImportTime:                   unixNanoToTime(t.ImportTimestamp),
+		ImportLastEventId:            common.Int64Default(t.ImportLastEventID),
 	}
 }
 
@@ -5494,6 +5707,9 @@ func ToWorkflowExecutionStartedEventAttributes(t *apiv1.WorkflowExecutionStarted
 		RequestID:                           t.RequestId,
 		CronOverlapPolicy:                   ToCronOverlapPolicy(t.CronOverlapPolicy),
 		ActiveClusterSelectionPolicy:        ToActiveClusterSelectionPolicy(t.ActiveClusterSelectionPolicy),
+		ImportSourceExecution:               ToWorkflowExecution(t.ImportSourceExecution),
+		ImportTimestamp:                     timeToUnixNano(t.ImportTime),
+		ImportLastEventID:                   toInt64Ptr(t.ImportLastEventId),
 	}
 }
 
@@ -6409,6 +6625,26 @@ func FromHistoryEvent(e *types.HistoryEvent) *apiv1.HistoryEvent {
 		event.Attributes = &apiv1.HistoryEvent_UpsertWorkflowSearchAttributesEventAttributes{
 			UpsertWorkflowSearchAttributesEventAttributes: FromUpsertWorkflowSearchAttributesEventAttributes(e.UpsertWorkflowSearchAttributesEventAttributes),
 		}
+	case types.EventTypeSemaphoreAcquireInitiated:
+		event.Attributes = &apiv1.HistoryEvent_SemaphoreAcquireInitiatedEventAttributes{
+			SemaphoreAcquireInitiatedEventAttributes: FromSemaphoreAcquireInitiatedEventAttributes(e.SemaphoreAcquireInitiatedEventAttributes),
+		}
+	case types.EventTypeSemaphoreAcquired:
+		event.Attributes = &apiv1.HistoryEvent_SemaphoreAcquiredEventAttributes{
+			SemaphoreAcquiredEventAttributes: FromSemaphoreAcquiredEventAttributes(e.SemaphoreAcquiredEventAttributes),
+		}
+	case types.EventTypeSemaphoreReleased:
+		event.Attributes = &apiv1.HistoryEvent_SemaphoreReleasedEventAttributes{
+			SemaphoreReleasedEventAttributes: FromSemaphoreReleasedEventAttributes(e.SemaphoreReleasedEventAttributes),
+		}
+	case types.EventTypeSemaphoreAcquireFailed:
+		event.Attributes = &apiv1.HistoryEvent_SemaphoreAcquireFailedEventAttributes{
+			SemaphoreAcquireFailedEventAttributes: FromSemaphoreAcquireFailedEventAttributes(e.SemaphoreAcquireFailedEventAttributes),
+		}
+	case types.EventTypeSemaphoreTokenLost:
+		event.Attributes = &apiv1.HistoryEvent_SemaphoreTokenLostEventAttributes{
+			SemaphoreTokenLostEventAttributes: FromSemaphoreTokenLostEventAttributes(e.SemaphoreTokenLostEventAttributes),
+		}
 	}
 	return &event
 }
@@ -6550,6 +6786,21 @@ func ToHistoryEvent(e *apiv1.HistoryEvent) *types.HistoryEvent {
 	case *apiv1.HistoryEvent_UpsertWorkflowSearchAttributesEventAttributes:
 		event.EventType = types.EventTypeUpsertWorkflowSearchAttributes.Ptr()
 		event.UpsertWorkflowSearchAttributesEventAttributes = ToUpsertWorkflowSearchAttributesEventAttributes(attr.UpsertWorkflowSearchAttributesEventAttributes)
+	case *apiv1.HistoryEvent_SemaphoreAcquireInitiatedEventAttributes:
+		event.EventType = types.EventTypeSemaphoreAcquireInitiated.Ptr()
+		event.SemaphoreAcquireInitiatedEventAttributes = ToSemaphoreAcquireInitiatedEventAttributes(attr.SemaphoreAcquireInitiatedEventAttributes)
+	case *apiv1.HistoryEvent_SemaphoreAcquiredEventAttributes:
+		event.EventType = types.EventTypeSemaphoreAcquired.Ptr()
+		event.SemaphoreAcquiredEventAttributes = ToSemaphoreAcquiredEventAttributes(attr.SemaphoreAcquiredEventAttributes)
+	case *apiv1.HistoryEvent_SemaphoreReleasedEventAttributes:
+		event.EventType = types.EventTypeSemaphoreReleased.Ptr()
+		event.SemaphoreReleasedEventAttributes = ToSemaphoreReleasedEventAttributes(attr.SemaphoreReleasedEventAttributes)
+	case *apiv1.HistoryEvent_SemaphoreAcquireFailedEventAttributes:
+		event.EventType = types.EventTypeSemaphoreAcquireFailed.Ptr()
+		event.SemaphoreAcquireFailedEventAttributes = ToSemaphoreAcquireFailedEventAttributes(attr.SemaphoreAcquireFailedEventAttributes)
+	case *apiv1.HistoryEvent_SemaphoreTokenLostEventAttributes:
+		event.EventType = types.EventTypeSemaphoreTokenLost.Ptr()
+		event.SemaphoreTokenLostEventAttributes = ToSemaphoreTokenLostEventAttributes(attr.SemaphoreTokenLostEventAttributes)
 	}
 	return &event
 }
@@ -6612,6 +6863,14 @@ func FromDecision(d *types.Decision) *apiv1.Decision {
 		decision.Attributes = &apiv1.Decision_UpsertWorkflowSearchAttributesDecisionAttributes{
 			UpsertWorkflowSearchAttributesDecisionAttributes: FromUpsertWorkflowSearchAttributesDecisionAttributes(d.UpsertWorkflowSearchAttributesDecisionAttributes),
 		}
+	case types.DecisionTypeAcquireSemaphore:
+		decision.Attributes = &apiv1.Decision_AcquireSemaphoreDecisionAttributes{
+			AcquireSemaphoreDecisionAttributes: FromAcquireSemaphoreDecisionAttributes(d.AcquireSemaphoreDecisionAttributes),
+		}
+	case types.DecisionTypeReleaseSemaphore:
+		decision.Attributes = &apiv1.Decision_ReleaseSemaphoreDecisionAttributes{
+			ReleaseSemaphoreDecisionAttributes: FromReleaseSemaphoreDecisionAttributes(d.ReleaseSemaphoreDecisionAttributes),
+		}
 	}
 	return &decision
 }
@@ -6661,6 +6920,12 @@ func ToDecision(d *apiv1.Decision) *types.Decision {
 	case *apiv1.Decision_UpsertWorkflowSearchAttributesDecisionAttributes:
 		decision.DecisionType = types.DecisionTypeUpsertWorkflowSearchAttributes.Ptr()
 		decision.UpsertWorkflowSearchAttributesDecisionAttributes = ToUpsertWorkflowSearchAttributesDecisionAttributes(attr.UpsertWorkflowSearchAttributesDecisionAttributes)
+	case *apiv1.Decision_AcquireSemaphoreDecisionAttributes:
+		decision.DecisionType = types.DecisionTypeAcquireSemaphore.Ptr()
+		decision.AcquireSemaphoreDecisionAttributes = ToAcquireSemaphoreDecisionAttributes(attr.AcquireSemaphoreDecisionAttributes)
+	case *apiv1.Decision_ReleaseSemaphoreDecisionAttributes:
+		decision.DecisionType = types.DecisionTypeReleaseSemaphore.Ptr()
+		decision.ReleaseSemaphoreDecisionAttributes = ToReleaseSemaphoreDecisionAttributes(attr.ReleaseSemaphoreDecisionAttributes)
 	}
 	return &decision
 }
@@ -6923,5 +7188,55 @@ func ToActiveClusterSelectionPolicy(p *apiv1.ActiveClusterSelectionPolicy) *type
 	}
 	return &types.ActiveClusterSelectionPolicy{
 		ClusterAttribute: ToClusterAttribute(p.ClusterAttribute),
+	}
+}
+
+func FromExportWorkflowExecutionRequest(t *types.ExportWorkflowExecutionRequest) *apiv1.ExportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &apiv1.ExportWorkflowExecutionRequest{
+		Domain:            t.Domain,
+		WorkflowExecution: FromWorkflowExecution(t.Execution),
+		PageSize:          t.PageSize,
+		NextPageToken:     t.NextPageToken,
+		LastEventId:       fromInt64Value(t.LastEventID),
+	}
+}
+
+func ToExportWorkflowExecutionRequest(t *apiv1.ExportWorkflowExecutionRequest) *types.ExportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &types.ExportWorkflowExecutionRequest{
+		Domain:        t.Domain,
+		Execution:     ToWorkflowExecution(t.WorkflowExecution),
+		PageSize:      t.PageSize,
+		NextPageToken: t.NextPageToken,
+		LastEventID:   toInt64Value(t.LastEventId),
+	}
+}
+
+func FromExportWorkflowExecutionResponse(t *types.ExportWorkflowExecutionResponse) *apiv1.ExportWorkflowExecutionResponse {
+	if t == nil {
+		return nil
+	}
+	return &apiv1.ExportWorkflowExecutionResponse{
+		Execution:      FromWorkflowExecution(t.Execution),
+		HistoryBatches: FromDataBlobArray(t.HistoryBatches),
+		NextPageToken:  t.NextPageToken,
+		Version:        t.Version,
+	}
+}
+
+func ToExportWorkflowExecutionResponse(t *apiv1.ExportWorkflowExecutionResponse) *types.ExportWorkflowExecutionResponse {
+	if t == nil {
+		return nil
+	}
+	return &types.ExportWorkflowExecutionResponse{
+		Execution:      ToWorkflowExecution(t.Execution),
+		HistoryBatches: ToDataBlobArray(t.HistoryBatches),
+		NextPageToken:  t.NextPageToken,
+		Version:        t.Version,
 	}
 }

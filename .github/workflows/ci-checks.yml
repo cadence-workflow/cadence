@@ -32,7 +32,7 @@ jobs:
       - name: Setup Go environment
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.14'
+          go-version: '1.26.10'
       
       - name: Run unit test
         uses: nick-fields/retry@v3
@@ -66,7 +66,7 @@ jobs:
       - name: Setup Go environment
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.14'
+          go-version: '1.26.10'
 
       - name: Run golint
         run: docker compose -f docker/github_actions/docker-compose.yml run coverage-report bash -c "./scripts/github_actions/golint.sh"
@@ -86,7 +86,7 @@ jobs:
       - name: Setup Go environment
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.14'
+          go-version: '1.26.10'
 
       - name: Run integration profile for cassandra
         uses: nick-fields/retry@v3
@@ -103,36 +103,6 @@ jobs:
           name: go-cassandra-integration-coverage
           path: .build/coverage/*.out
 
-  golang-integration-test-with-cassandra-running-history-queue-v2:
-    name: Golang integration test with running history queue v2
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          submodules: true
-
-      - name: Setup Go environment
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.25.14'
-
-      - name: Run integration profile for cassandra running history queue v2
-        uses: nick-fields/retry@v3
-        with:
-          max_attempts: 2
-          timeout_minutes: 30
-          command: |
-            docker compose -f docker/github_actions/docker-compose.yml run integration-test-cassandra-queue-v2 bash -c "make .just-build && make cover_integration_profile"
-
-      - name: Upload coverage artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: go-cassandra-running-history-queue-v2-integration-coverage
-          path: .build/coverage/*.out
-
   golang-integration-test-with-cassandra-running-history-queue-v2-alert:
     name: Golang integration test with running history queue v2 with alert
     runs-on: ubuntu-latest
@@ -147,7 +117,7 @@ jobs:
       - name: Setup Go environment
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.14'
+          go-version: '1.26.10'
 
       - name: Run integration profile for cassandra running history queue v2 with alert
         uses: nick-fields/retry@v3
@@ -178,7 +148,7 @@ jobs:
       - name: Setup Go environment
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.14'
+          go-version: '1.26.10'
 
       - name: Run integration profile for cassandra and elasticsearch v7
         uses: nick-fields/retry@v3
@@ -210,7 +180,7 @@ jobs:
       - name: Setup Go environment
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.14'
+          go-version: '1.26.10'
 
       - name: Run integration test with cassandra and pinot
         uses: nick-fields/retry@v3
@@ -242,7 +212,7 @@ jobs:
       - name: Setup Go environment
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.14'
+          go-version: '1.26.10'
 
       - name: Run integration profile for cassandra and opensearch v2
         uses: nick-fields/retry@v3
@@ -274,7 +244,7 @@ jobs:
       - name: Setup Go environment
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.14'
+          go-version: '1.26.10'
 
       - name: Run ndc profile for cassandra
         uses: nick-fields/retry@v3
@@ -306,7 +276,7 @@ jobs:
       - name: Setup Go environment
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.14'
+          go-version: '1.26.10'
 
       - name: Run integration profile for mysql
         uses: nick-fields/retry@v3
@@ -338,7 +308,7 @@ jobs:
       - name: Setup Go environment
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.14'
+          go-version: '1.26.10'
 
       - name: Run ndc profile for mysql
         uses: nick-fields/retry@v3
@@ -370,7 +340,7 @@ jobs:
       - name: Setup Go environment
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.14'
+          go-version: '1.26.10'
 
       - name: Run integration profile for postgres
         uses: nick-fields/retry@v3
@@ -401,7 +371,7 @@ jobs:
       - name: Setup Go environment
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.14'
+          go-version: '1.26.10'
 
       - name: Run integration profile for sqlite
         uses: nick-fields/retry@v3
@@ -432,7 +402,7 @@ jobs:
       - name: Setup Go environment
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.14'
+          go-version: '1.26.10'
 
       - name: Run ndc profile for postgres
         uses: nick-fields/retry@v3
@@ -463,7 +433,7 @@ jobs:
       - name: Setup Go environment
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.14'
+          go-version: '1.26.10'
 
       - name: Run async wf integration test with kafka
         uses: nick-fields/retry@v3

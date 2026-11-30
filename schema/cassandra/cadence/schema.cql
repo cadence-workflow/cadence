@@ -78,6 +78,7 @@ CREATE TYPE workflow_execution (
   has_retry_policy                 boolean,-- If there is a retry policy
   init_interval                    int,    -- initial retry interval, in seconds
   backoff_coefficient              double,
+  jitter_coefficient               double,
   max_interval                     int,    -- max retry interval in seconds
   expiration_time                  timestamp, -- retry expiration time
   max_attempts                     int,    -- max number of attempts including initial non-retry attempt
@@ -100,6 +101,10 @@ CREATE TYPE workflow_execution (
   task_list_kind                   int, -- enum TaskListKind {Normal, Sticky, Ephemeral},
   active_cluster_selection_policy blob, -- active cluster selection policy applicable to active-active domains
   active_cluster_selection_policy_encoding text, -- encoding for active_cluster_selection_policy
+  import_source_workflow_id        text, -- workflow ID of the source run of an imported run
+  import_source_run_id             uuid, -- run ID of the source run of an imported run
+  import_timestamp                 timestamp, -- time the import of this run started
+  import_in_progress               boolean, -- true while the import of this run is not complete
 );
 
 -- Replication information for each cluster
@@ -136,6 +141,7 @@ CREATE TYPE transfer_task (
   record_visibility          boolean,      -- indicates whether or not to create a visibility record
   original_task_list         text,         -- the original task list of the task if the task is a sticky decision task
   original_task_list_kind    int,          -- enum TaskListKind {Normal, Sticky, Ephemeral},
+  semaphore_name             text,
 );
 
 CREATE TYPE replication_task (
@@ -198,6 +204,7 @@ CREATE TYPE activity_info (
   has_retry_policy          boolean,-- If there is a retry policy
   init_interval             int,    -- initial retry interval, in seconds
   backoff_coefficient       double,
+  jitter_coefficient        double,
   max_interval              int,    -- max retry interval in seconds
   expiration_time           timestamp, -- retry expiration time
   max_attempts              int,    -- max number of attempts including initial non-retry attempt

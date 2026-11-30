@@ -1514,6 +1514,7 @@ func (s *ExecutionManagerSuite) TestGetWorkflow() {
 				HasRetryPolicy:              true,
 				InitialInterval:             rand.Int31(),
 				BackoffCoefficient:          7.78,
+				JitterCoefficient:           0.15,
 				MaximumInterval:             rand.Int31(),
 				ExpirationTime:              time.Now(),
 				MaximumAttempts:             rand.Int31(),
@@ -1528,6 +1529,12 @@ func (s *ExecutionManagerSuite) TestGetWorkflow() {
 				ActiveClusterSelectionPolicy: &types.ActiveClusterSelectionPolicy{
 					ClusterAttribute: &types.ClusterAttribute{Scope: "region", Name: "region1"},
 				},
+				ImportSourceExecution: &types.WorkflowExecution{
+					WorkflowID: "import-source-workflow-id",
+					RunID:      uuid.New(),
+				},
+				ImportTimestamp:  time.Now(),
+				ImportInProgress: true,
 			},
 			ExecutionStats: &p.ExecutionStats{
 				HistorySize: int64(rand.Int31()),
@@ -1581,6 +1588,7 @@ func (s *ExecutionManagerSuite) TestGetWorkflow() {
 	s.Equal(createReq.NewWorkflowSnapshot.ExecutionInfo.HasRetryPolicy, info.HasRetryPolicy)
 	s.Equal(createReq.NewWorkflowSnapshot.ExecutionInfo.InitialInterval, info.InitialInterval)
 	s.Equal(createReq.NewWorkflowSnapshot.ExecutionInfo.BackoffCoefficient, info.BackoffCoefficient)
+	s.Equal(createReq.NewWorkflowSnapshot.ExecutionInfo.JitterCoefficient, info.JitterCoefficient)
 	s.Equal(createReq.NewWorkflowSnapshot.ExecutionInfo.MaximumAttempts, info.MaximumAttempts)
 	s.Equal(createReq.NewWorkflowSnapshot.ExecutionInfo.MaximumInterval, info.MaximumInterval)
 	s.Equal(createReq.NewWorkflowSnapshot.ExecutionInfo.ExpirationSeconds, info.ExpirationSeconds)
@@ -1588,6 +1596,9 @@ func (s *ExecutionManagerSuite) TestGetWorkflow() {
 	s.Equal(createReq.NewWorkflowSnapshot.ExecutionInfo.CronSchedule, info.CronSchedule)
 	s.Equal(createReq.NewWorkflowSnapshot.ExecutionInfo.CronOverlapPolicy, info.CronOverlapPolicy)
 	s.Equal(createReq.NewWorkflowSnapshot.ExecutionInfo.ActiveClusterSelectionPolicy, info.ActiveClusterSelectionPolicy)
+	s.Equal(createReq.NewWorkflowSnapshot.ExecutionInfo.ImportSourceExecution, info.ImportSourceExecution)
+	s.EqualTimes(createReq.NewWorkflowSnapshot.ExecutionInfo.ImportTimestamp, info.ImportTimestamp)
+	s.Equal(createReq.NewWorkflowSnapshot.ExecutionInfo.ImportInProgress, info.ImportInProgress)
 	s.Equal(createReq.NewWorkflowSnapshot.ExecutionInfo.NonRetriableErrors, info.NonRetriableErrors)
 	s.Equal(testResetPoints, *info.AutoResetPoints)
 	s.Equal(createReq.NewWorkflowSnapshot.ExecutionStats.HistorySize, state.ExecutionStats.HistorySize)
@@ -1679,6 +1690,7 @@ func (s *ExecutionManagerSuite) TestUpdateWorkflow() {
 	updatedInfo.SignalCount = 9
 	updatedInfo.InitialInterval = math.MaxInt32
 	updatedInfo.BackoffCoefficient = 4.45
+	updatedInfo.JitterCoefficient = 0.25
 	updatedInfo.MaximumInterval = math.MaxInt32
 	updatedInfo.MaximumAttempts = math.MaxInt32
 	updatedInfo.ExpirationSeconds = math.MaxInt32
@@ -1741,6 +1753,7 @@ func (s *ExecutionManagerSuite) TestUpdateWorkflow() {
 	s.EqualValues(updatedStats.HistorySize, state1.ExecutionStats.HistorySize)
 	s.Equal(updatedInfo.InitialInterval, info1.InitialInterval)
 	s.Equal(updatedInfo.BackoffCoefficient, info1.BackoffCoefficient)
+	s.Equal(updatedInfo.JitterCoefficient, info1.JitterCoefficient)
 	s.Equal(updatedInfo.MaximumInterval, info1.MaximumInterval)
 	s.Equal(updatedInfo.MaximumAttempts, info1.MaximumAttempts)
 	s.Equal(updatedInfo.ExpirationSeconds, info1.ExpirationSeconds)
@@ -1793,6 +1806,7 @@ func (s *ExecutionManagerSuite) TestUpdateWorkflow() {
 	s.EqualValues(updatedStats.HistorySize, state2.ExecutionStats.HistorySize)
 	s.Equal(updatedInfo.InitialInterval, info2.InitialInterval)
 	s.Equal(updatedInfo.BackoffCoefficient, info2.BackoffCoefficient)
+	s.Equal(updatedInfo.JitterCoefficient, info2.JitterCoefficient)
 	s.Equal(updatedInfo.MaximumInterval, info2.MaximumInterval)
 	s.Equal(updatedInfo.MaximumAttempts, info2.MaximumAttempts)
 	s.Equal(updatedInfo.ExpirationSeconds, info2.ExpirationSeconds)
@@ -1842,6 +1856,7 @@ func (s *ExecutionManagerSuite) TestUpdateWorkflow() {
 	s.EqualValues(updatedStats.HistorySize, state3.ExecutionStats.HistorySize)
 	s.Equal(updatedInfo.InitialInterval, info3.InitialInterval)
 	s.Equal(updatedInfo.BackoffCoefficient, info3.BackoffCoefficient)
+	s.Equal(updatedInfo.JitterCoefficient, info3.JitterCoefficient)
 	s.Equal(updatedInfo.MaximumInterval, info3.MaximumInterval)
 	s.Equal(updatedInfo.MaximumAttempts, info3.MaximumAttempts)
 	s.Equal(updatedInfo.ExpirationSeconds, info3.ExpirationSeconds)
@@ -1891,6 +1906,7 @@ func (s *ExecutionManagerSuite) TestUpdateWorkflow() {
 	s.EqualValues(updatedStats.HistorySize, state4.ExecutionStats.HistorySize)
 	s.Equal(updatedInfo.InitialInterval, info4.InitialInterval)
 	s.Equal(updatedInfo.BackoffCoefficient, info4.BackoffCoefficient)
+	s.Equal(updatedInfo.JitterCoefficient, info4.JitterCoefficient)
 	s.Equal(updatedInfo.MaximumInterval, info4.MaximumInterval)
 	s.Equal(updatedInfo.MaximumAttempts, info4.MaximumAttempts)
 	s.Equal(updatedInfo.ExpirationSeconds, info4.ExpirationSeconds)
@@ -2840,6 +2856,33 @@ func (s *ExecutionManagerSuite) TestTransferTasksComplete() {
 			TargetWorkflowID: targetWorkflowID,
 			TargetRunID:      targetRunID,
 			TaskList:         tasklist,
+		}, &p.AcquireSemaphoreTask{
+			WorkflowIdentifier: p.WorkflowIdentifier{
+				DomainID:   domainID,
+				WorkflowID: workflowExecution.WorkflowID,
+				RunID:      workflowExecution.RunID,
+			},
+			TaskData: p.TaskData{
+				VisibilityTimestamp: now,
+				TaskID:              currentTransferID + 10009,
+				Version:             999,
+			},
+			InitiatedID: scheduleID,
+			TaskList:    tasklist,
+		}, &p.ReleaseSemaphoreTask{
+			WorkflowIdentifier: p.WorkflowIdentifier{
+				DomainID:   domainID,
+				WorkflowID: workflowExecution.WorkflowID,
+				RunID:      workflowExecution.RunID,
+			},
+			TaskData: p.TaskData{
+				VisibilityTimestamp: now,
+				TaskID:              currentTransferID + 10010,
+				Version:             1110,
+			},
+			InitiatedID:   scheduleID,
+			SemaphoreName: "semaphore",
+			TaskList:      tasklist,
 		},
 	}
 	versionHistory := p.NewVersionHistory([]byte{}, []*p.VersionHistoryItem{
@@ -2891,6 +2934,13 @@ func (s *ExecutionManagerSuite) TestTransferTasksComplete() {
 	s.Equal(tasklist, txTasks[7].GetTaskList())
 	s.Equal(tasklist, txTasks[7].GetOriginalTaskList())
 	s.Equal(types.TaskListKindNormal, txTasks[7].GetOriginalTaskListKind())
+	s.Equal(p.TransferTaskTypeAcquireSemaphore, txTasks[8].GetTaskType())
+	s.Equal(tasklist, txTasks[8].GetTaskList())
+	s.Equal(scheduleID, txTasks[8].(*p.AcquireSemaphoreTask).InitiatedID)
+	s.Equal(p.TransferTaskTypeReleaseSemaphore, txTasks[9].GetTaskType())
+	s.Equal(tasklist, txTasks[9].GetTaskList())
+	s.Equal(scheduleID, txTasks[9].(*p.ReleaseSemaphoreTask).InitiatedID)
+	s.Equal("semaphore", txTasks[9].(*p.ReleaseSemaphoreTask).SemaphoreName)
 
 	for idx := range txTasks {
 		// TODO: add a check similar to validateCrossClusterTasks
@@ -3456,6 +3506,7 @@ func (s *ExecutionManagerSuite) TestWorkflowMutableStateActivities() {
 		MaximumInterval:          math.MaxInt32,
 		MaximumAttempts:          math.MaxInt32,
 		BackoffCoefficient:       5.55,
+		JitterCoefficient:        0.35,
 		ExpirationTime:           time.UnixMilli(1755030646003).UTC(),
 		NonRetriableErrors:       []string{"accessDenied", "badRequest"},
 		LastFailureReason:        "some random error",

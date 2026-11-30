@@ -85,6 +85,7 @@ type (
 
 		// membership infos
 		MembershipResolver *membership.MockResolver
+		TaskListRouter     *matching.MockTaskListRouter
 
 		// internal services clients
 
@@ -99,16 +100,20 @@ type (
 
 		// persistence clients
 
-		MetadataMgr     *mocks.MetadataManager
-		DomainAuditMgr  *persistence.MockDomainAuditManager
-		TaskMgr         *mocks.TaskManager
-		VisibilityMgr   *mocks.VisibilityManager
-		ShardMgr        *mocks.ShardManager
-		HistoryMgr      *mocks.HistoryV2Manager
-		ExecutionMgr    *mocks.ExecutionManager
-		PersistenceBean *persistenceClient.MockBean
+		MetadataMgr          *mocks.MetadataManager
+		DomainAuditMgr       *persistence.MockDomainAuditManager
+		SemaphoreMetadataMgr *persistence.MockSemaphoreMetadataManager
+		SemaphoreTokenMgr    *persistence.MockSemaphoreTokenManager
+		SemaphoreTaskMgr     *persistence.MockSemaphoreTaskManager
+		TaskMgr              *mocks.TaskManager
+		VisibilityMgr        *mocks.VisibilityManager
+		ShardMgr             *mocks.ShardManager
+		HistoryMgr           *mocks.HistoryV2Manager
+		ExecutionMgr         *mocks.ExecutionManager
+		PersistenceBean      *persistenceClient.MockBean
 
-		HistoryTaskDLQMgr *persistence.MockHistoryTaskDLQManager
+		HistoryTaskDLQMgr     *persistence.MockHistoryTaskDLQManager
+		AsyncWorkflowQueueMgr *persistence.MockAsyncWorkflowQueueManager
 
 		IsolationGroups        *isolationgroup.MockState
 		IsolationGroupStore    configstore.Client
@@ -156,6 +161,9 @@ func NewTest(
 
 	metadataMgr := &mocks.MetadataManager{}
 	domainAuditMgr := persistence.NewMockDomainAuditManager(controller)
+	semaphoreMetadataMgr := persistence.NewMockSemaphoreMetadataManager(controller)
+	semaphoreTokenMgr := persistence.NewMockSemaphoreTokenManager(controller)
+	semaphoreTaskMgr := persistence.NewMockSemaphoreTaskManager(controller)
 	taskMgr := &mocks.TaskManager{}
 	visibilityMgr := &mocks.VisibilityManager{}
 	shardMgr := &mocks.ShardManager{}
@@ -167,6 +175,9 @@ func NewTest(
 	persistenceBean := persistenceClient.NewMockBean(controller)
 	persistenceBean.EXPECT().GetDomainManager().Return(metadataMgr).AnyTimes()
 	persistenceBean.EXPECT().GetDomainAuditManager().Return(domainAuditMgr).AnyTimes()
+	persistenceBean.EXPECT().GetSemaphoreMetadataManager().Return(semaphoreMetadataMgr).AnyTimes()
+	persistenceBean.EXPECT().GetSemaphoreTokenManager().Return(semaphoreTokenMgr).AnyTimes()
+	persistenceBean.EXPECT().GetSemaphoreTaskManager().Return(semaphoreTaskMgr).AnyTimes()
 	persistenceBean.EXPECT().GetTaskManager().Return(taskMgr).AnyTimes()
 	persistenceBean.EXPECT().GetVisibilityManager().Return(visibilityMgr).AnyTimes()
 	persistenceBean.EXPECT().GetHistoryManager().Return(historyMgr).AnyTimes()
@@ -177,6 +188,8 @@ func NewTest(
 	// shard after inserting the task. Tests that care can override on the exposed HistoryTaskDLQMgr.
 	historyTaskDLQMgr.EXPECT().CreateHistoryDLQAckLevelIfNotExists(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 	persistenceBean.EXPECT().GetHistoryTaskDLQManager().Return(historyTaskDLQMgr).AnyTimes()
+	asyncWorkflowQueueMgr := persistence.NewMockAsyncWorkflowQueueManager(controller)
+	persistenceBean.EXPECT().GetAsyncWorkflowQueueManager().Return(asyncWorkflowQueueMgr).AnyTimes()
 
 	isolationGroupMock := isolationgroup.NewMockState(controller)
 	isolationGroupMock.EXPECT().Stop().AnyTimes()
@@ -209,6 +222,7 @@ func NewTest(
 
 		// membership infos
 		MembershipResolver: membership.NewMockResolver(controller),
+		TaskListRouter:     matching.NewMockTaskListRouter(controller),
 
 		// internal services clients
 
@@ -223,16 +237,20 @@ func NewTest(
 
 		// persistence clients
 
-		MetadataMgr:       metadataMgr,
-		DomainAuditMgr:    domainAuditMgr,
-		TaskMgr:           taskMgr,
-		VisibilityMgr:     visibilityMgr,
-		ShardMgr:          shardMgr,
-		HistoryMgr:        historyMgr,
-		ExecutionMgr:      executionMgr,
-		PersistenceBean:   persistenceBean,
-		HistoryTaskDLQMgr: historyTaskDLQMgr,
-		IsolationGroups:   isolationGroupMock,
+		MetadataMgr:           metadataMgr,
+		DomainAuditMgr:        domainAuditMgr,
+		SemaphoreMetadataMgr:  semaphoreMetadataMgr,
+		SemaphoreTokenMgr:     semaphoreTokenMgr,
+		SemaphoreTaskMgr:      semaphoreTaskMgr,
+		TaskMgr:               taskMgr,
+		VisibilityMgr:         visibilityMgr,
+		ShardMgr:              shardMgr,
+		HistoryMgr:            historyMgr,
+		ExecutionMgr:          executionMgr,
+		PersistenceBean:       persistenceBean,
+		HistoryTaskDLQMgr:     historyTaskDLQMgr,
+		AsyncWorkflowQueueMgr: asyncWorkflowQueueMgr,
+		IsolationGroups:       isolationGroupMock,
 
 		// logger
 
@@ -343,6 +361,11 @@ func (s *Test) GetMembershipResolver() membership.Resolver {
 	return s.MembershipResolver
 }
 
+// GetTaskListRouter for testing
+func (s *Test) GetTaskListRouter() matching.TaskListRouter {
+	return s.TaskListRouter
+}
+
 // internal services clients
 
 // GetSDKClient for testing
@@ -421,6 +444,21 @@ func (s *Test) GetDomainAuditManager() persistence.DomainAuditManager {
 	return s.DomainAuditMgr
 }
 
+// GetSemaphoreMetadataManager for testing
+func (s *Test) GetSemaphoreMetadataManager() persistence.SemaphoreMetadataManager {
+	return s.SemaphoreMetadataMgr
+}
+
+// GetSemaphoreTokenManager for testing
+func (s *Test) GetSemaphoreTokenManager() persistence.SemaphoreTokenManager {
+	return s.SemaphoreTokenMgr
+}
+
+// GetSemaphoreTaskManager for testing
+func (s *Test) GetSemaphoreTaskManager() persistence.SemaphoreTaskManager {
+	return s.SemaphoreTaskMgr
+}
+
 // GetTaskManager for testing
 func (s *Test) GetTaskManager() persistence.TaskManager {
 	return s.TaskMgr
@@ -444,6 +482,11 @@ func (s *Test) GetHistoryManager() persistence.HistoryManager {
 // GetHistoryTaskDLQManager for testing
 func (s *Test) GetHistoryTaskDLQManager() persistence.HistoryTaskDLQManager {
 	return s.PersistenceBean.GetHistoryTaskDLQManager()
+}
+
+// GetAsyncWorkflowQueueManager for testing
+func (s *Test) GetAsyncWorkflowQueueManager() persistence.AsyncWorkflowQueueManager {
+	return s.PersistenceBean.GetAsyncWorkflowQueueManager()
 }
 
 // GetExecutionManager for testing

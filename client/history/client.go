@@ -652,6 +652,28 @@ func (c *clientImpl) RecordChildExecutionCompleted(
 	return err
 }
 
+func (c *clientImpl) RecordSemaphoreAcquired(
+	ctx context.Context,
+	request *types.RecordSemaphoreAcquiredRequest,
+	opts ...yarpc.CallOption,
+) (*types.RecordSemaphoreAcquiredResponse, error) {
+	peer, err := c.peerResolver.FromWorkflowID(request.WorkflowExecution.GetWorkflowID())
+	if err != nil {
+		return nil, err
+	}
+	var response *types.RecordSemaphoreAcquiredResponse
+	op := func(ctx context.Context, peer string) error {
+		var err error
+		response, err = c.client.RecordSemaphoreAcquired(ctx, request, append(opts, yarpc.WithShardKey(peer))...)
+		return err
+	}
+	err = c.executeWithRedirect(ctx, peer, op)
+	if err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
 func (c *clientImpl) ReplicateEventsV2(
 	ctx context.Context,
 	request *types.ReplicateEventsV2Request,
@@ -1139,6 +1161,14 @@ func (c *clientImpl) GetFailoverInfo(
 		return nil, err
 	}
 	return c.client.GetFailoverInfo(ctx, request, append(opts, yarpc.WithShardKey(peer))...)
+}
+
+func (c *clientImpl) EnqueueAsyncWorkflowMessage(ctx context.Context, request *types.EnqueueAsyncWorkflowMessageRequest, opts ...yarpc.CallOption) (*types.EnqueueAsyncWorkflowMessageResponse, error) {
+	peer, err := c.peerResolver.FromShardID(int(request.GetShardID()))
+	if err != nil {
+		return nil, err
+	}
+	return c.client.EnqueueAsyncWorkflowMessage(ctx, request, append(opts, yarpc.WithShardKey(peer))...)
 }
 
 func (c *clientImpl) RatelimitUpdate(ctx context.Context, request *types.RatelimitUpdateRequest, opts ...yarpc.CallOption) (*types.RatelimitUpdateResponse, error) {

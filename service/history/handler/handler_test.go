@@ -100,6 +100,7 @@ func (s *handlerSuite) SetupTest() {
 	s.mockEngine = engine.NewMockEngine(s.controller)
 	s.mockWFCache = workflowcache.NewMockWFCache(s.controller)
 	s.mockFailoverCoordinator = failover.NewMockCoordinator(s.controller)
+	s.mockResource.MembershipResolver.EXPECT().MemberCount(service.History).Return(1, nil).AnyTimes()
 	s.handler = NewHandler(s.mockResource, config.NewForTest(), s.mockWFCache).(*handlerImpl)
 	s.handler.controller = s.mockShardController
 	s.mockTokenSerializer = common.NewMockTaskTokenSerializer(s.controller)
@@ -2443,6 +2444,107 @@ func (s *handlerSuite) TestRecordChildExecutionCompleted() {
 	}
 }
 
+func (s *handlerSuite) TestRecordSemaphoreAcquired() {
+	validInput := &types.RecordSemaphoreAcquiredRequest{
+		DomainUUID:  testDomainID,
+		InitiatedID: 1,
+		WorkflowExecution: &types.WorkflowExecution{
+			WorkflowID: testWorkflowID,
+			RunID:      testValidUUID,
+		},
+		TokenID:       3,
+		SemaphoreName: "my-semaphore",
+	}
+
+	testInput := map[string]struct {
+		input         *types.RecordSemaphoreAcquiredRequest
+		expectedError bool
+		mockFn        func()
+	}{
+		"shutting down": {
+			input:         validInput,
+			expectedError: true,
+			mockFn: func() {
+				s.handler.shuttingDown = int32(1)
+			},
+		},
+		"empty domainID": {
+			input: &types.RecordSemaphoreAcquiredRequest{
+				DomainUUID: "",
+			},
+			expectedError: true,
+			mockFn:        func() {},
+		},
+		"ratelimit exceeded": {
+			input:         validInput,
+			expectedError: true,
+			mockFn: func() {
+				s.mockRatelimiter.EXPECT().Allow().Return(false).Times(1)
+			},
+		},
+		"getEngine error": {
+			input:         validInput,
+			expectedError: true,
+			mockFn: func() {
+				s.mockRatelimiter.EXPECT().Allow().Return(true).Times(1)
+				s.mockShardController.EXPECT().GetEngine(testWorkflowID).Return(nil, errors.New("error")).Times(1)
+			},
+		},
+		"recordSemaphoreAcquired error": {
+			input:         validInput,
+			expectedError: true,
+			mockFn: func() {
+				s.mockRatelimiter.EXPECT().Allow().Return(true).Times(1)
+				s.mockShardController.EXPECT().GetEngine(testWorkflowID).Return(s.mockEngine, nil).Times(1)
+				s.mockEngine.EXPECT().RecordSemaphoreAcquired(gomock.Any(), validInput).Return(nil, errors.New("error")).Times(1)
+			},
+		},
+		"success": {
+			input:         validInput,
+			expectedError: false,
+			mockFn: func() {
+				s.mockRatelimiter.EXPECT().Allow().Return(true).Times(1)
+				s.mockShardController.EXPECT().GetEngine(testWorkflowID).Return(s.mockEngine, nil).Times(1)
+				s.mockEngine.EXPECT().RecordSemaphoreAcquired(gomock.Any(), validInput).Return(&types.RecordSemaphoreAcquiredResponse{}, nil).Times(1)
+			},
+		},
+		"empty execution": {
+			input: &types.RecordSemaphoreAcquiredRequest{
+				DomainUUID: testDomainID,
+			},
+			expectedError: true,
+			mockFn: func() {
+				s.mockRatelimiter.EXPECT().Allow().Return(true).Times(1)
+			},
+		},
+		"token id not set": {
+			input: &types.RecordSemaphoreAcquiredRequest{
+				DomainUUID:        testDomainID,
+				WorkflowExecution: validInput.WorkflowExecution,
+			},
+			expectedError: true,
+			mockFn: func() {
+				s.mockRatelimiter.EXPECT().Allow().Return(true).Times(1)
+			},
+		},
+	}
+
+	for name, input := range testInput {
+		s.Run(name, func() {
+			input.mockFn()
+			resp, err := s.handler.RecordSemaphoreAcquired(context.Background(), input.input)
+			s.handler.shuttingDown = int32(0)
+			if input.expectedError {
+				s.Error(err)
+				s.Nil(resp)
+			} else {
+				s.NoError(err)
+				s.Equal(&types.RecordSemaphoreAcquiredResponse{}, resp)
+			}
+		})
+	}
+}
+
 func (s *handlerSuite) TestResetStickyTaskList() {
 	validInput := &types.HistoryResetStickyTaskListRequest{
 		DomainUUID: testDomainID,
@@ -3826,6 +3928,123 @@ func Test_sortReplicationShardMessages(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			sortReplicationShardMessages(c.msgs)
 			assert.Equal(t, c.want, c.msgs)
+		})
+	}
+}
+
+func TestDLQHostQPS(t *testing.T) {
+	tests := []struct {
+		name      string
+		globalQPS int
+		members   int
+		err       error
+		want      float64
+	}{
+		{name: "divided evenly across members", globalQPS: 1000, members: 4, want: 250},
+		{name: "single member gets the whole budget", globalQPS: 1000, members: 1, want: 1000},
+		{name: "share below one is floored at one", globalQPS: 3, members: 10, want: 1},
+		{name: "zero budget is floored at one", globalQPS: 0, members: 5, want: 1},
+		{name: "member count error falls back to one", globalQPS: 1000, err: errors.New("ring not ready"), want: 1},
+		{name: "zero members falls back to one", globalQPS: 1000, members: 0, want: 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			resolver := membership.NewMockResolver(ctrl)
+			resolver.EXPECT().MemberCount(service.History).Return(tc.members, tc.err).Times(1)
+
+			assert.Equal(t, tc.want, dlqHostQPS(tc.globalQPS, resolver))
+		})
+	}
+}
+
+func TestEnqueueAsyncWorkflowMessage(t *testing.T) {
+	request := &types.EnqueueAsyncWorkflowMessageRequest{
+		ShardID:     7,
+		DomainName:  "test-domain",
+		WorkflowID:  "wf-1",
+		RequestID:   "req-1",
+		RequestType: types.AsyncWorkflowRequestTypeSignalWithStartWorkflowExecution.Ptr(),
+		Payload:     &types.DataBlob{EncodingType: types.EncodingTypeThriftRW.Ptr(), Data: []byte("envelope")},
+	}
+	errShardNotOwned := errors.New("shard not owned")
+	errEngine := &types.BadRequestError{Message: "engine rejected the request"}
+
+	tests := []struct {
+		name         string
+		request      *types.EnqueueAsyncWorkflowMessageRequest
+		shuttingDown bool
+		setup        func(controller *shard.MockController, eng *engine.MockEngine)
+		want         *types.EnqueueAsyncWorkflowMessageResponse
+		wantErr      error
+	}{
+		{
+			name:         "shutting down is rejected without touching the controller",
+			request:      request,
+			shuttingDown: true,
+			setup:        func(controller *shard.MockController, eng *engine.MockEngine) {},
+			wantErr:      constants.ErrShuttingDown,
+		},
+		{
+			name:    "nil request is rejected without touching the controller",
+			request: nil,
+			setup:   func(controller *shard.MockController, eng *engine.MockEngine) {},
+			wantErr: &types.BadRequestError{Message: "Request is nil."},
+		},
+		{
+			name:    "engine lookup error is returned",
+			request: request,
+			setup: func(controller *shard.MockController, eng *engine.MockEngine) {
+				controller.EXPECT().GetEngineForShard(7).Return(nil, errShardNotOwned).Times(1)
+			},
+			wantErr: errShardNotOwned,
+		},
+		{
+			name:    "engine error is passed through",
+			request: request,
+			setup: func(controller *shard.MockController, eng *engine.MockEngine) {
+				controller.EXPECT().GetEngineForShard(7).Return(eng, nil).Times(1)
+				eng.EXPECT().EnqueueAsyncWorkflowMessage(gomock.Any(), request).Return(nil, errEngine).Times(1)
+			},
+			wantErr: errEngine,
+		},
+		{
+			name:    "success returns the engine response",
+			request: request,
+			setup: func(controller *shard.MockController, eng *engine.MockEngine) {
+				controller.EXPECT().GetEngineForShard(7).Return(eng, nil).Times(1)
+				eng.EXPECT().EnqueueAsyncWorkflowMessage(gomock.Any(), request).Return(&types.EnqueueAsyncWorkflowMessageResponse{MessageID: 42}, nil).Times(1)
+			},
+			want: &types.EnqueueAsyncWorkflowMessageResponse{MessageID: 42},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			res := resource.NewMockResource(ctrl)
+			res.EXPECT().GetMetricsClient().Return(metrics.NewNoopMetricsClient()).AnyTimes()
+			res.EXPECT().GetLogger().Return(testlogger.New(t)).AnyTimes()
+			controller := shard.NewMockController(ctrl)
+			eng := engine.NewMockEngine(ctrl)
+			tc.setup(controller, eng)
+			h := &handlerImpl{
+				Resource:   res,
+				controller: controller,
+			}
+			if tc.shuttingDown {
+				h.prepareToShutDown()
+			}
+
+			resp, err := h.EnqueueAsyncWorkflowMessage(context.Background(), tc.request)
+			if tc.wantErr != nil {
+				require.Error(t, err)
+				assert.Equal(t, tc.wantErr, err)
+				assert.Nil(t, resp)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, resp)
 		})
 	}
 }

@@ -90,6 +90,7 @@ type Resource interface {
 
 	// membership infos
 	GetMembershipResolver() membership.Resolver
+	GetTaskListRouter() matching.TaskListRouter
 
 	// internal services clients
 
@@ -109,11 +110,15 @@ type Resource interface {
 	// persistence clients
 	GetDomainManager() persistence.DomainManager
 	GetDomainAuditManager() persistence.DomainAuditManager
+	GetSemaphoreMetadataManager() persistence.SemaphoreMetadataManager
+	GetSemaphoreTokenManager() persistence.SemaphoreTokenManager
+	GetSemaphoreTaskManager() persistence.SemaphoreTaskManager
 	GetTaskManager() persistence.TaskManager
 	GetVisibilityManager() persistence.VisibilityManager
 	GetShardManager() persistence.ShardManager
 	GetHistoryManager() persistence.HistoryManager
 	GetHistoryTaskDLQManager() persistence.HistoryTaskDLQManager
+	GetAsyncWorkflowQueueManager() persistence.AsyncWorkflowQueueManager
 	GetExecutionManager() persistence.ExecutionManager
 	GetPersistenceBean() persistenceClient.Bean
 

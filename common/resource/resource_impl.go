@@ -21,6 +21,9 @@
 package resource
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"math/rand"
 	"sync/atomic"
 	"time"
@@ -28,6 +31,7 @@ import (
 	smretryable "github.com/cadence-workflow/shard-manager/client/wrappers/retryable"
 	smcommon "github.com/cadence-workflow/shard-manager/common"
 	"github.com/cadence-workflow/shard-manager/service/sharddistributor/client/executorclient"
+	"github.com/cadence-workflow/shard-manager/service/sharddistributor/client/spectatorclient"
 	"github.com/uber-go/tally"
 	"go.uber.org/cadence/.gen/go/cadence/workflowserviceclient"
 	"go.uber.org/yarpc"
@@ -111,6 +115,8 @@ type Impl struct {
 
 	membershipResolver membership.Resolver
 	hashRings          map[string]membership.Ring
+	spectator          spectatorclient.Spectator
+	taskListRouter     matching.TaskListRouter
 
 	// internal services clients
 
@@ -160,6 +166,14 @@ func New(
 	serviceName string,
 	serviceConfig *service.Config,
 ) (impl *Impl, retError error) {
+	// Builds that construct Params themselves skip config validation, so fail here instead of
+	// panicking the first time matching routes a task list.
+	if params.TaskListDifferentiator == nil {
+		return nil, errors.New("creating resource: resource.Params.TaskListDifferentiator must be set")
+	}
+	if shardCount := params.TaskListDifferentiator.ShardCount(); shardCount <= 0 {
+		return nil, fmt.Errorf("creating resource: numMatchingShards must be positive, got %d", shardCount)
+	}
 
 	hostname := params.HostName
 
@@ -170,17 +184,32 @@ func New(
 	dispatcher := params.RPCFactory.GetDispatcher()
 	membershipResolver := params.MembershipResolver
 
+	taskListRouter := matching.NewTaskListRouter(
+		membershipResolver,
+		params.TaskListDifferentiator,
+		params.Spectator,
+		logger,
+		params.MetricsClient.Scope(metrics.ShardDistributorResolverScope),
+	)
+
 	ensureGetAllIsolationGroupsFnIsSet(params)
+
+	matchingPollTracker := params.MatchingPollTracker
+	if matchingPollTracker == nil {
+		matchingPollTracker = matching.NewNoopPollTracker()
+	}
 
 	dynamicCollection := params.DynamicCollection
 	clientBean, err := client.NewClientBean(
 		client.NewRPCClientFactory(
 			params.RPCFactory,
 			membershipResolver,
+			taskListRouter,
 			params.MetricsClient,
 			dynamicCollection,
 			numShards,
 			params.GetIsolationGroups,
+			matchingPollTracker,
 			logger,
 		),
 		params.RPCFactory.GetDispatcher(),
@@ -364,6 +393,8 @@ func New(
 
 		// membership infos
 		membershipResolver: membershipResolver,
+		spectator:          params.Spectator,
+		taskListRouter:     taskListRouter,
 
 		// internal services clients
 
@@ -436,6 +467,11 @@ func (h *Impl) Start() {
 	if err := h.dispatcher.Start(); err != nil {
 		h.logger.WithTags(tag.Error(err)).Fatal("fail to start dispatcher")
 	}
+	if h.spectator != nil {
+		if err := h.spectator.Start(context.Background()); err != nil {
+			h.logger.WithTags(tag.Error(err)).Fatal("fail to start shard distributor spectator")
+		}
+	}
 	h.membershipResolver.Start()
 	h.domainCache.Start()
 	h.domainMetricsScopeCache.Start()
@@ -469,6 +505,9 @@ func (h *Impl) Stop() {
 	h.domainCache.Stop()
 	h.domainMetricsScopeCache.Stop()
 	h.membershipResolver.Stop()
+	if h.spectator != nil {
+		h.spectator.Stop()
+	}
 
 	if err := h.dispatcher.Stop(); err != nil {
 		h.logger.WithTags(tag.Error(err)).Error("failed to stop dispatcher")
@@ -561,6 +600,11 @@ func (h *Impl) GetMembershipResolver() membership.Resolver {
 	return h.membershipResolver
 }
 
+// GetTaskListRouter return the router that finds the matching host owning a task list
+func (h *Impl) GetTaskListRouter() matching.TaskListRouter {
+	return h.taskListRouter
+}
+
 // internal services clients
 
 // GetSDKClient return sdk client
@@ -640,6 +684,21 @@ func (h *Impl) GetDomainAuditManager() persistence.DomainAuditManager {
 	return h.persistenceBean.GetDomainAuditManager()
 }
 
+// GetSemaphoreMetadataManager return semaphore metadata manager
+func (h *Impl) GetSemaphoreMetadataManager() persistence.SemaphoreMetadataManager {
+	return h.persistenceBean.GetSemaphoreMetadataManager()
+}
+
+// GetSemaphoreTokenManager return semaphore token manager
+func (h *Impl) GetSemaphoreTokenManager() persistence.SemaphoreTokenManager {
+	return h.persistenceBean.GetSemaphoreTokenManager()
+}
+
+// GetSemaphoreTaskManager return semaphore task manager
+func (h *Impl) GetSemaphoreTaskManager() persistence.SemaphoreTaskManager {
+	return h.persistenceBean.GetSemaphoreTaskManager()
+}
+
 // GetTaskManager return task manager
 func (h *Impl) GetTaskManager() persistence.TaskManager {
 	return h.persistenceBean.GetTaskManager()
@@ -663,6 +722,11 @@ func (h *Impl) GetHistoryManager() persistence.HistoryManager {
 // GetHistoryTaskDLQManager returns the history task DLQ manager.
 func (h *Impl) GetHistoryTaskDLQManager() persistence.HistoryTaskDLQManager {
 	return h.persistenceBean.GetHistoryTaskDLQManager()
+}
+
+// GetAsyncWorkflowQueueManager returns the async workflow queue manager.
+func (h *Impl) GetAsyncWorkflowQueueManager() persistence.AsyncWorkflowQueueManager {
+	return h.persistenceBean.GetAsyncWorkflowQueueManager()
 }
 
 // GetExecutionManager return execution manager
@@ -711,14 +775,14 @@ func (h *Impl) GetIsolationGroupStore() configstore.Client {
 	return h.isolationGroupConfigStore
 }
 
-// GetOperationalConfigStore returns the operational dynamic config store (always non-nil; NopClient when unsupported).
+// GetOperationalConfigStore returns the operational dynamic config store (always non-nil; NopClient when persistence is not configured).
 func (h *Impl) GetOperationalConfigStore() configstore.Client {
 	return h.operationalConfigStore
 }
 
 // GetOperationalDynamicConfig returns a Collection wrapping the operational
-// dynamic config store. It is always non-nil: when the underlying store is
-// unavailable, the Collection is backed by a no-op client that returns
+// dynamic config store. It is always non-nil: when persistence is not
+// configured, the Collection is backed by a no-op client that returns
 // default values, so callers can read operational values unconditionally.
 func (h *Impl) GetOperationalDynamicConfig() *dynamicconfig.Collection {
 	return h.operationalDynamicConfig

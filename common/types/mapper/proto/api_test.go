@@ -34,6 +34,11 @@ import (
 	"github.com/uber/cadence/common/types/testdata"
 )
 
+func TestAcquireSemaphoreDecisionAttributes(t *testing.T) {
+	for _, item := range []*types.AcquireSemaphoreDecisionAttributes{nil, {}, &testdata.AcquireSemaphoreDecisionAttributes} {
+		assert.Equal(t, item, ToAcquireSemaphoreDecisionAttributes(FromAcquireSemaphoreDecisionAttributes(item)))
+	}
+}
 func TestActivityLocalDispatchInfo(t *testing.T) {
 	for _, item := range []*types.ActivityLocalDispatchInfo{nil, {}, &testdata.ActivityLocalDispatchInfo} {
 		assert.Equal(t, item, ToActivityLocalDispatchInfo(FromActivityLocalDispatchInfo(item)))
@@ -508,6 +513,11 @@ func TestRegisterDomainRequestFuzz(t *testing.T) {
 		})
 	})
 }
+func TestReleaseSemaphoreDecisionAttributes(t *testing.T) {
+	for _, item := range []*types.ReleaseSemaphoreDecisionAttributes{nil, {}, &testdata.ReleaseSemaphoreDecisionAttributes} {
+		assert.Equal(t, item, ToReleaseSemaphoreDecisionAttributes(FromReleaseSemaphoreDecisionAttributes(item)))
+	}
+}
 func TestRequestCancelActivityTaskDecisionAttributes(t *testing.T) {
 	for _, item := range []*types.RequestCancelActivityTaskDecisionAttributes{nil, {}, &testdata.RequestCancelActivityTaskDecisionAttributes} {
 		assert.Equal(t, item, ToRequestCancelActivityTaskDecisionAttributes(FromRequestCancelActivityTaskDecisionAttributes(item)))
@@ -636,6 +646,31 @@ func TestScheduleActivityTaskDecisionAttributes(t *testing.T) {
 func TestSearchAttributes(t *testing.T) {
 	for _, item := range []*types.SearchAttributes{nil, {}, &testdata.SearchAttributes} {
 		assert.Equal(t, item, ToSearchAttributes(FromSearchAttributes(item)))
+	}
+}
+func TestSemaphoreAcquireInitiatedEventAttributes(t *testing.T) {
+	for _, item := range []*types.SemaphoreAcquireInitiatedEventAttributes{nil, {}, &testdata.SemaphoreAcquireInitiatedEventAttributes} {
+		assert.Equal(t, item, ToSemaphoreAcquireInitiatedEventAttributes(FromSemaphoreAcquireInitiatedEventAttributes(item)))
+	}
+}
+func TestSemaphoreAcquiredEventAttributes(t *testing.T) {
+	for _, item := range []*types.SemaphoreAcquiredEventAttributes{nil, {}, &testdata.SemaphoreAcquiredEventAttributes} {
+		assert.Equal(t, item, ToSemaphoreAcquiredEventAttributes(FromSemaphoreAcquiredEventAttributes(item)))
+	}
+}
+func TestSemaphoreReleasedEventAttributes(t *testing.T) {
+	for _, item := range []*types.SemaphoreReleasedEventAttributes{nil, {}, &testdata.SemaphoreReleasedEventAttributes} {
+		assert.Equal(t, item, ToSemaphoreReleasedEventAttributes(FromSemaphoreReleasedEventAttributes(item)))
+	}
+}
+func TestSemaphoreAcquireFailedEventAttributes(t *testing.T) {
+	for _, item := range []*types.SemaphoreAcquireFailedEventAttributes{nil, {}, &testdata.SemaphoreAcquireFailedEventAttributes} {
+		assert.Equal(t, item, ToSemaphoreAcquireFailedEventAttributes(FromSemaphoreAcquireFailedEventAttributes(item)))
+	}
+}
+func TestSemaphoreTokenLostEventAttributes(t *testing.T) {
+	for _, item := range []*types.SemaphoreTokenLostEventAttributes{nil, {}, &testdata.SemaphoreTokenLostEventAttributes} {
+		assert.Equal(t, item, ToSemaphoreTokenLostEventAttributes(FromSemaphoreTokenLostEventAttributes(item)))
 	}
 }
 func TestSignalExternalWorkflowExecutionDecisionAttributes(t *testing.T) {
@@ -1221,6 +1256,11 @@ func TestHistoryEvent(t *testing.T) {
 		&testdata.HistoryEvent_SignalExternalWorkflowExecutionFailed,
 		&testdata.HistoryEvent_ExternalWorkflowExecutionSignaled,
 		&testdata.HistoryEvent_UpsertWorkflowSearchAttributes,
+		&testdata.HistoryEvent_SemaphoreAcquireInitiated,
+		&testdata.HistoryEvent_SemaphoreAcquired,
+		&testdata.HistoryEvent_SemaphoreReleased,
+		&testdata.HistoryEvent_SemaphoreAcquireFailed,
+		&testdata.HistoryEvent_SemaphoreTokenLost,
 	} {
 		assert.Equal(t, item, ToHistoryEvent(FromHistoryEvent(item)))
 	}
@@ -1242,6 +1282,8 @@ func TestDecision(t *testing.T) {
 		&testdata.Decision_StartChildWorkflowExecution,
 		&testdata.Decision_StartTimer,
 		&testdata.Decision_UpsertWorkflowSearchAttributes,
+		&testdata.Decision_AcquireSemaphore,
+		&testdata.Decision_ReleaseSemaphore,
 	} {
 		assert.Equal(t, item, ToDecision(FromDecision(item)))
 	}
@@ -2938,6 +2980,10 @@ func TestWorkflowExecutionStartedEventAttributesFuzz(t *testing.T) {
 				if e.ParentWorkflowDomainID != nil && *e.ParentWorkflowDomainID == "" {
 					e.ParentWorkflowDomainID = nil
 				}
+				// Zero ImportLastEventID becomes nil after proto roundtrip
+				if e.ImportLastEventID != nil && *e.ImportLastEventID == 0 {
+					e.ImportLastEventID = nil
+				}
 			},
 		),
 		testutils.WithExcludedFields("JitterStartSeconds"),
@@ -3133,4 +3179,66 @@ func TestClusterAttributeScopeFuzz(t *testing.T) {
 
 func TestBadBinaryInfoMapFuzz(t *testing.T) {
 	testutils.RunMapperFuzzTest(t, FromBadBinaryInfoMap, ToBadBinaryInfoMap)
+}
+
+func TestAcquireSemaphoreDecisionAttributesFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromAcquireSemaphoreDecisionAttributes, ToAcquireSemaphoreDecisionAttributes)
+}
+
+func TestReleaseSemaphoreDecisionAttributesFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromReleaseSemaphoreDecisionAttributes, ToReleaseSemaphoreDecisionAttributes)
+}
+
+func TestSemaphoreAcquireInitiatedEventAttributesFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromSemaphoreAcquireInitiatedEventAttributes, ToSemaphoreAcquireInitiatedEventAttributes)
+}
+
+func TestSemaphoreAcquiredEventAttributesFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromSemaphoreAcquiredEventAttributes, ToSemaphoreAcquiredEventAttributes)
+}
+
+func TestSemaphoreReleasedEventAttributesFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromSemaphoreReleasedEventAttributes, ToSemaphoreReleasedEventAttributes)
+}
+
+func TestSemaphoreAcquireFailedEventAttributesFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromSemaphoreAcquireFailedEventAttributes, ToSemaphoreAcquireFailedEventAttributes,
+		testutils.WithCustomFuncs(
+			func(e *types.SemaphoreAcquireFailedCause, c fuzz.Continue) {
+				*e = types.SemaphoreAcquireFailedCause(c.Intn(2)) // 0-1: NotFound, TimedOut
+			},
+		),
+	)
+}
+
+func TestSemaphoreTokenLostEventAttributesFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromSemaphoreTokenLostEventAttributes, ToSemaphoreTokenLostEventAttributes,
+		testutils.WithCustomFuncs(
+			func(e *types.SemaphoreTokenLostCause, c fuzz.Continue) {
+				*e = types.SemaphoreTokenLostCause(c.Intn(2)) // 0-1: NotHeld, Reset
+			},
+		),
+	)
+}
+
+func TestExportWorkflowExecutionRequest(t *testing.T) {
+	for _, item := range []*types.ExportWorkflowExecutionRequest{nil, {}, {LastEventID: common.Int64Ptr(0)}, &testdata.ExportWorkflowExecutionRequest} {
+		assert.Equal(t, item, ToExportWorkflowExecutionRequest(FromExportWorkflowExecutionRequest(item)))
+	}
+}
+
+func TestExportWorkflowExecutionResponse(t *testing.T) {
+	for _, item := range []*types.ExportWorkflowExecutionResponse{nil, {}, &testdata.ExportWorkflowExecutionResponse} {
+		assert.Equal(t, item, ToExportWorkflowExecutionResponse(FromExportWorkflowExecutionResponse(item)))
+	}
+}
+
+func TestExportWorkflowExecutionRequestFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromExportWorkflowExecutionRequest, ToExportWorkflowExecutionRequest)
+}
+
+func TestExportWorkflowExecutionResponseFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromExportWorkflowExecutionResponse, ToExportWorkflowExecutionResponse,
+		testutils.WithCustomFuncs(testutils.EncodingTypeFuzzer),
+	)
 }

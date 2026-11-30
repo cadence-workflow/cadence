@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,13 +14,19 @@ import (
 	"go.uber.org/goleak"
 	"go.uber.org/mock/gomock"
 
+	"github.com/uber/cadence/client/history"
+	"github.com/uber/cadence/common"
 	"github.com/uber/cadence/common/clock"
+	"github.com/uber/cadence/common/constants"
+	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
 	"github.com/uber/cadence/common/log/testlogger"
 	"github.com/uber/cadence/common/persistence"
+	commonsemaphore "github.com/uber/cadence/common/semaphore"
 	"github.com/uber/cadence/common/types"
+	"github.com/uber/cadence/service/matching/config"
 )
 
-var testBucketID = Identifier{DomainID: "domain-1", SemaphoreName: "sem-1", Bucket: 2}
+var testBucketID = Identifier{DomainID: "domain-1", SemaphoreName: "sem-1", Bucket: 0}
 
 const testIdleTTL = 100 * time.Millisecond
 
@@ -45,106 +52,196 @@ func ownerRow(ownerID string, heldToken int) *persistence.SemaphoreOwnership {
 	}
 }
 
-// expectScan stubs the startup load with the given pages and asserts that the page token
-// from each response is threaded into the next request.
-func expectScan(t *testing.T, m *persistence.MockSemaphoreTokenManager, pages [][]*persistence.SemaphoreOwnership) {
-	t.Helper()
-	var calls int
-	m.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Times(len(pages)).DoAndReturn(
-		func(_ context.Context, req *persistence.ScanSemaphoreBucketRequest) (*persistence.ScanSemaphoreBucketResponse, error) {
-			i := calls
-			calls++
-			assert.Equal(t, testBucketID.DomainID, req.DomainID)
-			assert.Equal(t, testBucketID.SemaphoreName, req.SemaphoreName)
-			assert.Equal(t, testBucketID.Bucket, req.Bucket)
-			if i == 0 {
-				assert.Empty(t, req.NextPageToken, "first page must start with no token")
-			} else {
-				assert.Equal(t, []byte(fmt.Sprintf("page-%d", i)), req.NextPageToken)
-			}
-			var next []byte
-			if i < len(pages)-1 {
-				next = []byte(fmt.Sprintf("page-%d", i+1))
-			}
-			return &persistence.ScanSemaphoreBucketResponse{Ownerships: pages[i], NextPageToken: next}, nil
-		})
+// callerOwnerRow is the read of "caller"'s owner row, naming tokenID.
+func callerOwnerRow(tokenID int) *persistence.GetSemaphoreOwnershipByOwnerResponse {
+	return &persistence.GetSemaphoreOwnershipByOwnerResponse{Ownership: ownerRow("caller", tokenID)}
 }
 
-// newTestManager builds an unstarted manager on a clock that only moves when a test moves it,
-// so nothing is evicted unless the test asks for it.
-func newTestManager(t *testing.T, m persistence.SemaphoreTokenManager) *semaphoreManagerImpl {
-	t.Helper()
-	mgr, _, _ := newTestManagerWithRegistry(t, m)
-	return mgr
+type mockDeps struct {
+	mockTokenManager *persistence.MockSemaphoreTokenManager
+	mockTaskManager  *persistence.MockSemaphoreTaskManager
+	mockHistory      *history.MockClient
+	mockTimeSource   clock.MockedTimeSource
 }
 
-func newTestManagerWithRegistry(
-	t *testing.T,
-	m persistence.SemaphoreTokenManager,
-) (*semaphoreManagerImpl, SemaphoreRegistry, clock.MockedTimeSource) {
-	t.Helper()
-	registry := NewSemaphoreRegistry()
-	mockClock := clock.NewMockedTimeSource()
-	mgr, err := NewManager(ManagerParams{
-		ID:         testBucketID,
-		Tokens:     m,
-		Logger:     testlogger.New(t),
-		IdleTTL:    testIdleTTL,
-		OnStopFn:   func(m Manager) { registry.Unregister(m) },
-		TimeSource: mockClock,
-	})
-	require.NoError(t, err)
-	// Every manager runs an idle clock, so stop it rather than leak the goroutine.
-	t.Cleanup(mgr.Stop)
-	return mgr.(*semaphoreManagerImpl), registry, mockClock
-}
-
-// startManager returns a started manager whose startup scan read the given single page of rows.
-func startManager(t *testing.T, m *persistence.MockSemaphoreTokenManager, rows []*persistence.SemaphoreOwnership) *semaphoreManagerImpl {
-	t.Helper()
-	expectScan(t, m, [][]*persistence.SemaphoreOwnership{rows})
-	mgr := newTestManager(t, m)
-	require.NoError(t, mgr.Start(context.Background()))
-	return mgr
-}
-
-func freeTokens(ids ...int) []*persistence.SemaphoreOwnership {
-	rows := make([]*persistence.SemaphoreOwnership, 0, len(ids))
-	for _, id := range ids {
-		rows = append(rows, tokenRow(id, ""))
-	}
-	return rows
-}
-
-// assertFreeSetIsConsistent checks that freeList and freeIndex still agree: freeIndex points at
-// the position each id really sits at in freeList, and holds no ids beyond those.
-func assertFreeSetIsConsistent(t *testing.T, mgr *semaphoreManagerImpl) {
-	t.Helper()
-	mgr.mu.Lock()
-	defer mgr.mu.Unlock()
-
-	require.Len(t, mgr.freeIndex, len(mgr.freeList), "freeIndex and freeList must hold the same ids")
-	for i, tokenID := range mgr.freeList {
-		got, ok := mgr.freeIndex[tokenID]
-		require.True(t, ok, "token %d is in freeList but not in freeIndex", tokenID)
-		// A duplicate in freeList would fail here too: only one copy can own the index.
-		assert.Equal(t, i, got, "freeIndex has token %d at %d, freeList has it at %d", tokenID, got, i)
+// testConfig returns a config whose buckets unload after idleTime.
+func testConfig(idleTime time.Duration) *config.Config {
+	return &config.Config{
+		SemaphoreIdleTime:              func(string) time.Duration { return idleTime },
+		SemaphoreUpdateAckInterval:     func(string) time.Duration { return testUpdateAckInterval() },
+		RecordSemaphoreAcquiredTimeout: func(string) time.Duration { return time.Second },
 	}
 }
 
-func TestNewManagerValidatesItsParams(t *testing.T) {
+// testManagerParams returns valid params for a bucket of tokens 1 to tokenCount, and their mocks.
+// The metadata read and the queue claim may happen at most once, since not every test calls Start.
+// Task deletes may happen any number of times.
+func testManagerParams(t *testing.T, tokenCount int) (ManagerParams, *mockDeps) {
+	t.Helper()
 	ctrl := gomock.NewController(t)
-	tokens := persistence.NewMockSemaphoreTokenManager(ctrl)
-	logger := testlogger.New(t)
-
-	full := ManagerParams{
-		ID:         testBucketID,
-		Tokens:     tokens,
-		Logger:     logger,
-		IdleTTL:    testIdleTTL,
-		OnStopFn:   func(Manager) {},
-		TimeSource: clock.NewMockedTimeSource(),
+	deps := &mockDeps{
+		mockTokenManager: persistence.NewMockSemaphoreTokenManager(ctrl),
+		mockTaskManager:  persistence.NewMockSemaphoreTaskManager(ctrl),
+		mockHistory:      history.NewMockClient(ctrl),
+		mockTimeSource:   clock.NewMockedTimeSource(),
 	}
+	metadata := persistence.NewMockSemaphoreMetadataManager(ctrl)
+	metadata.EXPECT().GetSemaphore(gomock.Any(), &persistence.GetSemaphoreRequest{
+		DomainID:      testBucketID.DomainID,
+		SemaphoreName: testBucketID.SemaphoreName,
+	}).MaxTimes(1).Return(&persistence.GetSemaphoreResponse{Semaphore: &persistence.SemaphoreMetadata{
+		DomainID:      testBucketID.DomainID,
+		SemaphoreName: testBucketID.SemaphoreName,
+		Size:          tokenCount,
+		BucketSize:    tokenCount,
+	}}, nil)
+	deps.mockTaskManager.EXPECT().ClaimSemaphoreTaskBucket(gomock.Any(), gomock.Any()).MaxTimes(1).
+		Return(&persistence.ClaimSemaphoreTaskBucketResponse{RangeID: 1}, nil)
+	deps.mockTaskManager.EXPECT().RangeCompleteSemaphoreTasks(gomock.Any(), gomock.Any()).AnyTimes().
+		Return(&persistence.RangeCompleteSemaphoreTasksResponse{}, nil)
+	return ManagerParams{
+		ID:             testBucketID,
+		Tokens:         deps.mockTokenManager,
+		Metadata:       metadata,
+		Tasks:          deps.mockTaskManager,
+		HistoryService: deps.mockHistory,
+		Logger:         testlogger.New(t),
+		Cfg:            testConfig(testIdleTTL),
+		DomainName:     "test-domain",
+		OnStopFn:       func(Manager) {},
+		TimeSource:     deps.mockTimeSource,
+	}, deps
+}
+
+// setupMocksForSemaphoreManager builds an unstarted manager from testManagerParams, changed by opts, and stops it
+// when the test ends.
+func setupMocksForSemaphoreManager(t *testing.T, tokenCount int, opts ...func(*ManagerParams)) (*semaphoreManagerImpl, *mockDeps) {
+	t.Helper()
+	p, deps := testManagerParams(t, tokenCount)
+	for _, opt := range opts {
+		opt(&p)
+	}
+	mgr, err := NewManager(p)
+	require.NoError(t, err)
+	// Stop it to end its idle clock goroutine. The stop may save the ack level.
+	t.Cleanup(func() {
+		allowStopAckLevelSave(deps)
+		mgr.Stop()
+	})
+	return mgr.(*semaphoreManagerImpl), deps
+}
+
+// startTestManager returns a started manager whose startup scan read rows in one page. With no
+// rows, every token is free.
+func startTestManager(t *testing.T, tokenCount int, rows []*persistence.SemaphoreOwnership, opts ...func(*ManagerParams)) (*semaphoreManagerImpl, *mockDeps) {
+	t.Helper()
+	mgr, deps := setupMocksForSemaphoreManager(t, tokenCount, opts...)
+	deps.mockTokenManager.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Times(1).
+		Return(&persistence.ScanSemaphoreBucketResponse{Ownerships: rows}, nil)
+	require.NoError(t, mgr.Start(context.Background()))
+	return mgr, deps
+}
+
+// allowStopAckLevelSave allows one ack level save, from a stop.
+func allowStopAckLevelSave(deps *mockDeps) {
+	deps.mockTaskManager.EXPECT().UpdateSemaphoreTaskBucketState(gomock.Any(), gomock.Any()).MaxTimes(1).
+		Return(&persistence.UpdateSemaphoreTaskBucketStateResponse{}, nil)
+}
+
+// startWithBlockedScan starts mgr and returns while its scan is still blocked.
+// releaseScanAndWaitForStart unblocks the scan and returns Start's error.
+func startWithBlockedScan(mgr *semaphoreManagerImpl, deps *mockDeps) (releaseScanAndWaitForStart func() error) {
+	scanning, finishScan := make(chan struct{}), make(chan struct{})
+	deps.mockTokenManager.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Times(1).DoAndReturn(
+		func(context.Context, *persistence.ScanSemaphoreBucketRequest) (*persistence.ScanSemaphoreBucketResponse, error) {
+			close(scanning)
+			<-finishScan
+			return &persistence.ScanSemaphoreBucketResponse{}, nil
+		})
+	started := make(chan error, 1)
+	go func() { started <- mgr.Start(context.Background()) }()
+	<-scanning
+	return func() error {
+		close(finishScan)
+		return <-started
+	}
+}
+
+// getManagerState returns the manager's lifecycle state, read under its lock.
+func getManagerState(mgr *semaphoreManagerImpl) managerState {
+	mgr.stateMu.Lock()
+	defer mgr.stateMu.Unlock()
+	return mgr.state
+}
+
+// cacheEntries returns each token's entry in c.
+func cacheEntries(c *bucketCache) map[int]tokenEntry {
+	entries := make(map[int]tokenEntry)
+	for tokenID := c.tokenRange.First; tokenID <= c.tokenRange.Last(); tokenID++ {
+		entries[tokenID] = getTokenEntry(c, tokenID)
+	}
+	return entries
+}
+
+// assertBucketUnlocked checks that no grant still holds mgr's bucket lock. A lock left held makes
+// every later call on the bucket wait until its deadline.
+func assertBucketUnlocked(t *testing.T, mgr *semaphoreManagerImpl) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	require.NoError(t, mgr.bucketLock.Lock(ctx), "the bucket lock is still held")
+	mgr.bucketLock.Unlock()
+}
+
+// expectGetTokenRow expects one read of tokenID's token row.
+func expectGetTokenRow(m *persistence.MockSemaphoreTokenManager, tokenID int) *gomock.Call {
+	return m.EXPECT().GetSemaphoreOwnershipByToken(gomock.Any(), &persistence.GetSemaphoreOwnershipByTokenRequest{
+		DomainID:      testBucketID.DomainID,
+		SemaphoreName: testBucketID.SemaphoreName,
+		Bucket:        testBucketID.Bucket,
+		TokenID:       tokenID,
+	}).Times(1)
+}
+
+// tokenRowRead is a read of tokenID's token row, naming holder.
+func tokenRowRead(tokenID int, holder string) *persistence.GetSemaphoreOwnershipByTokenResponse {
+	return &persistence.GetSemaphoreOwnershipByTokenResponse{Ownership: tokenRow(tokenID, holder)}
+}
+
+// expectGrantToken expects one grant of tokenID to ownerID.
+func expectGrantToken(m *persistence.MockSemaphoreTokenManager, tokenID int, ownerID string) *gomock.Call {
+	return m.EXPECT().GrantSemaphoreToken(gomock.Any(), &persistence.GrantSemaphoreTokenRequest{
+		DomainID:      testBucketID.DomainID,
+		SemaphoreName: testBucketID.SemaphoreName,
+		Bucket:        testBucketID.Bucket,
+		TokenID:       tokenID,
+		OwnerID:       ownerID,
+	}).Times(1)
+}
+
+// expectReleaseToken expects one release of tokenID for ownerID.
+func expectReleaseToken(m *persistence.MockSemaphoreTokenManager, tokenID int, ownerID string) *gomock.Call {
+	return m.EXPECT().ReleaseSemaphoreToken(gomock.Any(), &persistence.ReleaseSemaphoreTokenRequest{
+		DomainID:      testBucketID.DomainID,
+		SemaphoreName: testBucketID.SemaphoreName,
+		Bucket:        testBucketID.Bucket,
+		TokenID:       tokenID,
+		OwnerID:       ownerID,
+	}).Times(1)
+}
+
+// expectGetOwnerRow expects one read of ownerID's owner row.
+func expectGetOwnerRow(m *persistence.MockSemaphoreTokenManager, ownerID string) *gomock.Call {
+	return m.EXPECT().GetSemaphoreOwnershipByOwner(gomock.Any(), &persistence.GetSemaphoreOwnershipByOwnerRequest{
+		DomainID:      testBucketID.DomainID,
+		SemaphoreName: testBucketID.SemaphoreName,
+		Bucket:        testBucketID.Bucket,
+		OwnerID:       ownerID,
+	}).Times(1)
+}
+
+func TestNewManager(t *testing.T) {
+	full, _ := testManagerParams(t, 1)
 	// Each case drops exactly one required field from an otherwise valid set.
 	without := func(drop func(p *ManagerParams)) ManagerParams {
 		p := full
@@ -152,1002 +249,1243 @@ func TestNewManagerValidatesItsParams(t *testing.T) {
 		return p
 	}
 
-	tests := []struct {
+	testCases := []struct {
 		name   string
 		params ManagerParams
 	}{
-		{name: "no identifier", params: without(func(p *ManagerParams) { p.ID = Identifier{} })},
-		{name: "no token manager", params: without(func(p *ManagerParams) { p.Tokens = nil })},
-		{name: "no logger", params: without(func(p *ManagerParams) { p.Logger = nil })},
-		{name: "no idle ttl", params: without(func(p *ManagerParams) { p.IdleTTL = 0 })},
-		{name: "negative idle ttl", params: without(func(p *ManagerParams) { p.IdleTTL = -time.Second })},
-		{name: "no stop callback", params: without(func(p *ManagerParams) { p.OnStopFn = nil })},
-		{name: "no time source", params: without(func(p *ManagerParams) { p.TimeSource = nil })},
+		{name: "failure - no identifier", params: without(func(p *ManagerParams) { p.ID = Identifier{} })},
+		{name: "failure - no token manager", params: without(func(p *ManagerParams) { p.Tokens = nil })},
+		{name: "failure - no metadata manager", params: without(func(p *ManagerParams) { p.Metadata = nil })},
+		{name: "failure - no task manager", params: without(func(p *ManagerParams) { p.Tasks = nil })},
+		{name: "failure - no logger", params: without(func(p *ManagerParams) { p.Logger = nil })},
+		{name: "failure - no config", params: without(func(p *ManagerParams) { p.Cfg = nil })},
+		{name: "failure - no domain name", params: without(func(p *ManagerParams) { p.DomainName = "" })},
+		{name: "failure - no stop callback", params: without(func(p *ManagerParams) { p.OnStopFn = nil })},
+		{name: "failure - no time source", params: without(func(p *ManagerParams) { p.TimeSource = nil })},
 	}
 
-	for _, tc := range tests {
+	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			mgr, err := NewManager(tc.params)
-			assert.ErrorIs(t, err, ErrInvalidRequest, "a misconfigured manager is never worth retrying")
+			assert.IsType(t, &types.BadRequestError{}, err, "a misconfigured manager is never worth retrying")
 			assert.Equal(t, Manager(nil), mgr, "an error carries no manager")
 		})
 	}
 }
 
-// Tests that a manager reports the bucket it was built for. The registry and the ring lookup
-// both key on this.
-func TestNewManagerReportsItsIdentifier(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	mgr := newTestManager(t, persistence.NewMockSemaphoreTokenManager(ctrl))
-	assert.Equal(t, testBucketID, mgr.Identifier())
-}
-
-// Tests that Start() builds both the free-set and the reverse index from a scan that arrives in
-// several pages, following the page token to the end.
-func TestStartBuildsTheFreeSetAndTheHeldIndexAcrossPages(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-
-	expectScan(t, m, [][]*persistence.SemaphoreOwnership{
-		{tokenRow(1, ""), tokenRow(2, "owner-x")},
-		{tokenRow(3, ""), tokenRow(4, "owner-y")},
-		{ownerRow("owner-x", 2), ownerRow("owner-y", 4)},
-	})
-
-	mgr := newTestManager(t, m)
-	require.NoError(t, mgr.Start(context.Background()))
-
-	assert.Equal(t, 2, mgr.freeCount(), "only the unheld slots are free")
-	mgr.mu.Lock()
-	held := map[string]int{}
-	for k, v := range mgr.held {
-		held[k] = v
+func TestNewSemaphoreConfig(t *testing.T) {
+	defaultIdleTime := dynamicproperties.MatchingSemaphoreIdleTime.DefaultDuration()
+	defaultAckInterval := dynamicproperties.MatchingSemaphoreUpdateAckInterval.DefaultDuration()
+	testCases := []struct {
+		name                string
+		idleTime            time.Duration
+		ackInterval         time.Duration
+		expectedIdleTime    time.Duration
+		expectedAckInterval time.Duration
+	}{
+		{name: "positive - used as is", idleTime: time.Minute, ackInterval: 30 * time.Second, expectedIdleTime: time.Minute, expectedAckInterval: 30 * time.Second},
+		{name: "2ns idle time - used as is", idleTime: 2, ackInterval: time.Second, expectedIdleTime: 2, expectedAckInterval: time.Second},
+		{name: "1ns idle time - falls back to the default", idleTime: 1, ackInterval: time.Second, expectedIdleTime: defaultIdleTime, expectedAckInterval: time.Second},
+		{name: "zero - falls back to the default", expectedIdleTime: defaultIdleTime, expectedAckInterval: defaultAckInterval},
+		{name: "negative - falls back to the default", idleTime: -time.Second, ackInterval: -time.Second, expectedIdleTime: defaultIdleTime, expectedAckInterval: defaultAckInterval},
 	}
-	mgr.mu.Unlock()
-	assert.Equal(t, map[string]int{"owner-x": 2, "owner-y": 4}, held)
-}
-
-// Tests that a slot an owner row claims stays out of the free-set even though its token row was
-// read as free on an earlier page. A scan is not a snapshot, so the two can disagree; believing
-// the token row would offer out a slot someone already holds.
-func TestStartKeepsAClaimedSlotOutOfTheFreeSet(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-
-	expectScan(t, m, [][]*persistence.SemaphoreOwnership{
-		{tokenRow(1, ""), tokenRow(2, "")},
-		{ownerRow("owner-x", 2)},
-	})
-
-	mgr := newTestManager(t, m)
-	require.NoError(t, mgr.Start(context.Background()))
-
-	assert.Equal(t, 1, mgr.freeCount(), "slot 2 is claimed by an owner row")
-	mgr.mu.Lock()
-	defer mgr.mu.Unlock()
-	assert.NotContains(t, mgr.freeIndex, 2)
-	assert.Equal(t, map[string]int{"owner-x": 2}, mgr.held)
-}
-
-// Tests that Start() counts and steps over a row type it does not recognise, rather than failing
-// the load -- a newer writer must not be able to stop this host from loading the bucket.
-func TestStartSkipsRowsItCannotClassify(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-
-	mgr := startManager(t, m, []*persistence.SemaphoreOwnership{
-		tokenRow(1, ""),
-		// A nil row would panic the load if it reached the switch below.
-		nil,
-		// The zero value: nothing set RowType. The enum starts at 1 so this cannot
-		// collide with a real type.
-		{TokenID: 2},
-		// A type this version does not have a case for.
-		{RowType: persistence.SemaphoreRowType(7), TokenID: 3},
-		// Malformed rows of a known type are dropped the same way.
-		{RowType: persistence.SemaphoreRowTypeToken, TokenID: 0},
-		{RowType: persistence.SemaphoreRowTypeOwner, OwnerID: "owner-x", HeldToken: 0},
-		{RowType: persistence.SemaphoreRowTypeOwner, OwnerID: "", HeldToken: 3},
-	})
-
-	assert.Equal(t, 1, mgr.freeCount())
-	mgr.mu.Lock()
-	defer mgr.mu.Unlock()
-	assert.Empty(t, mgr.held)
-}
-
-// Tests a scan failing partway leaves the manager's state as it was, with nothing
-// half-installed.
-func TestStartLeavesStateUntouchedWhenTheScanFails(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-
-	// The first page succeeds and the second fails, so anything the first page built has
-	// to be thrown away rather than installed.
-	var calls int
-	m.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Times(2).DoAndReturn(
-		func(context.Context, *persistence.ScanSemaphoreBucketRequest) (*persistence.ScanSemaphoreBucketResponse, error) {
-			calls++
-			if calls == 1 {
-				return &persistence.ScanSemaphoreBucketResponse{
-					Ownerships:    []*persistence.SemaphoreOwnership{tokenRow(1, ""), ownerRow("owner-x", 2)},
-					NextPageToken: []byte("page-1"),
-				}, nil
-			}
-			return nil, errors.New("scan failed")
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testConfig(tc.idleTime)
+			cfg.SemaphoreUpdateAckInterval = func(string) time.Duration { return tc.ackInterval }
+			got := newSemaphoreConfig(cfg, "test-domain")
+			assert.Equal(t, tc.expectedIdleTime, got.IdleTime())
+			assert.Equal(t, tc.expectedAckInterval, got.UpdateAckInterval())
 		})
-
-	mgr := newTestManager(t, m)
-	require.Error(t, mgr.Start(context.Background()))
-
-	assert.Equal(t, 0, mgr.freeCount())
-	mgr.mu.Lock()
-	defer mgr.mu.Unlock()
-	assert.Empty(t, mgr.held)
+	}
 }
 
-func TestSecondStartIsANoOp(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
+// Tests that Start builds the cache from every page of the scan.
+func TestStart_Success(t *testing.T) {
+	mgr, deps := setupMocksForSemaphoreManager(t, 3)
+	scanRequest := func(pageToken []byte) *persistence.ScanSemaphoreBucketRequest {
+		return &persistence.ScanSemaphoreBucketRequest{
+			DomainID:      testBucketID.DomainID,
+			SemaphoreName: testBucketID.SemaphoreName,
+			Bucket:        testBucketID.Bucket,
+			PageSize:      scanPageSize,
+			NextPageToken: pageToken,
+		}
+	}
+	// Token 1 has no row, token 2 is held by owner-x, and token 3 was released.
+	gomock.InOrder(
+		deps.mockTokenManager.EXPECT().ScanSemaphoreBucket(gomock.Any(), scanRequest(nil)).Return(&persistence.ScanSemaphoreBucketResponse{
+			Ownerships:    []*persistence.SemaphoreOwnership{tokenRow(2, "owner-x"), tokenRow(3, "")},
+			NextPageToken: []byte("page-2"),
+		}, nil),
+		deps.mockTokenManager.EXPECT().ScanSemaphoreBucket(gomock.Any(), scanRequest([]byte("page-2"))).Return(&persistence.ScanSemaphoreBucketResponse{
+			Ownerships: []*persistence.SemaphoreOwnership{ownerRow("owner-x", 2)},
+		}, nil),
+	)
 
-	// Exactly one scan: the second Start must return before it reaches persistence.
-	mgr := startManager(t, m, freeTokens(1, 2))
-
-	assert.NoError(t, mgr.Start(context.Background()))
-	assert.Equal(t, 2, mgr.freeCount(), "the first load's free-set survives")
+	require.NoError(t, mgr.Start(context.Background()))
+	heldByX := tokenEntry{state: tokenHeld, owner: "owner-x"}
+	assert.Equal(t, map[int]tokenEntry{1: free, 2: heldByX, 3: free}, cacheEntries(mgr.currentCache()))
+	assert.Equal(t, map[string]int{"owner-x": 2}, copyTokenByOwner(mgr.currentCache()))
+	assertCacheConsistent(t, mgr.currentCache())
 }
 
-// Tests that a manager whose load failed takes itself out of the registry, so the next request
-// builds a fresh one instead of finding a manager that can never serve.
-func TestAFailedLoadUnregistersTheManager(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	m.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Return(nil, errors.New("scan failed"))
+func TestStart_Fails(t *testing.T) {
+	semaphoreOf := func(size, bucketSize int) *persistence.GetSemaphoreResponse {
+		return &persistence.GetSemaphoreResponse{Semaphore: &persistence.SemaphoreMetadata{
+			DomainID:      testBucketID.DomainID,
+			SemaphoreName: testBucketID.SemaphoreName,
+			Size:          size,
+			BucketSize:    bucketSize,
+		}}
+	}
+	// claimed claims the bucket, so the stop after the failure saves the ack level.
+	claimed := func(tasks *persistence.MockSemaphoreTaskManager) {
+		tasks.EXPECT().ClaimSemaphoreTaskBucket(gomock.Any(), gomock.Any()).
+			Return(&persistence.ClaimSemaphoreTaskBucketResponse{RangeID: 1}, nil)
+		tasks.EXPECT().UpdateSemaphoreTaskBucketState(gomock.Any(), gomock.Any()).Times(1).
+			Return(&persistence.UpdateSemaphoreTaskBucketStateResponse{}, nil)
+	}
 
-	mgr, registry, _ := newTestManagerWithRegistry(t, m)
-	registerForTest(t, registry, mgr)
-
-	require.Error(t, mgr.Start(context.Background()))
-	assert.False(t, isRegistered(registry, mgr))
-}
-
-// Testing a manager is started and then stopped leaves no goroutine running.
-func TestStartStop(t *testing.T) {
-	defer goleak.VerifyNone(t)
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-
-	mgr := startManager(t, m, freeTokens(1, 2))
-	mgr.Stop()
-}
-
-// Tests that Acquire refuses an empty owner id. Every grant is conditional on the owner, so an
-// empty one is a caller bug and must not reach persistence.
-func TestAcquireRejectsAnEmptyOwnerID(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	mgr := startManager(t, m, freeTokens(1))
-
-	got, err := mgr.Acquire(context.Background(), "")
-	assert.ErrorIs(t, err, ErrInvalidRequest)
-	assert.Equal(t, AcquireResult{}, got)
-	assert.Equal(t, 1, mgr.freeCount(), "a rejected request must not touch the free-set")
-}
-
-// Tests that Acquire on a manager that is not running returns ErrNotReady and no result,
-// whichever way the manager became unusable
-func TestAcquireBeforeTheBucketIsUsable(t *testing.T) {
-	tests := []struct {
-		name  string
-		setup func(t *testing.T, m *persistence.MockSemaphoreTokenManager) *semaphoreManagerImpl
+	testCases := []struct {
+		name   string
+		bucket int
+		// metadata stubs the metadata read. Nil reads one bucket of 2 tokens.
+		metadata func(md *persistence.MockSemaphoreMetadataManager)
+		// scan stubs the scan. Nil expects no scan.
+		scan func(m *persistence.MockSemaphoreTokenManager)
+		// claim stubs the claim on the queue. Nil expects no claim.
+		claim     func(tasks *persistence.MockSemaphoreTaskManager)
+		assertErr func(t *testing.T, err error)
 	}{
 		{
-			// Stop() before Start() must fail callers rather than leave them blocked on the
-			// barrier forever.
-			name: "stopped before it was started",
-			setup: func(t *testing.T, m *persistence.MockSemaphoreTokenManager) *semaphoreManagerImpl {
-				mgr := newTestManager(t, m)
-				mgr.Stop()
-				return mgr
+			name: "failure - claiming the queue fails",
+			claim: func(tasks *persistence.MockSemaphoreTaskManager) {
+				tasks.EXPECT().ClaimSemaphoreTaskBucket(gomock.Any(), gomock.Any()).Return(nil, assert.AnError)
 			},
+			assertErr: func(t *testing.T, err error) { assert.ErrorIs(t, err, assert.AnError) },
 		},
 		{
-			name: "the startup load failed",
-			setup: func(t *testing.T, m *persistence.MockSemaphoreTokenManager) *semaphoreManagerImpl {
-				m.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Return(nil, errors.New("scan failed"))
-				mgr := newTestManager(t, m)
-				assert.Error(t, mgr.Start(context.Background()))
-				return mgr
+			name: "failure - semaphore does not exist",
+			metadata: func(md *persistence.MockSemaphoreMetadataManager) {
+				md.EXPECT().GetSemaphore(gomock.Any(), gomock.Any()).Return(nil, &types.EntityNotExistsError{Message: "not found"})
 			},
+			assertErr: func(t *testing.T, err error) { assert.ErrorAs(t, err, new(*types.EntityNotExistsError)) },
 		},
 		{
-			name: "stopped after it was started",
-			setup: func(t *testing.T, m *persistence.MockSemaphoreTokenManager) *semaphoreManagerImpl {
-				mgr := startManager(t, m, freeTokens(1))
-				mgr.Stop()
-				return mgr
+			name: "failure - read returns no semaphore",
+			metadata: func(md *persistence.MockSemaphoreMetadataManager) {
+				md.EXPECT().GetSemaphore(gomock.Any(), gomock.Any()).Return(&persistence.GetSemaphoreResponse{}, nil)
 			},
+			assertErr: func(t *testing.T, err error) { assert.ErrorAs(t, err, new(*types.InternalServiceError)) },
 		},
 		{
-			// Losing the bucket mid-load has to stick. A scan that finishes afterwards
-			// describes a bucket this host no longer serves, and going live on it would hand
-			// out slots the real owner has already given away.
-			name: "stopped while it was still loading",
-			setup: func(t *testing.T, m *persistence.MockSemaphoreTokenManager) *semaphoreManagerImpl {
-				scanning, finishScan := make(chan struct{}), make(chan struct{})
-				m.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).DoAndReturn(
+			// The default semaphore is one bucket of 2 tokens, so only bucket 0 exists.
+			name:      "failure - bucket 1 does not exist",
+			bucket:    1,
+			assertErr: func(t *testing.T, err error) { assert.ErrorAs(t, err, new(*types.BadRequestError)) },
+		},
+		{
+			// CreateSemaphore rejects a size below 1, so the row is corrupt.
+			name: "failure - metadata has no size",
+			metadata: func(md *persistence.MockSemaphoreMetadataManager) {
+				md.EXPECT().GetSemaphore(gomock.Any(), gomock.Any()).Return(semaphoreOf(0, 2), nil)
+			},
+			assertErr: func(t *testing.T, err error) { assert.ErrorAs(t, err, new(*types.InternalServiceError)) },
+		},
+		{
+			// The first page's rows must not be installed.
+			name:  "failure - scan fails on its second page",
+			claim: claimed,
+			scan: func(m *persistence.MockSemaphoreTokenManager) {
+				var calls int
+				m.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Times(2).DoAndReturn(
 					func(context.Context, *persistence.ScanSemaphoreBucketRequest) (*persistence.ScanSemaphoreBucketResponse, error) {
-						close(scanning)
-						<-finishScan
-						return &persistence.ScanSemaphoreBucketResponse{Ownerships: freeTokens(1, 2)}, nil
+						calls++
+						if calls == 1 {
+							return &persistence.ScanSemaphoreBucketResponse{
+								Ownerships:    []*persistence.SemaphoreOwnership{tokenRow(1, ""), ownerRow("owner-x", 2)},
+								NextPageToken: []byte("page-1"),
+							}, nil
+						}
+						return nil, assert.AnError
 					})
-
-				mgr := newTestManager(t, m)
-				started := make(chan error, 1)
-				go func() { started <- mgr.Start(context.Background()) }()
-
-				<-scanning // pin Stop to the window where the scan is in flight
-				mgr.Stop()
-				close(finishScan)
-				assert.Error(t, <-started, "Start must report that it lost the bucket")
-				return mgr
 			},
+			assertErr: func(t *testing.T, err error) { assert.ErrorIs(t, err, assert.AnError) },
+		},
+		{
+			name:  "failure - scan returns no response and no error",
+			claim: claimed,
+			scan: func(m *persistence.MockSemaphoreTokenManager) {
+				m.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Times(1).Return(nil, nil)
+			},
+			assertErr: func(t *testing.T, err error) { assert.ErrorAs(t, err, new(*types.InternalServiceError)) },
 		},
 	}
 
-	for _, tc := range tests {
+	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
-			m := persistence.NewMockSemaphoreTokenManager(ctrl)
-			mgr := tc.setup(t, m)
+			// A failed metadata read must write nothing to semaphore_tasks.
+			tasks := persistence.NewMockSemaphoreTaskManager(ctrl)
+			if tc.claim != nil {
+				tc.claim(tasks)
+			}
+			var stopped []Manager
+			mgr, deps := setupMocksForSemaphoreManager(t, 2, func(p *ManagerParams) {
+				p.ID.Bucket = tc.bucket
+				if tc.metadata != nil {
+					md := persistence.NewMockSemaphoreMetadataManager(ctrl)
+					tc.metadata(md)
+					p.Metadata = md
+				}
+				p.Tasks = tasks
+				p.OnStopFn = func(s Manager) { stopped = append(stopped, s) }
+			})
+			if tc.scan != nil {
+				tc.scan(deps.mockTokenManager)
+			}
 
-			// Bounded, so a manager that leaves its callers waiting fails here instead of
-			// hanging the whole package until go test gives up. A running manager never
-			// reaches this deadline: startup is already over in every case above.
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-
-			// Not "no slot available": a caller cannot tell an unusable bucket from a full
-			// one, and would wait on a bucket that is never going to answer.
-			got, err := mgr.Acquire(ctx, "owner-a")
-			assert.ErrorIs(t, err, ErrNotReady)
-			assert.Equal(t, AcquireResult{}, got, "an error carries no result")
+			tc.assertErr(t, mgr.Start(context.Background()))
+			assert.Equal(t, 0, mgr.currentCache().freeTokenCount(), "nothing is installed")
+			assert.Empty(t, copyTokenByOwner(mgr.currentCache()))
+			assert.Equal(t, managerStateStopped, getManagerState(mgr))
+			require.Len(t, stopped, 1)
+			assert.Same(t, mgr, stopped[0], "OnStopFn gets the manager itself, so the registry removes only it")
 		})
 	}
 }
 
-// Tests that an acquire waiting on a slow startup load returns at its own deadline
-func TestAcquireHonorsItsDeadlineWhileStarting(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
+// Tests that a second Start returns at once without scanning again.
+func TestStart_Twice(t *testing.T) {
+	testCases := []struct {
+		name string
+		// setup returns a manager whose first Start expects one scan, so a second scan fails the test.
+		setup       func(t *testing.T) *semaphoreManagerImpl
+		expectedErr error
+	}{
+		{
+			// Not waited on: the load runs under the scan's deadline, not the caller's.
+			name: "success - the first Start is still scanning",
+			setup: func(t *testing.T) *semaphoreManagerImpl {
+				mgr, deps := setupMocksForSemaphoreManager(t, 2)
+				releaseScanAndWaitForStart := startWithBlockedScan(mgr, deps)
+				t.Cleanup(func() { assert.NoError(t, releaseScanAndWaitForStart()) })
+				return mgr
+			},
+		},
+		{
+			name: "success - the first Start finished loading",
+			setup: func(t *testing.T) *semaphoreManagerImpl {
+				mgr, _ := startTestManager(t, 2, nil)
+				return mgr
+			},
+		},
+		{
+			name: "failure - the manager was stopped after loading, ErrNotReady",
+			setup: func(t *testing.T) *semaphoreManagerImpl {
+				mgr, deps := startTestManager(t, 2, nil)
+				allowStopAckLevelSave(deps)
+				mgr.Stop()
+				return mgr
+			},
+			expectedErr: ErrNotReady,
+		},
+	}
 
-	scanning, finishScan := make(chan struct{}), make(chan struct{})
-	m.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(context.Context, *persistence.ScanSemaphoreBucketRequest) (*persistence.ScanSemaphoreBucketResponse, error) {
-			close(scanning)
-			<-finishScan
-			return &persistence.ScanSemaphoreBucketResponse{Ownerships: freeTokens(1)}, nil
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr := tc.setup(t)
+
+			done := make(chan error, 1)
+			go func() { done <- mgr.Start(context.Background()) }()
+			select {
+			case err := <-done:
+				if tc.expectedErr != nil {
+					assert.ErrorIs(t, err, tc.expectedErr)
+				} else {
+					assert.NoError(t, err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Start blocked instead of returning at once")
+			}
 		})
+	}
+}
 
-	mgr := newTestManager(t, m)
-	started := make(chan error, 1)
-	go func() { started <- mgr.Start(context.Background()) }()
-	<-scanning
-	defer func() {
-		close(finishScan)
-		assert.NoError(t, <-started)
-	}()
+// Tests that Stop during the scan releases waiting callers at once, and that the late scan does
+// not bring the manager back up.
+func TestStop_WhileStartIsScanning(t *testing.T) {
+	mgr, deps := setupMocksForSemaphoreManager(t, 1)
+	releaseScanAndWaitForStart := startWithBlockedScan(mgr, deps)
+
+	allowStopAckLevelSave(deps)
+	mgr.Stop()
+	select {
+	case <-mgr.startupDoneCh:
+	default:
+		t.Fatal("Stop did not release callers waiting on startup while the scan was still running")
+	}
+
+	assert.ErrorIs(t, releaseScanAndWaitForStart(), ErrNotReady, "Start reports that it lost the bucket")
+	assert.Equal(t, managerStateStopped, getManagerState(mgr))
+	assert.Equal(t, 0, mgr.currentCache().freeTokenCount(), "the late scan's cache is not installed")
+}
+
+// Tests that a caller waiting on startup gives up at its own deadline while the scan is still
+// running.
+func TestAwaitStartup_CallerDeadline(t *testing.T) {
+	mgr, deps := setupMocksForSemaphoreManager(t, 1)
+	releaseScanAndWaitForStart := startWithBlockedScan(mgr, deps)
+	defer func() { assert.NoError(t, releaseScanAndWaitForStart()) }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-
-	_, err := mgr.Acquire(ctx, "owner-a")
+	_, err := mgr.Acquire(ctx, "caller", nil)
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
-// Tests that Acquire passes grant's answer through unchanged, since Acquire is the seam callers
-// use and must not edit the result on the way out.
-func TestAcquireHandsBackWhatTheGrantDecided(t *testing.T) {
-	tests := []struct {
-		name  string
-		rows  []*persistence.SemaphoreOwnership
-		setup func(m *persistence.MockSemaphoreTokenManager)
-		want  AcquireResult
+// Tests that the idle clock starts after the load and is reset by Acquire, not by GetTokenByOwner.
+func TestIdleUnload(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	mgr, deps := setupMocksForSemaphoreManager(t, 1)
+	deps.mockTokenManager.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Return(
+		&persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantApplied}, nil)
+	isStopped := func() bool { return getManagerState(mgr) == managerStateStopped }
+
+	// A load slower than the idle TTL does not unload the bucket.
+	releaseScanAndWaitForStart := startWithBlockedScan(mgr, deps)
+	deps.mockTimeSource.Advance(2 * testIdleTTL)
+	require.NoError(t, releaseScanAndWaitForStart())
+	_, err := mgr.Acquire(context.Background(), "caller", nil)
+	require.NoError(t, err)
+
+	deps.mockTimeSource.Advance(testIdleTTL / 2)
+	require.Never(t, isStopped, 50*time.Millisecond, 5*time.Millisecond, "stopped within the idle TTL of an Acquire")
+
+	_, err = mgr.GetTokenByOwner(context.Background(), "caller")
+	require.NoError(t, err)
+	allowStopAckLevelSave(deps)
+	deps.mockTimeSource.Advance(testIdleTTL * 3 / 4)
+	require.Eventually(t, isStopped, time.Second, 5*time.Millisecond, "did not stop an idle TTL after the Acquire")
+}
+
+// Tests that a bucket whose claim on the queue is lost stops.
+func TestLostClaim(t *testing.T) {
+	conditionFailed := &persistence.ConditionFailedError{Msg: "range_id changed"}
+	testCases := []struct {
+		name string
+		// loseClaim makes mgr find out another host has claimed the bucket.
+		loseClaim func(t *testing.T, mgr *semaphoreManagerImpl, deps *mockDeps)
 	}{
 		{
-			name: "a free slot is acquired",
-			rows: freeTokens(7),
-			setup: func(m *persistence.MockSemaphoreTokenManager) {
-				m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Return(
+			name: "reader - ack level save fails with ConditionFailedError",
+			loseClaim: func(_ *testing.T, _ *semaphoreManagerImpl, deps *mockDeps) {
+				// The timer's save, then the stop's.
+				deps.mockTaskManager.EXPECT().UpdateSemaphoreTaskBucketState(gomock.Any(), gomock.Any()).Times(2).
+					Return(nil, conditionFailed)
+				// The idle clock and the ack level ticker.
+				deps.mockTimeSource.BlockUntil(2)
+				deps.mockTimeSource.Advance(testUpdateAckInterval())
+			},
+		},
+		{
+			name: "writer - task write fails with ConditionFailedError",
+			loseClaim: func(t *testing.T, mgr *semaphoreManagerImpl, deps *mockDeps) {
+				deps.mockTaskManager.EXPECT().CreateSemaphoreTasks(gomock.Any(), gomock.Any()).Return(nil, conditionFailed)
+				// The stop's save.
+				deps.mockTaskManager.EXPECT().UpdateSemaphoreTaskBucketState(gomock.Any(), gomock.Any()).Return(nil, conditionFailed)
+				// The failed write still moves maxReadLevel, so the reader may read before the bucket stops.
+				deps.mockTaskManager.EXPECT().GetSemaphoreTasks(gomock.Any(), gomock.Any()).
+					Return(&persistence.GetSemaphoreTasksResponse{}, nil).AnyTimes()
+				// ErrNotReady if the manager stops the writer before the writer answers.
+				err := mgr.taskWriter.appendTask(testContext(t), &persistence.SemaphoreTask{WorkflowID: "wf"})
+				assert.True(t, errors.Is(err, conditionFailed) || errors.Is(err, ErrNotReady), "got %v", err)
+			},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			defer goleak.VerifyNone(t)
+			stopped := make(chan Manager, 1)
+			mgr, deps := startTestManager(t, 1, nil, func(p *ManagerParams) {
+				// Longer than the ack level interval, so the bucket is not unloaded for being idle.
+				p.Cfg = testConfig(2 * testUpdateAckInterval())
+				p.OnStopFn = func(s Manager) { stopped <- s }
+			})
+
+			tc.loseClaim(t, mgr, deps)
+
+			select {
+			case s := <-stopped:
+				assert.Same(t, mgr, s)
+			case <-time.After(time.Second):
+				t.Fatal("a bucket that lost its claim was not stopped")
+			}
+			_, err := mgr.Acquire(context.Background(), "owner-a", nil)
+			assert.ErrorIs(t, err, ErrNotReady)
+		})
+	}
+}
+
+// Tests Acquire's outcomes.
+func TestAcquire(t *testing.T) {
+	owner := commonsemaphore.Owner{WorkflowID: "wf", RunID: "run", HoldID: 7}
+	deadline := time.Unix(1767258000, 0)
+	// fullBucket is the bucket's only token, held by another owner.
+	fullBucket := []*persistence.SemaphoreOwnership{tokenRow(1, "other-owner"), ownerRow("other-owner", 1)}
+	// expectGrant expects one grant of token 1 for owner.
+	expectGrant := func(deps *mockDeps) *gomock.Call {
+		return deps.mockTokenManager.EXPECT().GrantSemaphoreToken(gomock.Any(), &persistence.GrantSemaphoreTokenRequest{
+			DomainID:      testBucketID.DomainID,
+			SemaphoreName: testBucketID.SemaphoreName,
+			Bucket:        testBucketID.Bucket,
+			TokenID:       1,
+			OwnerID:       owner.String(),
+		}).Times(1)
+	}
+	// expectTaskWrite expects one task write for owner with deadline. A written task signals
+	// the reader, which reads.
+	expectTaskWrite := func(deps *mockDeps) *gomock.Call {
+		deps.mockTaskManager.EXPECT().GetSemaphoreTasks(gomock.Any(), gomock.Any()).AnyTimes().
+			Return(&persistence.GetSemaphoreTasksResponse{}, nil)
+		task := &persistence.SemaphoreTask{
+			TaskID:          1,
+			WorkflowID:      owner.WorkflowID,
+			RunID:           owner.RunID,
+			HoldID:          owner.HoldID,
+			AcquireDeadline: &deadline,
+			CreatedTime:     deps.mockTimeSource.Now(),
+		}
+		return deps.mockTaskManager.EXPECT().CreateSemaphoreTasks(gomock.Any(), createRequest(1, task)).Times(1)
+	}
+
+	testCases := []struct {
+		name string
+		// rows are what the startup scan reads. Nil leaves the bucket's only token free.
+		rows           []*persistence.SemaphoreOwnership
+		managerStopped bool
+		hasTasks       bool
+		setupMocks     func(deps *mockDeps)
+		expected       AcquireResult
+		assertErr      func(t *testing.T, err error)
+	}{
+		{
+			name:           "failure - manager is stopped, retryable ErrNotReady",
+			managerStopped: true,
+			assertErr: func(t *testing.T, err error) {
+				assert.ErrorIs(t, err, ErrNotReady)
+				assert.True(t, common.IsServiceTransientError(err), "a retry can get a different answer")
+			},
+		},
+		{
+			name: "success - no tasks are pending and a token is free, Acquired",
+			setupMocks: func(deps *mockDeps) {
+				expectGrant(deps).Return(&persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantApplied}, nil)
+			},
+			expected: AcquireResult{Outcome: types.SemaphoreAcquireOutcomeAcquired, TokenID: 1},
+		},
+		{
+			name: "failure - grant fails",
+			setupMocks: func(deps *mockDeps) {
+				expectGrant(deps).Return(nil, assert.AnError)
+			},
+			assertErr: func(t *testing.T, err error) { assert.ErrorIs(t, err, assert.AnError) },
+		},
+		{
+			name: "success - grant refused right after the load, Queued",
+			setupMocks: func(deps *mockDeps) {
+				expectGrant(deps).Return(&persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantSlotTaken}, nil)
+				expectTaskWrite(deps).Return(&persistence.CreateSemaphoreTasksResponse{}, nil)
+			},
+			expected: AcquireResult{Outcome: types.SemaphoreAcquireOutcomeQueued},
+		},
+		{
+			name:     "success - tasks are pending and a token is free, Queued",
+			hasTasks: true,
+			setupMocks: func(deps *mockDeps) {
+				expectTaskWrite(deps).Return(&persistence.CreateSemaphoreTasksResponse{}, nil)
+			},
+			expected: AcquireResult{Outcome: types.SemaphoreAcquireOutcomeQueued},
+		},
+		{
+			name:     "success - tasks are pending and the owner holds a token, Acquired",
+			rows:     []*persistence.SemaphoreOwnership{tokenRow(1, owner.String()), ownerRow(owner.String(), 1)},
+			hasTasks: true,
+			setupMocks: func(deps *mockDeps) {
+				expectGetTokenRow(deps.mockTokenManager, 1).Return(tokenRowRead(1, owner.String()), nil)
+			},
+			expected: AcquireResult{Outcome: types.SemaphoreAcquireOutcomeAcquired, TokenID: 1},
+		},
+		{
+			name:     "failure - tasks are pending and the owner's token read fails",
+			rows:     []*persistence.SemaphoreOwnership{tokenRow(1, owner.String()), ownerRow(owner.String(), 1)},
+			hasTasks: true,
+			setupMocks: func(deps *mockDeps) {
+				expectGetTokenRow(deps.mockTokenManager, 1).Return(nil, assert.AnError)
+			},
+			assertErr: func(t *testing.T, err error) { assert.ErrorIs(t, err, assert.AnError) },
+		},
+		{
+			name: "success - bucket is full, Queued",
+			rows: fullBucket,
+			setupMocks: func(deps *mockDeps) {
+				expectTaskWrite(deps).Return(&persistence.CreateSemaphoreTasksResponse{}, nil)
+			},
+			expected: AcquireResult{Outcome: types.SemaphoreAcquireOutcomeQueued},
+		},
+		{
+			name: "failure - bucket is full, queueTask fails",
+			rows: fullBucket,
+			setupMocks: func(deps *mockDeps) {
+				expectTaskWrite(deps).Return(nil, assert.AnError)
+			},
+			assertErr: func(t *testing.T, err error) { assert.ErrorIs(t, err, assert.AnError) },
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, deps := startTestManager(t, 1, tc.rows)
+			if tc.managerStopped {
+				allowStopAckLevelSave(deps)
+				mgr.Stop()
+			}
+			if tc.hasTasks {
+				require.NoError(t, mgr.taskAckManager.ReadItem(1))
+			}
+			if tc.setupMocks != nil {
+				tc.setupMocks(deps)
+			}
+
+			got, err := mgr.Acquire(context.Background(), owner.String(), &deadline)
+			if tc.assertErr != nil {
+				tc.assertErr(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.expected, got)
+		})
+	}
+}
+
+// Tests that queueTask writes a task for ownerID and signals the reader.
+func TestQueueTask(t *testing.T) {
+	mgr, deps := startTestManager(t, 1, nil)
+	owner := commonsemaphore.Owner{WorkflowID: "wf", RunID: "run", HoldID: 7}
+	deadline := time.Unix(1767258000, 0)
+	deps.mockTaskManager.EXPECT().CreateSemaphoreTasks(gomock.Any(), createRequest(1, &persistence.SemaphoreTask{
+		TaskID:          1,
+		WorkflowID:      owner.WorkflowID,
+		RunID:           owner.RunID,
+		HoldID:          owner.HoldID,
+		AcquireDeadline: &deadline,
+		CreatedTime:     deps.mockTimeSource.Now(),
+	})).Times(1).Return(&persistence.CreateSemaphoreTasksResponse{}, nil)
+	// read is sent to when the reader reads, which it does once queueTask signals it.
+	read := make(chan struct{}, 1)
+	deps.mockTaskManager.EXPECT().GetSemaphoreTasks(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(context.Context, *persistence.GetSemaphoreTasksRequest) (*persistence.GetSemaphoreTasksResponse, error) {
+			select {
+			case read <- struct{}{}:
+			default:
+			}
+			return &persistence.GetSemaphoreTasksResponse{}, nil
+		})
+
+	require.NoError(t, mgr.queueTask(context.Background(), owner.String(), &deadline))
+	select {
+	case <-read:
+	case <-time.After(time.Second):
+		t.Fatal("the reader was not signaled after the task was written")
+	}
+}
+
+func TestQueueTask_BadOwnerID(t *testing.T) {
+	mgr, _ := startTestManager(t, 1, nil)
+	err := mgr.queueTask(context.Background(), "caller", nil)
+	assert.ErrorAs(t, err, new(*types.BadRequestError))
+}
+
+// Tests how grant uses its steps. The cache says "caller" holds token 1, the bucket's only token.
+func TestGrant(t *testing.T) {
+	readErr := errors.New("cassandra unavailable")
+	testCases := []struct {
+		name string
+		// bucketLocked holds the bucket lock during grant, as another grant would.
+		bucketLocked    bool
+		setupMocks      func(deps *mockDeps)
+		expectedTokenID int
+		assertErr       func(t *testing.T, err error)
+	}{
+		{
+			name:         "success - DB confirms the caller's token, returned without the bucket lock",
+			bucketLocked: true,
+			setupMocks: func(deps *mockDeps) {
+				expectGetTokenRow(deps.mockTokenManager, 1).Return(tokenRowRead(1, "caller"), nil)
+			},
+			expectedTokenID: 1,
+		},
+		{
+			name: "success - caller was granted while waiting for the lock, returned without a write",
+			setupMocks: func(deps *mockDeps) {
+				expectGetTokenRow(deps.mockTokenManager, 1).Return(tokenRowRead(1, ""), nil)
+				expectGetTokenRow(deps.mockTokenManager, 1).Return(tokenRowRead(1, "caller"), nil)
+			},
+			expectedTokenID: 1,
+		},
+		{
+			name: "success - caller's token was freed, grants a free token",
+			setupMocks: func(deps *mockDeps) {
+				expectGetTokenRow(deps.mockTokenManager, 1).Times(2).Return(tokenRowRead(1, ""), nil)
+				expectGrantToken(deps.mockTokenManager, 1, "caller").Return(
 					&persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantApplied}, nil)
 			},
-			want: AcquireResult{Outcome: AcquireOutcomeAcquired, TokenID: 7},
+			expectedTokenID: 1,
 		},
 		{
-			name: "an owner that already holds one gets the same token back",
-			rows: append(freeTokens(1), tokenRow(5, "owner-a"), ownerRow("owner-a", 5)),
-			setup: func(m *persistence.MockSemaphoreTokenManager) {
-				m.EXPECT().GetSemaphoreOwnershipByToken(gomock.Any(), gomock.Any()).Return(
-					&persistence.GetSemaphoreOwnershipByTokenResponse{Ownership: tokenRow(5, "owner-a")}, nil)
+			name: "failure - read fails, returns the error",
+			setupMocks: func(deps *mockDeps) {
+				expectGetTokenRow(deps.mockTokenManager, 1).Return(nil, readErr)
 			},
-			want: AcquireResult{Outcome: AcquireOutcomeAlreadyHeld, TokenID: 5},
-		},
-		{
-			// Nothing free to draw and no write to contradict the free-set.
-			name: "a full bucket answers no-slot",
-			rows: []*persistence.SemaphoreOwnership{tokenRow(1, "owner-x"), ownerRow("owner-x", 1)},
-			want: AcquireResult{Outcome: AcquireOutcomeNoSlot},
-		},
-		{
-			// The one id on offer turns out to be held, so the free-set was wrong -- but the
-			// answer is the same NoSlot the case above gives, which is the under-admission the
-			// free-set refresh is meant to close.
-			name: "a stale free-set also answers no-slot",
-			rows: freeTokens(1),
-			setup: func(m *persistence.MockSemaphoreTokenManager) {
-				m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Return(
-					&persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantSlotTaken}, nil)
-			},
-			want: AcquireResult{Outcome: AcquireOutcomeNoSlot},
+			expectedTokenID: constants.NoSemaphoreTokenID,
+			assertErr:       func(t *testing.T, err error) { assert.ErrorIs(t, err, readErr) },
 		},
 	}
 
-	for _, tc := range tests {
+	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ctrl := gomock.NewController(t)
-			m := persistence.NewMockSemaphoreTokenManager(ctrl)
-			mgr := startManager(t, m, tc.rows)
-			if tc.setup != nil {
-				tc.setup(m)
+			mgr, deps := startTestManager(t, 1, []*persistence.SemaphoreOwnership{tokenRow(1, "caller"), ownerRow("caller", 1)})
+			tc.setupMocks(deps)
+			if tc.bucketLocked {
+				require.NoError(t, mgr.bucketLock.Lock(context.Background()))
+				defer mgr.bucketLock.Unlock()
 			}
 
-			got, err := mgr.Acquire(context.Background(), "owner-a")
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-// Tests an error from grant reaches the caller, rather than being flattened into a
-// no-token answer.
-func TestAcquireSurfacesAFailedGrant(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	mgr := startManager(t, m, freeTokens(1))
-
-	m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Return(nil, assert.AnError)
-
-	got, err := mgr.Acquire(context.Background(), "owner-a")
-	assert.ErrorIs(t, err, assert.AnError)
-	assert.Equal(t, AcquireResult{}, got)
-	assert.Equal(t, 1, mgr.freeCount(), "a failed write must not cost the slot")
-}
-
-func TestGrantOnAFreeSlot(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	mgr := startManager(t, m, freeTokens(7))
-
-	m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, req *persistence.GrantSemaphoreTokenRequest) (*persistence.GrantSemaphoreTokenResponse, error) {
-			assert.Equal(t, testBucketID.DomainID, req.DomainID)
-			assert.Equal(t, testBucketID.SemaphoreName, req.SemaphoreName)
-			assert.Equal(t, testBucketID.Bucket, req.Bucket)
-			assert.Equal(t, 7, req.TokenID)
-			assert.Equal(t, "owner-a", req.OwnerID)
-			return &persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantApplied}, nil
-		})
-
-	got, err := mgr.grant(context.Background(), "owner-a")
-	require.NoError(t, err)
-	assert.Equal(t, AcquireResult{Outcome: AcquireOutcomeAcquired, TokenID: 7}, got)
-	assert.Equal(t, 0, mgr.freeCount(), "the granted slot must leave the free-set")
-	// The other half of recordHold: without this the next acquire by owner-a would draw a
-	// second slot instead of being answered from the index.
-	mgr.mu.Lock()
-	defer mgr.mu.Unlock()
-	assert.Equal(t, map[string]int{"owner-a": 7}, mgr.held)
-}
-
-// Tests that a write refused as SlotTaken sends grant to a different slot, and that the refused
-// id stays out of the free-set.
-func TestGrantRetriesADifferentSlotWhenTheWriteSaysTaken(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	mgr := startManager(t, m, freeTokens(1, 2, 3))
-
-	var tried []int
-	m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Times(2).DoAndReturn(
-		func(_ context.Context, req *persistence.GrantSemaphoreTokenRequest) (*persistence.GrantSemaphoreTokenResponse, error) {
-			tried = append(tried, req.TokenID)
-			if len(tried) == 1 {
-				return &persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantSlotTaken}, nil
+			// Fails grant instead of hanging if it waits for the held lock.
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			got, err := mgr.grant(ctx, "caller")
+			if tc.assertErr != nil {
+				tc.assertErr(t, err)
+			} else {
+				require.NoError(t, err)
 			}
-			return &persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantApplied}, nil
-		})
-
-	got, err := mgr.grant(context.Background(), "owner-a")
-	require.NoError(t, err)
-	assert.Equal(t, AcquireOutcomeAcquired, got.Outcome)
-	require.Len(t, tried, 2)
-	assert.NotEqual(t, tried[0], tried[1], "a retry must draw a different slot")
-	assert.Equal(t, tried[1], got.TokenID)
-	// Three free, one proved taken, one granted.
-	assert.Equal(t, 1, mgr.freeCount())
-}
-
-func TestGrantGivesUpAfterMaxAttempts(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	mgr := startManager(t, m, freeTokens(1, 2, 3, 4, 5, 6, 7, 8, 9, 10))
-
-	m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Times(maxGrantAttempts).Return(
-		&persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantSlotTaken}, nil)
-
-	got, err := mgr.grant(context.Background(), "owner-a")
-	require.NoError(t, err)
-	assert.Equal(t, AcquireOutcomeNoSlot, got.Outcome, "giving up must under-admit, not error")
-	assert.Equal(t, 10-maxGrantAttempts, mgr.freeCount(), "every slot proved taken stays out")
-}
-
-func TestGrantStopsRetryingOnceTheDeadlineHasPassed(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	mgr := startManager(t, m, freeTokens(1, 2, 3, 4, 5))
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	// Exactly one attempt: the write reports the slot taken and cancels the context as it
-	// returns, so the second pass through the loop stops instead of writing again.
-	m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Times(1).DoAndReturn(
-		func(context.Context, *persistence.GrantSemaphoreTokenRequest) (*persistence.GrantSemaphoreTokenResponse, error) {
-			cancel()
-			return &persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantSlotTaken}, nil
-		})
-
-	_, err := mgr.grant(ctx, "owner-a")
-	assert.ErrorIs(t, err, context.Canceled)
-	assert.Equal(t, 4, mgr.freeCount(), "the one slot proved taken stays out")
-}
-
-// Tests the case where the DB write discovers the hold: grant returns the token the
-// write named and puts back the id it drew.
-func TestGrantWhenTheWriteSaysTheOwnerAlreadyHolds(t *testing.T) {
-	tests := []struct {
-		name          string
-		heldToken     int
-		wantFreeCount int
-	}{
-		{
-			// The token the owner already holds is outside this bucket's free-set, so the
-			// reserved id going back is the only change and the count is unmoved.
-			name:          "held token is not in the free set",
-			heldToken:     9,
-			wantFreeCount: 3,
-		},
-		{
-			// The reverse index was cold and the free-set wrongly listed the held slot.
-			// Recording the hold has to take it out, or the next acquire would draw a slot
-			// this owner holds.
-			name:          "held token was wrongly listed as free",
-			heldToken:     2,
-			wantFreeCount: 2,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			ctrl := gomock.NewController(t)
-			m := persistence.NewMockSemaphoreTokenManager(ctrl)
-			mgr := startManager(t, m, freeTokens(1, 2, 3))
-
-			// Exactly one attempt: retrying an already-held miss would loop forever.
-			m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Times(1).Return(
-				&persistence.GrantSemaphoreTokenResponse{
-					Outcome:   persistence.SemaphoreGrantAlreadyHeld,
-					HeldToken: tc.heldToken,
-				}, nil)
-
-			got, err := mgr.grant(context.Background(), "owner-a")
-			require.NoError(t, err)
-			assert.Equal(t, AcquireResult{Outcome: AcquireOutcomeAlreadyHeld, TokenID: tc.heldToken}, got)
-			assert.Equal(t, tc.wantFreeCount, mgr.freeCount())
+			assert.Equal(t, tc.expectedTokenID, got)
+			if !tc.bucketLocked {
+				assertBucketUnlocked(t, mgr)
+			}
 		})
 	}
 }
 
-// Tests that grant rejects an AlreadyHeld write that names no token, rather than recording the
-// zero. Only a confirming read can clear an index entry, and that read rejects id 0, so the
-// owner would be refused for as long as this host owns the bucket.
-func TestGrantRejectsAnAlreadyHeldWriteWithNoToken(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	mgr := startManager(t, m, freeTokens(1, 2, 3))
-
-	m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Times(1).Return(
-		&persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantAlreadyHeld}, nil)
-
-	_, err := mgr.grant(context.Background(), "owner-a")
-	require.ErrorIs(t, err, ErrInconsistentState, "a caller must be able to tell this apart from contention")
-	require.ErrorContains(t, err, "already-held slot without a token")
-
-	// The write did not apply, so the reserved slot goes back.
-	assert.Equal(t, 3, mgr.freeCount())
-	mgr.mu.Lock()
-	assert.Empty(t, mgr.held, "a no-token reply must not reach the reverse index")
-	mgr.mu.Unlock()
-
-	m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Times(1).Return(
-		&persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantApplied}, nil)
-
-	got, err := mgr.grant(context.Background(), "owner-a")
-	require.NoError(t, err)
-	assert.Equal(t, AcquireOutcomeAcquired, got.Outcome)
-}
-
-func TestGrantRetriesATransientWriteFailure(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	mgr := startManager(t, m, freeTokens(1, 2, 3))
-
-	gomock.InOrder(
-		m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Return(nil, &persistence.TimeoutError{Msg: "write timed out"}),
-		m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Return(
-			&persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantApplied}, nil),
-	)
-
-	got, err := mgr.grant(context.Background(), "owner-a")
-	require.NoError(t, err)
-	assert.Equal(t, AcquireOutcomeAcquired, got.Outcome)
-	assert.Equal(t, 2, mgr.freeCount(), "only the granted slot leaves the free-set")
-	assertFreeSetIsConsistent(t, mgr)
-}
-
-func TestGrantReportsTheErrorWhenEveryAttemptFails(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	mgr := startManager(t, m, freeTokens(1, 2, 3))
-
-	writeErr := &persistence.TimeoutError{Msg: "write timed out"}
-	m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Times(maxGrantAttempts).Return(nil, writeErr)
-
-	got, err := mgr.grant(context.Background(), "owner-a")
-	assert.ErrorIs(t, err, writeErr)
-	assert.Equal(t, AcquireResult{}, got)
-	assert.Equal(t, 3, mgr.freeCount(), "every drawn slot comes back")
-	assertFreeSetIsConsistent(t, mgr)
-}
-
-// Tests that a failed write costs no slot: the id goes back every time, so an outage cannot
-// drain the free-set one write at a time.
-func TestGrantReturnsTheSlotWhenTheWriteFails(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	const slots = 5
-	mgr := startManager(t, m, freeTokens(1, 2, 3, 4, 5))
-
-	writeErr := errors.New("cassandra unavailable")
-	m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Times(slots*3).Return(nil, writeErr)
-
-	for i := range slots * 3 {
-		_, err := mgr.grant(context.Background(), fmt.Sprintf("owner-%d", i))
-		require.ErrorIs(t, err, writeErr)
-		require.Equal(t, slots, mgr.freeCount(), "the slot must come back after attempt %d", i)
-	}
-	assertFreeSetIsConsistent(t, mgr)
-}
-
-// Tests that an outcome grant cannot read is reported as an error and its slot returned
-func TestGrantRejectsAnUnrecognizedWriteOutcome(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	mgr := startManager(t, m, freeTokens(1))
-
-	// The zero value, which is what a store that never set the field returns.
-	m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Times(1).Return(
-		&persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantUnknown}, nil)
-
-	_, err := mgr.grant(context.Background(), "owner-a")
-	require.ErrorIs(t, err, ErrInconsistentState, "a caller must be able to tell this apart from contention")
-	require.ErrorContains(t, err, "unexpected grant outcome")
-	assert.Equal(t, 1, mgr.freeCount())
-}
-
-// Tests that an index entry storage no longer agrees with is repaired by the confirming read,
-// and the grant then falls through to a normal draw.
-func TestGrantWhenTheReverseIndexIsStale(t *testing.T) {
-	tests := []struct {
-		name          string
-		ownership     *persistence.SemaphoreOwnership
-		readErr       error
-		wantFreeCount int
-	}{
-		{
-			// Released behind our back: the slot is genuinely free again, so it goes back
-			// into the free-set before the normal pick.
-			name:          "slot is free again",
-			ownership:     tokenRow(5, ""),
-			wantFreeCount: 3,
-		},
-		{
-			// Someone else holds it now. Dropping the index entry is right; adding the
-			// slot back would offer out a held slot.
-			name:          "another owner holds it now",
-			ownership:     tokenRow(5, "owner-b"),
-			wantFreeCount: 2,
-		},
-		{
-			// Token rows are seeded once and never deleted, so a missing one means the
-			// index named a slot this bucket does not have.
-			name:          "token row is gone",
-			readErr:       &types.EntityNotExistsError{Message: "not found"},
-			wantFreeCount: 2,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			ctrl := gomock.NewController(t)
-			m := persistence.NewMockSemaphoreTokenManager(ctrl)
-			mgr := startManager(t, m, append(freeTokens(1, 2, 3), ownerRow("owner-a", 5)))
-
-			m.EXPECT().GetSemaphoreOwnershipByToken(gomock.Any(), gomock.Any()).Times(1).DoAndReturn(
-				func(_ context.Context, req *persistence.GetSemaphoreOwnershipByTokenRequest) (*persistence.GetSemaphoreOwnershipByTokenResponse, error) {
-					assert.Equal(t, 5, req.TokenID)
-					if tc.readErr != nil {
-						return nil, tc.readErr
-					}
-					return &persistence.GetSemaphoreOwnershipByTokenResponse{Ownership: tc.ownership}, nil
-				})
-			m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Times(1).Return(
-				&persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantApplied}, nil)
-
-			got, err := mgr.grant(context.Background(), "owner-a")
-			require.NoError(t, err)
-			assert.Equal(t, AcquireOutcomeAcquired, got.Outcome,
-				"a stale index entry must fall through to a normal pick")
-			assert.Equal(t, tc.wantFreeCount, mgr.freeCount())
-		})
-	}
-}
-
-func TestGrantSurfacesAConfirmingReadFailure(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	mgr := startManager(t, m, append(freeTokens(1), ownerRow("owner-a", 5)))
-
+// Tests that confirmHeldToken returns the caller's cached token only if the DB row names the
+// caller, and never changes the cache.
+func TestGrant_ConfirmHeldToken(t *testing.T) {
 	readErr := errors.New("cassandra unavailable")
-	m.EXPECT().GetSemaphoreOwnershipByToken(gomock.Any(), gomock.Any()).Times(1).Return(nil, readErr)
-	_, err := mgr.grant(context.Background(), "owner-a")
-	assert.ErrorIs(t, err, readErr)
-	assert.Equal(t, 1, mgr.freeCount())
-}
-
-// Tests that recording a hold takes the slot out of the free-set, including a slot this host
-// never drew itself.
-func TestRecordHoldTakesTheSlotOutOfTheFreeSet(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	mgr := startManager(t, m, freeTokens(1, 2, 3))
-
-	mgr.recordHold("owner-a", 2)
-
-	assertFreeSetIsConsistent(t, mgr)
-	mgr.mu.Lock()
-	defer mgr.mu.Unlock()
-	assert.Equal(t, map[string]int{"owner-a": 2}, mgr.held)
-	assert.Equal(t, 2, len(mgr.freeList), "a held slot cannot stay free")
-	assert.NotContains(t, mgr.freeIndex, 2)
-}
-
-// Tests dropping a stale index entry always removes the entry, but returns the slot to the
-// free-set only when the token row proved the slot unheld.
-func TestDropStaleHold(t *testing.T) {
-	tests := []struct {
-		name          string
-		staleToken    int
-		stillFree     bool
-		wantHeld      map[string]int
-		wantFreeCount int
+	testCases := []struct {
+		name string
+		// callerCached starts the cache with "caller" holding token 1. Otherwise no read is expected.
+		callerCached    bool
+		dbRow           *persistence.SemaphoreOwnership
+		readErr         error
+		expectedTokenID int
+		assertErr       func(t *testing.T, err error)
 	}{
 		{
-			name:          "drops the entry and leaves the slot out when it is still held",
-			staleToken:    5,
-			stillFree:     false,
-			wantHeld:      map[string]int{},
-			wantFreeCount: 2,
+			name:            "success - DB row names the caller, returns token 1",
+			callerCached:    true,
+			dbRow:           tokenRow(1, "caller"),
+			expectedTokenID: 1,
 		},
 		{
-			name:          "returns the slot when the row says it is unheld",
-			staleToken:    5,
-			stillFree:     true,
-			wantHeld:      map[string]int{},
-			wantFreeCount: 3,
+			name:            "success - no cached token, no read",
+			expectedTokenID: constants.NoSemaphoreTokenID,
+		},
+		{
+			name:            "success - DB row is FREE, no token",
+			callerCached:    true,
+			dbRow:           tokenRow(1, ""),
+			expectedTokenID: constants.NoSemaphoreTokenID,
+		},
+		{
+			name:            "success - DB row names another owner, no token",
+			callerCached:    true,
+			dbRow:           tokenRow(1, "other-owner"),
+			expectedTokenID: constants.NoSemaphoreTokenID,
+		},
+		{
+			name:            "success - no DB row, no token",
+			callerCached:    true,
+			readErr:         &types.EntityNotExistsError{Message: "not found"},
+			expectedTokenID: constants.NoSemaphoreTokenID,
+		},
+		{
+			name:            "failure - read fails, returns the error",
+			callerCached:    true,
+			readErr:         readErr,
+			expectedTokenID: constants.NoSemaphoreTokenID,
+			assertErr:       func(t *testing.T, err error) { assert.ErrorIs(t, err, readErr) },
 		},
 	}
 
-	for _, tc := range tests {
+	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ctrl := gomock.NewController(t)
-			m := persistence.NewMockSemaphoreTokenManager(ctrl)
-			mgr := startManager(t, m, append(freeTokens(1, 2), tokenRow(5, "owner-a"), ownerRow("owner-a", 5)))
-
-			mgr.dropStaleHold("owner-a", tc.staleToken, tc.stillFree)
-
-			assert.Equal(t, tc.wantFreeCount, mgr.freeCount())
-			assertFreeSetIsConsistent(t, mgr)
-			mgr.mu.Lock()
-			defer mgr.mu.Unlock()
-			assert.Equal(t, tc.wantHeld, mgr.held)
-		})
-	}
-}
-
-// ---- The free-set ----
-
-// Tests that repeated reserve calls hand out every free id exactly once, and report the set
-// empty only after the last one.
-func TestReserveDrawsEveryFreeIDExactlyOnce(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	mgr := startManager(t, m, freeTokens(1, 2, 3))
-
-	drawn := map[int]bool{}
-	for i := 0; i < 3; i++ {
-		tokenID, ok := mgr.reserve()
-		require.True(t, ok)
-		assert.False(t, drawn[tokenID], "reserve drew %d twice", tokenID)
-		drawn[tokenID] = true
-	}
-	assert.Equal(t, map[int]bool{1: true, 2: true, 3: true}, drawn)
-	assertFreeSetIsConsistent(t, mgr)
-
-	tokenID, ok := mgr.reserve()
-	assert.False(t, ok, "an empty free-set has nothing to draw")
-	assert.Equal(t, 0, tokenID)
-}
-
-func TestUnreserveIsIdempotent(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	mgr := startManager(t, m, freeTokens(1))
-
-	tokenID, ok := mgr.reserve()
-	require.True(t, ok)
-	require.Equal(t, 0, mgr.freeCount())
-
-	mgr.unreserve(tokenID)
-	assert.Equal(t, 1, mgr.freeCount())
-	// A double unreserve must not list the same slot twice, or two acquires could draw it.
-	mgr.unreserve(tokenID)
-	assert.Equal(t, 1, mgr.freeCount())
-	assertFreeSetIsConsistent(t, mgr)
-}
-
-// ---- Under concurrency ----
-
-// Tests that reserve and unreserve stay correct when they run concurrently. This is the only
-// test that calls unreserve from several goroutines at once: the concurrent grant tests never
-// do, since every grant in them applies and so no id is ever put back.
-//
-// The assertion is mostly the race detector. The two closing checks add that a balanced run of
-// draws and returns leaves the free-set whole, rather than slowly losing or duplicating slots.
-func TestFreeSetSurvivesConcurrentReserveAndUnreserve(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	const slots = 8
-	mgr := startManager(t, m, freeTokens(1, 2, 3, 4, 5, 6, 7, 8))
-
-	var wg sync.WaitGroup
-	for i := 0; i < slots; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 50; j++ {
-				// A draw can fail when every slot is out on another goroutine, and then
-				// there is nothing to return.
-				if tokenID, ok := mgr.reserve(); ok {
-					mgr.unreserve(tokenID)
-				}
+			var rows []*persistence.SemaphoreOwnership
+			if tc.callerCached {
+				rows = []*persistence.SemaphoreOwnership{tokenRow(1, "caller"), ownerRow("caller", 1)}
 			}
-		}()
-	}
-	wg.Wait()
+			mgr, deps := startTestManager(t, 1, rows)
+			if tc.callerCached {
+				expectGetTokenRow(deps.mockTokenManager, 1).Return(&persistence.GetSemaphoreOwnershipByTokenResponse{Ownership: tc.dbRow}, tc.readErr)
+			}
+			before := cacheEntries(mgr.currentCache())
 
-	assert.Equal(t, slots, mgr.freeCount(), "every drawn slot was returned")
-	assertFreeSetIsConsistent(t, mgr)
-}
-
-func TestConcurrentGrantsHandOutDistinctSlots(t *testing.T) {
-	const owners = 20
-
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-
-	ids := make([]int, 0, owners)
-	for i := 1; i <= owners; i++ {
-		ids = append(ids, i)
-	}
-	mgr := startManager(t, m, freeTokens(ids...))
-
-	m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Times(owners).Return(
-		&persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantApplied}, nil)
-
-	var wg sync.WaitGroup
-	results := make([]AcquireResult, owners)
-	errs := make([]error, owners)
-	for i := 0; i < owners; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			results[i], errs[i] = mgr.grant(context.Background(), fmt.Sprintf("owner-%d", i))
-		}(i)
-	}
-	wg.Wait()
-
-	seen := make(map[int]bool, owners)
-	for i, res := range results {
-		require.NoError(t, errs[i])
-		require.Equal(t, AcquireOutcomeAcquired, res.Outcome)
-		assert.False(t, seen[res.TokenID], "slot %d handed out twice", res.TokenID)
-		seen[res.TokenID] = true
-	}
-	assert.Equal(t, 0, mgr.freeCount())
-}
-
-// Tests the manager's locking holds while its lifecycle races its work: Start installing
-// the scan result, Stop writing the state, and a burst of grants, all at once.
-func TestLifecycleUnderConcurrentGrants(t *testing.T) {
-	// Each round is a fresh manager. The moment where Start's install meets a grant is easy
-	// to miss, so the test repeats: a single round misses an unlocked install more often
-	// than it finds one, while ten rounds have found it every time.
-	const rounds = 10
-	// One grant per token, so every grant can succeed and the free-set ends up empty.
-	const grants = 8
-
-	for range rounds {
-		ctrl := gomock.NewController(t)
-		m := persistence.NewMockSemaphoreTokenManager(ctrl)
-		// Which calls happen at all depends on who wins the race -- Stop can land before the
-		// scan, and a grant can find no free-set yet -- so every call is optional. Nothing
-		// here is asserted: the outcomes are not what this test is about.
-		m.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Return(
-			&persistence.ScanSemaphoreBucketResponse{Ownerships: freeTokens(1, 2, 3, 4, 5, 6, 7, 8)}, nil).AnyTimes()
-		m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Return(
-			&persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantApplied}, nil).AnyTimes()
-
-		mgr := newTestManager(t, m)
-
-		var wg sync.WaitGroup
-		race := func(f func()) {
-			wg.Add(1)
-			go func() { defer wg.Done(); f() }()
-		}
-
-		// Both errors are discarded on purpose: Start fails with "stopped while loading" when
-		// Stop wins, and grant answers NoSlot when the free-set is not installed yet.
-		race(func() { _ = mgr.Start(context.Background()) })
-		race(func() { mgr.Stop() })
-		for g := range grants {
-			race(func() { _, _ = mgr.grant(context.Background(), fmt.Sprintf("owner-%d", g)) })
-		}
-		wg.Wait()
-
-		assertFreeSetIsConsistent(t, mgr)
-	}
-}
-
-// Tests that every outcome renders a name, and that an unrecognised one renders Unknown rather
-// than an empty string.
-func TestAcquireOutcomeString(t *testing.T) {
-	tests := []struct {
-		outcome AcquireOutcome
-		want    string
-	}{
-		{AcquireOutcomeAcquired, "Acquired"},
-		{AcquireOutcomeAlreadyHeld, "AlreadyHeld"},
-		{AcquireOutcomeNoSlot, "NoSlot"},
-		{AcquireOutcomeUnknown, "Unknown"},
-		{AcquireOutcome(99), "Unknown"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.want, func(t *testing.T) {
-			assert.Equal(t, tc.want, tc.outcome.String())
+			got, err := mgr.confirmHeldToken(context.Background(), "caller")
+			if tc.assertErr != nil {
+				tc.assertErr(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.expectedTokenID, got)
+			assert.Equal(t, before, cacheEntries(mgr.currentCache()), "the cache is unchanged")
 		})
 	}
 }
 
-// startIdleManager returns a started manager already registered the way the engine registers it.
-func startIdleManager(
-	t *testing.T,
-	m *persistence.MockSemaphoreTokenManager,
-	rows []*persistence.SemaphoreOwnership,
-) (*semaphoreManagerImpl, SemaphoreRegistry, clock.MockedTimeSource) {
-	t.Helper()
-	expectScan(t, m, [][]*persistence.SemaphoreOwnership{rows})
-	mgr, registry, mockClock := newTestManagerWithRegistry(t, m)
-	registerForTest(t, registry, mgr)
-	require.NoError(t, mgr.Start(context.Background()))
-	return mgr, registry, mockClock
+// Tests that syncHeldTokenLocked returns the caller's cached token only if the DB row names the
+// caller, and fixes token 1's cache entry from the row.
+func TestGrant_SyncHeldTokenLocked(t *testing.T) {
+	readErr := errors.New("cassandra unavailable")
+	testCases := []struct {
+		name string
+		// callerCached starts the cache with "caller" holding token 1. Otherwise no read is expected.
+		callerCached              bool
+		dbRow                     *persistence.SemaphoreOwnership
+		readErr                   error
+		expectedTokenID           int
+		expectedCacheEntry        tokenEntry
+		expectedGrantLoopSignaled bool
+		assertErr                 func(t *testing.T, err error)
+	}{
+		{
+			name:               "success - DB row names the caller, returns token 1",
+			callerCached:       true,
+			dbRow:              tokenRow(1, "caller"),
+			expectedTokenID:    1,
+			expectedCacheEntry: heldByCaller,
+		},
+		{
+			name:               "success - no cached token, no read",
+			expectedTokenID:    constants.NoSemaphoreTokenID,
+			expectedCacheEntry: free,
+		},
+		{
+			name:                      "success - DB row is FREE, token 1 becomes free",
+			callerCached:              true,
+			dbRow:                     tokenRow(1, ""),
+			expectedTokenID:           constants.NoSemaphoreTokenID,
+			expectedCacheEntry:        free,
+			expectedGrantLoopSignaled: true,
+		},
+		{
+			name:               "success - DB row names another owner, token 1 becomes unavailable",
+			callerCached:       true,
+			dbRow:              tokenRow(1, "other-owner"),
+			expectedTokenID:    constants.NoSemaphoreTokenID,
+			expectedCacheEntry: unavailable,
+		},
+		{
+			name:               "success - no DB row, token 1 becomes unavailable",
+			callerCached:       true,
+			readErr:            &types.EntityNotExistsError{Message: "not found"},
+			expectedTokenID:    constants.NoSemaphoreTokenID,
+			expectedCacheEntry: unavailable,
+		},
+		{
+			name:               "failure - read fails, cache unchanged",
+			callerCached:       true,
+			readErr:            readErr,
+			expectedTokenID:    constants.NoSemaphoreTokenID,
+			expectedCacheEntry: heldByCaller,
+			assertErr:          func(t *testing.T, err error) { assert.ErrorIs(t, err, readErr) },
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var rows []*persistence.SemaphoreOwnership
+			if tc.callerCached {
+				rows = []*persistence.SemaphoreOwnership{tokenRow(1, "caller"), ownerRow("caller", 1)}
+			}
+			mgr, deps := startTestManager(t, 1, rows)
+			if tc.callerCached {
+				expectGetTokenRow(deps.mockTokenManager, 1).Return(&persistence.GetSemaphoreOwnershipByTokenResponse{Ownership: tc.dbRow}, tc.readErr)
+			}
+
+			got, err := mgr.syncHeldTokenLocked(context.Background(), mgr.currentCache(), "caller")
+			if tc.assertErr != nil {
+				tc.assertErr(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.expectedTokenID, got)
+			assert.Equal(t, tc.expectedCacheEntry, getTokenEntry(mgr.currentCache(), 1))
+			assert.Equal(t, tc.expectedGrantLoopSignaled, len(mgr.grantNotifyC) == 1)
+			assertCacheConsistent(t, mgr.currentCache())
+		})
+	}
 }
 
-func isRegistered(registry SemaphoreRegistry, mgr Manager) bool {
-	current, ok := registry.ManagerByIdentifier(testBucketID)
-	return ok && current == mgr
+// Tests grantFreeTokenLocked for each write answer. Token 2 is held, so the first write goes to token 1.
+func TestGrant_FreeToken(t *testing.T) {
+	writeErr := &persistence.TimeoutError{Msg: "write timed out"}
+	applied := &persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantApplied}
+	taken := &persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantSlotTaken}
+	testCases := []struct {
+		name         string
+		resp         *persistence.GrantSemaphoreTokenResponse
+		writeErr     error
+		callerGaveUp bool
+		// justReloaded sets the last reload to just under minBucketReloadInterval ago.
+		justReloaded bool
+		// retryResp, if set, expects a reload that shows token 2 freed, and a write of token 2
+		// answered with retryResp.
+		retryResp *persistence.GrantSemaphoreTokenResponse
+		// expectFullReload expects a reload that shows both tokens held, and no second write.
+		expectFullReload     bool
+		expectedTokenID      int
+		expectedCacheEntries map[int]tokenEntry
+		// expectedGrantLoopSignaled is set when a reload finds a free token.
+		expectedGrantLoopSignaled bool
+		assertErr                 func(t *testing.T, err error)
+	}{
+		{
+			name:                 "success - write applies, grants token 1",
+			resp:                 applied,
+			expectedTokenID:      1,
+			expectedCacheEntries: map[int]tokenEntry{1: heldByCaller, 2: heldByOther},
+		},
+		{
+			name:                 "success - write says the caller already holds token 2, returns token 2",
+			resp:                 &persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantAlreadyHeld, HeldToken: 2},
+			expectedTokenID:      2,
+			expectedCacheEntries: map[int]tokenEntry{1: free, 2: heldByCaller},
+		},
+		{
+			name:                 "failure - write fails, token 1 stays free",
+			writeErr:             writeErr,
+			expectedTokenID:      constants.NoSemaphoreTokenID,
+			expectedCacheEntries: map[int]tokenEntry{1: free, 2: heldByOther},
+			assertErr:            func(t *testing.T, err error) { assert.ErrorIs(t, err, writeErr) },
+		},
+		{
+			name:                 "failure - write returns an unknown outcome, token 1 stays free",
+			resp:                 &persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantUnknown},
+			expectedTokenID:      constants.NoSemaphoreTokenID,
+			expectedCacheEntries: map[int]tokenEntry{1: free, 2: heldByOther},
+			assertErr: func(t *testing.T, err error) {
+				assert.IsType(t, &types.InternalServiceError{}, err)
+				assert.ErrorContains(t, err, "unexpected grant outcome")
+			},
+		},
+		{
+			name:                 "failure - write says the caller holds token 9 outside the bucket, token 1 stays free",
+			resp:                 &persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantAlreadyHeld, HeldToken: 9},
+			expectedTokenID:      constants.NoSemaphoreTokenID,
+			expectedCacheEntries: map[int]tokenEntry{1: free, 2: heldByOther},
+			assertErr: func(t *testing.T, err error) {
+				assert.IsType(t, &types.InternalServiceError{}, err)
+				assert.ErrorContains(t, err, "AlreadyHeld with token 9, outside tokens 1 to 2")
+			},
+		},
+		{
+			name:                      "success - slot taken, reloads and grants token 2",
+			resp:                      taken,
+			retryResp:                 applied,
+			expectedTokenID:           2,
+			expectedCacheEntries:      map[int]tokenEntry{1: heldByA, 2: heldByCaller},
+			expectedGrantLoopSignaled: true,
+		},
+		{
+			name:                 "success - slot taken, reload shows the bucket full, no token",
+			resp:                 taken,
+			expectFullReload:     true,
+			expectedTokenID:      constants.NoSemaphoreTokenID,
+			expectedCacheEntries: map[int]tokenEntry{1: heldByA, 2: heldByOther},
+		},
+		{
+			name:                 "failure - slot taken, bucket was just reloaded, no reload, stale cache",
+			resp:                 taken,
+			justReloaded:         true,
+			expectedTokenID:      constants.NoSemaphoreTokenID,
+			expectedCacheEntries: map[int]tokenEntry{1: unavailable, 2: heldByOther},
+			assertErr:            func(t *testing.T, err error) { assert.ErrorIs(t, err, errStaleCache) },
+		},
+		{
+			name:                      "failure - slot taken, reloads, token 2 taken too, stale cache",
+			resp:                      taken,
+			retryResp:                 taken,
+			expectedTokenID:           constants.NoSemaphoreTokenID,
+			expectedCacheEntries:      map[int]tokenEntry{1: heldByA, 2: unavailable},
+			expectedGrantLoopSignaled: true,
+			assertErr:                 func(t *testing.T, err error) { assert.ErrorIs(t, err, errStaleCache) },
+		},
+		{
+			name:                 "failure - caller already gave up, no write, token 1 stays free",
+			callerGaveUp:         true,
+			expectedTokenID:      constants.NoSemaphoreTokenID,
+			expectedCacheEntries: map[int]tokenEntry{1: free, 2: heldByOther},
+			assertErr:            func(t *testing.T, err error) { assert.ErrorIs(t, err, context.Canceled) },
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, deps := startTestManager(t, 2, []*persistence.SemaphoreOwnership{tokenRow(2, "other-owner"), ownerRow("other-owner", 2)})
+			// Old enough that a refused write reloads.
+			mgr.lastReload = deps.mockTimeSource.Now().Add(-minBucketReloadInterval)
+			if tc.justReloaded {
+				mgr.lastReload = deps.mockTimeSource.Now().Add(-minBucketReloadInterval + time.Millisecond)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.callerGaveUp {
+				cancel()
+			} else {
+				expectGrantToken(deps.mockTokenManager, 1, "caller").Return(tc.resp, tc.writeErr)
+			}
+			if tc.retryResp != nil {
+				deps.mockTokenManager.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Times(1).Return(
+					&persistence.ScanSemaphoreBucketResponse{Ownerships: []*persistence.SemaphoreOwnership{
+						tokenRow(1, "owner-a"), ownerRow("owner-a", 1), tokenRow(2, ""),
+					}}, nil)
+				expectGrantToken(deps.mockTokenManager, 2, "caller").Return(tc.retryResp, nil)
+			}
+			if tc.expectFullReload {
+				deps.mockTokenManager.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Times(1).Return(
+					&persistence.ScanSemaphoreBucketResponse{Ownerships: []*persistence.SemaphoreOwnership{
+						tokenRow(1, "owner-a"), ownerRow("owner-a", 1), tokenRow(2, "other-owner"), ownerRow("other-owner", 2),
+					}}, nil)
+			}
+
+			got, err := mgr.grantFreeTokenLocked(ctx, mgr.currentCache(), "caller")
+			if tc.assertErr != nil {
+				tc.assertErr(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.expectedTokenID, got)
+			assert.Equal(t, tc.expectedCacheEntries, cacheEntries(mgr.currentCache()))
+			assert.Equal(t, tc.expectedGrantLoopSignaled, len(mgr.grantNotifyC) == 1)
+			assertCacheConsistent(t, mgr.currentCache())
+		})
+	}
 }
 
-// Tests the whole eviction path: once the bucket has gone its TTL without a request it stops
-// itself and leaves the registry, so the next caller builds a fresh manager rather than being
-// handed a stopped one.
-func TestAnIdleManagerUnloadsItselfAndLeavesTheRegistry(t *testing.T) {
-	defer goleak.VerifyNone(t)
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	mgr, registry, mockClock := startIdleManager(t, m, freeTokens(1))
+// Tests Release by owner. The bucket has one token.
+func TestRelease(t *testing.T) {
+	applied := &persistence.ReleaseSemaphoreTokenResponse{Applied: true}
+	testCases := []struct {
+		name           string
+		rows           []*persistence.SemaphoreOwnership
+		managerStopped bool
+		setupMocks     func(deps *mockDeps)
+		assertErr      func(t *testing.T, err error)
+	}{
+		{
+			name: "success - caller's token is cached, releases it without reading the owner row",
+			rows: []*persistence.SemaphoreOwnership{tokenRow(1, "caller"), ownerRow("caller", 1)},
+			setupMocks: func(deps *mockDeps) {
+				expectReleaseToken(deps.mockTokenManager, 1, "caller").Return(applied, nil)
+			},
+		},
+		{
+			name: "success - caller's token isn't cached, releases the token its owner row names",
+			setupMocks: func(deps *mockDeps) {
+				gomock.InOrder(
+					expectGetOwnerRow(deps.mockTokenManager, "caller").Return(callerOwnerRow(1), nil),
+					expectReleaseToken(deps.mockTokenManager, 1, "caller").Return(applied, nil),
+				)
+			},
+		},
+		{
+			name: "success - caller holds nothing, no release",
+			setupMocks: func(deps *mockDeps) {
+				expectGetOwnerRow(deps.mockTokenManager, "caller").Return(nil, &types.EntityNotExistsError{Message: "not found"})
+			},
+		},
+		{
+			name:           "failure - manager is stopped, retryable ErrNotReady",
+			managerStopped: true,
+			assertErr: func(t *testing.T, err error) {
+				assert.ErrorIs(t, err, ErrNotReady)
+				assert.True(t, common.IsServiceTransientError(err), "a retry can get a different answer")
+			},
+		},
+	}
 
-	require.True(t, isRegistered(registry, mgr), "a started bucket is reachable")
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, deps := startTestManager(t, 1, tc.rows)
+			if tc.managerStopped {
+				allowStopAckLevelSave(deps)
+				mgr.Stop()
+			}
+			if tc.setupMocks != nil {
+				tc.setupMocks(deps)
+			}
 
-	mockClock.Advance(testIdleTTL)
-	require.Eventually(t, func() bool {
-		return !isRegistered(registry, mgr)
-	}, time.Second, 5*time.Millisecond, "an idle bucket unloads itself")
-
-	assert.False(t, mgr.isRunning(), "the unloaded manager is stopped, not merely unregistered")
+			err := mgr.Release(context.Background(), "caller")
+			if tc.assertErr != nil {
+				tc.assertErr(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assertBucketUnlocked(t, mgr)
+		})
+	}
 }
 
-// Tests that serving a request resets the idle clock, so a bucket under steady traffic is never
-// unloaded out from under it.
-func TestAcquireKeepsAManagerLoaded(t *testing.T) {
-	defer goleak.VerifyNone(t)
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	// A full bucket answers NoSlot without any write, which is enough to count as a request.
-	mgr, registry, mockClock := startIdleManager(t, m,
-		[]*persistence.SemaphoreOwnership{tokenRow(1, "owner-x"), ownerRow("owner-x", 1)})
-	t.Cleanup(mgr.Stop)
+// Tests tryReleaseTokenLocked for each write answer. The cache says "caller" holds token 1, the
+// bucket's only token.
+func TestRelease_TryReleaseToken(t *testing.T) {
+	writeErr := &persistence.TimeoutError{Msg: "write timed out"}
+	testCases := []struct {
+		name    string
+		tokenID int
+		// resp and writeErr answer the write. Both nil expects no write.
+		resp                      *persistence.ReleaseSemaphoreTokenResponse
+		writeErr                  error
+		expectedApplied           bool
+		expectedCacheEntry        tokenEntry
+		expectedGrantLoopSignaled bool
+		assertErr                 func(t *testing.T, err error)
+	}{
+		{
+			name:                      "success - write applies, token 1 is free",
+			tokenID:                   1,
+			resp:                      &persistence.ReleaseSemaphoreTokenResponse{Applied: true},
+			expectedApplied:           true,
+			expectedCacheEntry:        free,
+			expectedGrantLoopSignaled: true,
+		},
+		{
+			name:               "success - write does not apply, token 1 is unavailable",
+			tokenID:            1,
+			resp:               &persistence.ReleaseSemaphoreTokenResponse{Applied: false},
+			expectedCacheEntry: unavailable,
+		},
+		{
+			name:                      "failure - write fails, token 1 is free",
+			tokenID:                   1,
+			writeErr:                  writeErr,
+			expectedCacheEntry:        free,
+			expectedGrantLoopSignaled: true,
+			assertErr:                 func(t *testing.T, err error) { assert.ErrorIs(t, err, writeErr) },
+		},
+		{
+			name:               "failure - token 2 is outside the bucket, no write",
+			tokenID:            2,
+			expectedCacheEntry: heldByCaller,
+			assertErr: func(t *testing.T, err error) {
+				assert.IsType(t, &types.InternalServiceError{}, err)
+				assert.ErrorContains(t, err, "token 2 of owner caller is outside the range")
+			},
+		},
+	}
 
-	mockClock.Advance(testIdleTTL / 2)
-	got, err := mgr.Acquire(context.Background(), "owner-a")
-	require.NoError(t, err)
-	require.Equal(t, AcquireOutcomeNoSlot, got.Outcome)
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, deps := startTestManager(t, 1, []*persistence.SemaphoreOwnership{tokenRow(1, "caller"), ownerRow("caller", 1)})
+			if tc.resp != nil || tc.writeErr != nil {
+				expectReleaseToken(deps.mockTokenManager, tc.tokenID, "caller").Return(tc.resp, tc.writeErr)
+			}
 
-	// Past the original deadline, but within the TTL measured from the request.
-	mockClock.Advance(testIdleTTL / 2)
-	require.Never(t, func() bool {
-		return !isRegistered(registry, mgr)
-	}, 50*time.Millisecond, 5*time.Millisecond, "a bucket that just served a request stays loaded")
-
-	mockClock.Advance(testIdleTTL)
-	require.Eventually(t, func() bool {
-		return !isRegistered(registry, mgr)
-	}, time.Second, 5*time.Millisecond, "the idle clock still runs once traffic stops")
+			applied, err := mgr.tryReleaseTokenLocked(context.Background(), mgr.currentCache(), tc.tokenID, "caller")
+			if tc.assertErr != nil {
+				tc.assertErr(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.expectedApplied, applied)
+			assert.Equal(t, tc.expectedCacheEntry, getTokenEntry(mgr.currentCache(), 1))
+			assert.Equal(t, tc.expectedGrantLoopSignaled, len(mgr.grantNotifyC) == 1)
+			assertCacheConsistent(t, mgr.currentCache())
+		})
+	}
 }
 
-// Tests that a manager stopping late unregisters only itself, so a manager that has already
-// replaced it stays registered. The registry tests that guard directly; this one pins the
-// teardown path passing the manager being removed rather than only its identifier.
-func TestALateStopUnregistersOnlyItself(t *testing.T) {
-	defer goleak.VerifyNone(t)
-	ctrl := gomock.NewController(t)
-	m := persistence.NewMockSemaphoreTokenManager(ctrl)
-	old, registry, _ := startIdleManager(t, m, freeTokens(1))
+// Tests releaseOwnerRowTokenLocked's failures. The bucket has one token.
+func TestRelease_OwnerRowToken(t *testing.T) {
+	readErr := errors.New("cassandra unavailable")
+	testCases := []struct {
+		name       string
+		setupMocks func(deps *mockDeps)
+		assertErr  func(t *testing.T, err error)
+	}{
+		{
+			name: "failure - owner row read fails, returns the error",
+			setupMocks: func(deps *mockDeps) {
+				expectGetOwnerRow(deps.mockTokenManager, "caller").Return(nil, readErr)
+			},
+			assertErr: func(t *testing.T, err error) { assert.ErrorIs(t, err, readErr) },
+		},
+		{
+			name: "failure - owner row names token 1 but its release does not apply, InternalServiceError",
+			setupMocks: func(deps *mockDeps) {
+				gomock.InOrder(
+					expectGetOwnerRow(deps.mockTokenManager, "caller").Return(callerOwnerRow(1), nil),
+					expectReleaseToken(deps.mockTokenManager, 1, "caller").Return(&persistence.ReleaseSemaphoreTokenResponse{Applied: false}, nil),
+				)
+			},
+			assertErr: func(t *testing.T, err error) { assert.IsType(t, &types.InternalServiceError{}, err) },
+		},
+	}
 
-	replacement, err := NewManager(ManagerParams{
-		ID:         testBucketID,
-		Tokens:     m,
-		Logger:     testlogger.New(t),
-		IdleTTL:    testIdleTTL,
-		OnStopFn:   func(m Manager) { registry.Unregister(m) },
-		TimeSource: clock.NewMockedTimeSource(),
-	})
-	require.NoError(t, err)
-	t.Cleanup(replacement.Stop)
-	// The window the ring-change path opens: unloadSemaphoreManager unregisters the old manager,
-	// a request loads a replacement, and only then does the old manager's Stop run.
-	require.True(t, registry.Unregister(old))
-	registerForTest(t, registry, replacement)
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, deps := startTestManager(t, 1, nil)
+			tc.setupMocks(deps)
 
-	old.Stop()
-	assert.True(t, isRegistered(registry, replacement), "the replacement is still the registered manager")
+			err := mgr.releaseOwnerRowTokenLocked(context.Background(), mgr.currentCache(), "caller")
+			tc.assertErr(t, err)
+		})
+	}
+}
+
+// Tests GetTokenByOwner. The bucket has one token, and a grant holds the bucket lock during every
+// lookup, since a lookup never waits for it.
+func TestGetTokenByOwner(t *testing.T) {
+	readErr := errors.New("cassandra unavailable")
+	testCases := []struct {
+		name            string
+		rows            []*persistence.SemaphoreOwnership
+		managerStopped  bool
+		setupMocks      func(deps *mockDeps)
+		expectedTokenID int
+		assertErr       func(t *testing.T, err error)
+	}{
+		{
+			name:            "success - caller's token is cached, returned without a read",
+			rows:            []*persistence.SemaphoreOwnership{tokenRow(1, "caller"), ownerRow("caller", 1)},
+			expectedTokenID: 1,
+		},
+		{
+			name: "success - caller's token isn't cached, returns the token its owner row names",
+			setupMocks: func(deps *mockDeps) {
+				expectGetOwnerRow(deps.mockTokenManager, "caller").Return(callerOwnerRow(1), nil)
+			},
+			expectedTokenID: 1,
+		},
+		{
+			name: "success - caller holds nothing, returns no token",
+			setupMocks: func(deps *mockDeps) {
+				expectGetOwnerRow(deps.mockTokenManager, "caller").Return(nil, &types.EntityNotExistsError{Message: "not found"})
+			},
+			expectedTokenID: constants.NoSemaphoreTokenID,
+		},
+		{
+			name: "failure - owner row read fails",
+			setupMocks: func(deps *mockDeps) {
+				expectGetOwnerRow(deps.mockTokenManager, "caller").Return(nil, readErr)
+			},
+			assertErr: func(t *testing.T, err error) { assert.ErrorIs(t, err, readErr) },
+		},
+		{
+			name: "failure - owner row names token 2 outside the bucket",
+			setupMocks: func(deps *mockDeps) {
+				expectGetOwnerRow(deps.mockTokenManager, "caller").Return(callerOwnerRow(2), nil)
+			},
+			assertErr: func(t *testing.T, err error) {
+				assert.IsType(t, &types.InternalServiceError{}, err)
+				assert.ErrorContains(t, err, "owner caller's owner row names token 2, outside tokens 1 to 1")
+			},
+		},
+		{
+			name:           "failure - manager is stopped, retryable ErrNotReady",
+			managerStopped: true,
+			assertErr: func(t *testing.T, err error) {
+				assert.ErrorIs(t, err, ErrNotReady)
+				assert.True(t, common.IsServiceTransientError(err), "a retry can get a different answer")
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, deps := startTestManager(t, 1, tc.rows)
+			if tc.managerStopped {
+				allowStopAckLevelSave(deps)
+				mgr.Stop()
+			}
+			if tc.setupMocks != nil {
+				tc.setupMocks(deps)
+			}
+			require.NoError(t, mgr.bucketLock.Lock(context.Background()))
+			defer mgr.bucketLock.Unlock()
+			before := cacheEntries(mgr.currentCache())
+
+			// Fails the lookup instead of hanging if it waits for the lock.
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			tokenID, err := mgr.GetTokenByOwner(ctx, "caller")
+			if tc.assertErr != nil {
+				tc.assertErr(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.expectedTokenID, tokenID)
+			assert.Equal(t, before, cacheEntries(mgr.currentCache()), "a lookup never changes the cache")
+		})
+	}
+}
+
+// Tests that when many owners call Acquire and Release at once, the bucket makes one database write
+// at a time and the cache stays correct.
+func TestManager_ConcurrentCalls(t *testing.T) {
+	const tokens, owners = 3, 10
+	mgr, deps := startTestManager(t, tokens, nil)
+	// Owners that find no free token are queued.
+	deps.mockTaskManager.EXPECT().CreateSemaphoreTasks(gomock.Any(), gomock.Any()).AnyTimes().
+		Return(&persistence.CreateSemaphoreTasksResponse{}, nil)
+	deps.mockTaskManager.EXPECT().GetSemaphoreTasks(gomock.Any(), gomock.Any()).AnyTimes().
+		Return(&persistence.GetSemaphoreTasksResponse{}, nil)
+
+	// write fails the test if another write is running. A real write takes milliseconds; without
+	// the pause, two unlocked writes rarely overlap and the test misses them.
+	var writing atomic.Bool
+	write := func() {
+		assert.True(t, writing.CompareAndSwap(false, true), "two writes ran at once")
+		time.Sleep(time.Millisecond)
+		writing.Store(false)
+	}
+	deps.mockTokenManager.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(context.Context, *persistence.GrantSemaphoreTokenRequest) (*persistence.GrantSemaphoreTokenResponse, error) {
+			write()
+			return &persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantApplied}, nil
+		})
+	deps.mockTokenManager.EXPECT().ReleaseSemaphoreToken(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(context.Context, *persistence.ReleaseSemaphoreTokenRequest) (*persistence.ReleaseSemaphoreTokenResponse, error) {
+			write()
+			return &persistence.ReleaseSemaphoreTokenResponse{Applied: true}, nil
+		})
+
+	var wg sync.WaitGroup
+	for i := range owners {
+		wg.Add(1)
+		go func(ownerID string) {
+			defer wg.Done()
+			got, err := mgr.Acquire(context.Background(), ownerID, nil)
+			if !assert.NoError(t, err) || got.Outcome != types.SemaphoreAcquireOutcomeAcquired {
+				return
+			}
+			assert.NoError(t, mgr.Release(context.Background(), ownerID))
+		}(commonsemaphore.Owner{WorkflowID: fmt.Sprintf("wf-%d", i), RunID: "run", HoldID: 1}.String())
+	}
+	wg.Wait()
+
+	assert.Equal(t, tokens, mgr.currentCache().freeTokenCount(), "every acquired token was released")
+	assertBucketUnlocked(t, mgr)
+	assertCacheConsistent(t, mgr.currentCache())
 }

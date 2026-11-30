@@ -125,6 +125,10 @@ func NewHandler(
 		resource.GetLogger(),
 		dynamicproperties.GetBoolPropertyFn(false), // audit operations are not needed for DLQ operations
 	)
+	semaphoreReplicationTaskExecutor := domain.NewSemaphoreReplicationTaskExecutor(
+		resource.GetSemaphoreMetadataManager(),
+		resource.GetLogger(),
+	)
 
 	return &adminHandlerImpl{
 		Resource:              resource,
@@ -133,6 +137,7 @@ func NewHandler(
 		config:                config,
 		domainDLQHandler: domain.NewDLQMessageHandler(
 			domainReplicationTaskExecutor,
+			semaphoreReplicationTaskExecutor,
 			resource.GetDomainReplicationQueue(),
 			resource.GetLogger(),
 			resource.GetMetricsClient(),
@@ -453,6 +458,21 @@ func (adh *adminHandlerImpl) deleteWorkflowFromExecutions(
 		logger.Error("Unexpected: Cannot fetch domain name", tag.Error(err))
 		return false
 	}
+
+	// The policy row is written in the same transaction as the concrete execution row, so it has to go too,
+	// otherwise a later create of the same run hits the leftover row. Delete it first, like the retention
+	// timer does, so a failure here leaves the execution record intact and the deletion can simply be retried.
+	err = exeStore.DeleteActiveClusterSelectionPolicy(ctx, &persistence.DeleteActiveClusterSelectionPolicyRequest{
+		ShardID:    common.Ptr(shardIDInt),
+		DomainID:   domainID,
+		WorkflowID: workflowID,
+		RunID:      runID,
+	})
+	if err != nil {
+		logger.Error("Delete active cluster selection policy row failed", tag.Error(err))
+		return false
+	}
+
 	req := &persistence.DeleteWorkflowExecutionRequest{
 		ShardID:    common.Ptr(shardIDInt),
 		DomainID:   domainID,
@@ -1780,7 +1800,41 @@ func (adh *adminHandlerImpl) updateDynamicConfigValue(
 	if err != nil {
 		return err
 	}
+	if err := validateIntConfigRange(keyVal, values); err != nil {
+		return adh.error(err, scope)
+	}
 	return client.UpdateValue(keyVal, values)
+}
+
+// intConfigRanges holds the inclusive bounds the admin API enforces when an int key is written.
+// The config store only checks the value's type.
+var intConfigRanges = map[dynamicproperties.IntKey]struct{ min, max float64 }{
+	dynamicproperties.MatchingPercentageOnboardedToShardManager: {0, 100},
+	dynamicproperties.HistoryPercentageOnboardedToShardManager:  {0, 100},
+}
+
+func validateIntConfigRange(key dynamicproperties.Key, values []*types.DynamicConfigValue) error {
+	intKey, ok := key.(dynamicproperties.IntKey)
+	if !ok {
+		return nil
+	}
+	bounds, ok := intConfigRanges[intKey]
+	if !ok {
+		return nil
+	}
+	for _, value := range values {
+		if value == nil || value.Value.GetEncodingType() != types.EncodingTypeJSON {
+			return &types.BadRequestError{Message: fmt.Sprintf("%s value must be JSON encoded", key)}
+		}
+		var number *float64
+		if err := json.Unmarshal(value.Value.Data, &number); err != nil || number == nil || *number != math.Trunc(*number) {
+			return &types.BadRequestError{Message: fmt.Sprintf("%s value must be an integer", key)}
+		}
+		if *number < bounds.min || *number > bounds.max {
+			return &types.BadRequestError{Message: fmt.Sprintf("%s must be between %v and %v, got %v", key, bounds.min, bounds.max, *number)}
+		}
+	}
+	return nil
 }
 
 // restoreDynamicConfigValue is the shared implementation for RestoreDynamicConfig and

@@ -22,11 +22,13 @@ package resource
 
 import (
 	"github.com/cadence-workflow/shard-manager/service/sharddistributor/client/clientcommon"
+	"github.com/cadence-workflow/shard-manager/service/sharddistributor/client/spectatorclient"
 	"github.com/uber-go/tally"
 	"go.uber.org/cadence/.gen/go/cadence/workflowserviceclient"
 	"go.uber.org/zap"
 
 	"github.com/uber/cadence/client/history"
+	"github.com/uber/cadence/client/matching"
 	"github.com/uber/cadence/common"
 	"github.com/uber/cadence/common/archiver"
 	"github.com/uber/cadence/common/archiver/provider"
@@ -61,6 +63,8 @@ type (
 		ZapLogger          *zap.Logger
 		HostName           string
 		GetIsolationGroups func() []string
+		// MatchingPollTracker is told about every poll sent through the matching client; it can be nil
+		MatchingPollTracker matching.PollTracker
 
 		MetricScope        tally.Scope
 		MembershipResolver membership.Resolver
@@ -107,12 +111,18 @@ type (
 		// ShardDistributorMatchingConfig is the config for shard distributor executor client in matching service
 		ShardDistributorMatchingConfig clientcommon.Config
 
+		// Spectator watches shard distributor namespace state for membership resolution.
+		// Optional; nil when shard distributor is not configured.
+		Spectator spectatorclient.Spectator
+
 		// DrainObserver is an optional observer that signals when this instance is
 		// drained from service discovery.
 		// It is used by shard-distributor executor clients to
 		// gracefully stop processing during drains.
 		DrainObserver clientcommon.DrainSignalObserver
 
-		PercentageOnboarded membership.PercentageOnboarded
+		// TaskListDifferentiator decides which task lists the shard distributor owns and which shard each
+		// one belongs to. The task list router and the matching service share it.
+		TaskListDifferentiator *matching.TaskListDifferentiator
 	}
 )
