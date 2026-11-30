@@ -186,7 +186,8 @@ func (g *directPeerChooser) Choose(ctx context.Context, req *transport.Request) 
 	return p, func(error) {}, nil
 }
 
-// UpdatePeers removes peers that are not in the members list.
+// UpdatePeers releases peers that have been out of the members list for at least the release grace period.
+// A peer that rejoins the members list before the grace period elapses is kept.
 // Do not create actual yarpc peers for the members. They are created lazily when a request comes in (Choose is called).
 func (g *directPeerChooser) UpdatePeers(serviceName string, members []membership.HostInfo) {
 	if g.serviceName != serviceName {
@@ -256,7 +257,11 @@ func (g *directPeerChooser) removePeerLocked(addr string, cp *cachedPeer) {
 	}
 
 	delete(g.peers, addr)
-	g.logger.Info("removed peer from direct peer chooser", tag.Address(addr))
+	tags := []tag.Tag{tag.Address(addr)}
+	if !cp.leftRingAt.IsZero() {
+		tags = append(tags, tag.Duration(g.timeSource.Now().Sub(cp.leftRingAt)))
+	}
+	g.logger.Info("removed peer from direct peer chooser", tags...)
 	g.scope.IncCounter(metrics.P2PPeerRemoved)
 	g.scope.UpdateGauge(metrics.P2PPeersCount, float64(len(g.peers)))
 }
