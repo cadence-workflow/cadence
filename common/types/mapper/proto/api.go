@@ -4905,6 +4905,7 @@ func FromAcquireSemaphoreDecisionAttributes(t *types.AcquireSemaphoreDecisionAtt
 	return &apiv1.AcquireSemaphoreDecisionAttributes{
 		SemaphoreName: t.SemaphoreName,
 		WaitTimeout:   secondsToDuration(t.WaitTimeoutSeconds),
+		Control:       t.Control,
 	}
 }
 
@@ -4915,6 +4916,7 @@ func ToAcquireSemaphoreDecisionAttributes(t *apiv1.AcquireSemaphoreDecisionAttri
 	return &types.AcquireSemaphoreDecisionAttributes{
 		SemaphoreName:      t.SemaphoreName,
 		WaitTimeoutSeconds: durationToSeconds(t.WaitTimeout),
+		Control:            t.Control,
 	}
 }
 
@@ -4944,6 +4946,7 @@ func FromSemaphoreAcquireInitiatedEventAttributes(t *types.SemaphoreAcquireIniti
 		SemaphoreName:                t.SemaphoreName,
 		WaitTimeout:                  secondsToDuration(t.WaitTimeoutSeconds),
 		DecisionTaskCompletedEventId: t.DecisionTaskCompletedEventID,
+		Control:                      t.Control,
 	}
 }
 
@@ -4955,6 +4958,7 @@ func ToSemaphoreAcquireInitiatedEventAttributes(t *apiv1.SemaphoreAcquireInitiat
 		SemaphoreName:                t.SemaphoreName,
 		WaitTimeoutSeconds:           durationToSeconds(t.WaitTimeout),
 		DecisionTaskCompletedEventID: t.DecisionTaskCompletedEventId,
+		Control:                      t.Control,
 	}
 }
 
