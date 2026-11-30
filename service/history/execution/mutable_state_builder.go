@@ -1408,11 +1408,10 @@ func (e *mutableStateBuilder) closeWorkflow(
 	event *types.HistoryEvent,
 ) error {
 
-	state := e.executionInfo.State
-	isImportInProgress := state == persistence.WorkflowStatePreparing ||
-		(state == persistence.WorkflowStateZombie && e.executionInfo.ImportInProgress)
-	if !isImportInProgress {
-		state = persistence.WorkflowStateCompleted
+	isImportInProgress := e.executionInfo.ImportInProgress
+	state := persistence.WorkflowStateCompleted
+	if isImportInProgress {
+		state = e.executionInfo.State
 	}
 	if err := e.UpdateWorkflowStateCloseStatus(state, closeStatus); err != nil {
 		return err

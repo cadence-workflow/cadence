@@ -20,8 +20,9 @@ import (
 	"github.com/uber/cadence/service/history/shard"
 )
 
-// TestDispatchForNewWorkflow_CurrentImportInProgress checks that a newer workflow suppresses a
-// current import in progress like a running workflow, so the two do not stay current together.
+// TestDispatchForNewWorkflow_CurrentImportInProgress checks that a target workflow that happens
+// after the current import in progress (HappensAfter is true) suppresses the import like a running
+// workflow, so the two do not stay current together.
 func TestDispatchForNewWorkflow_CurrentImportInProgress(t *testing.T) {
 	controller := gomock.NewController(t)
 	mockTransactionManager := NewMocktransactionManager(controller)

@@ -90,15 +90,9 @@ func ValidateUpdateWorkflowStateCloseStatus(
 		return err
 	}
 
-	// An import writes its imported events, including the close event, while the run is
-	// Preparing, so any close status is valid.
-	if state == WorkflowStatePreparing {
-		return nil
-	}
-
-	// An import in progress that lost a run conflict is a zombie. It keeps the close status of
-	// its imported close event, and replication can apply the close event to it.
-	if state == WorkflowStateZombie && importInProgress {
+	// An import in progress writes its imported events, including the close event, while it is
+	// Preparing or a zombie, so any close status is valid.
+	if importInProgress && (state == WorkflowStatePreparing || state == WorkflowStateZombie) {
 		return nil
 	}
 
