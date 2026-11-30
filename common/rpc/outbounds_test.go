@@ -170,13 +170,13 @@ func TestDirectOutbound(t *testing.T) {
 	metricCl := metrics.NewNoopMetricsClient()
 	falseFn := func(opts ...dynamicproperties.FilterOption) bool { return false }
 
-	o, err := NewDirectOutboundBuilder("cadence-history", false, nil, NewDirectPeerChooserFactory("cadence-history", logger, metricCl), falseFn).Build(grpcTransport, tchannelTransport)
+	o, err := NewDirectOutboundBuilder("cadence-history", false, nil, NewDirectPeerChooserFactory("cadence-history", logger, metricCl), falseFn, nil).Build(grpcTransport, tchannelTransport)
 	assert.NoError(t, err)
 	outbounds := o.Outbounds
 	assert.Equal(t, "cadence-history", outbounds["cadence-history"].ServiceName)
 	assert.NotNil(t, outbounds["cadence-history"].Unary)
 
-	o, err = NewDirectOutboundBuilder("cadence-history", true, nil, NewDirectPeerChooserFactory("cadence-history", logger, metricCl), falseFn).Build(grpcTransport, tchannelTransport)
+	o, err = NewDirectOutboundBuilder("cadence-history", true, nil, NewDirectPeerChooserFactory("cadence-history", logger, metricCl), falseFn, nil).Build(grpcTransport, tchannelTransport)
 	assert.NoError(t, err)
 	outbounds = o.Outbounds
 	assert.Equal(t, "cadence-history", outbounds["cadence-history"].ServiceName)

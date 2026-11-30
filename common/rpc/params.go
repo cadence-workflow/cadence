@@ -123,6 +123,7 @@ func NewParams(serviceName string, config *config.Config, dc *dynamicconfig.Coll
 			outboundTLS[service.History],
 			NewDirectPeerChooserFactory(service.History, logger, metricsCl),
 			dc.GetBoolProperty(dynamicproperties.EnableConnectionRetainingDirectChooser),
+			dc.GetDurationProperty(dynamicproperties.DirectPeerChooserReleaseGracePeriod),
 		),
 		NewDirectOutboundBuilder(
 			service.Matching,
@@ -130,6 +131,7 @@ func NewParams(serviceName string, config *config.Config, dc *dynamicconfig.Coll
 			outboundTLS[service.Matching],
 			NewDirectPeerChooserFactory(service.Matching, logger, metricsCl),
 			dc.GetBoolProperty(dynamicproperties.EnableConnectionRetainingDirectChooser),
+			dc.GetDurationProperty(dynamicproperties.DirectPeerChooserReleaseGracePeriod),
 		),
 		publicClientOutbound,
 	}

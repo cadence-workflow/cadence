@@ -50,6 +50,8 @@ type (
 		// If false, yarpc's own default direct peer chooser will be used which doesn't retain connections.
 		// If true, cadence's own direct peer chooser will be used which retains connections.
 		EnableConnectionRetainingDirectChooser dynamicproperties.BoolPropertyFn
+
+		DirectPeerChooserReleaseGracePeriod dynamicproperties.DurationPropertyFn
 	}
 	PeerChooserFactory interface {
 		CreatePeerChooser(transport peer.Transport, opts PeerChooserOptions) (PeerChooser, error)
@@ -136,7 +138,7 @@ func NewDirectPeerChooserFactory(serviceName string, logger log.Logger, metricsC
 }
 
 func (f *directPeerChooserFactory) CreatePeerChooser(transport peer.Transport, opts PeerChooserOptions) (PeerChooser, error) {
-	c := newDirectChooser(f.serviceName, transport, f.logger, f.metricsCl, opts.EnableConnectionRetainingDirectChooser)
+	c := newDirectChooser(f.serviceName, transport, f.logger, f.metricsCl, opts.EnableConnectionRetainingDirectChooser, opts.DirectPeerChooserReleaseGracePeriod)
 	f.choosers = append(f.choosers, c)
 	return c, nil
 }

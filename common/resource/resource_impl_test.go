@@ -103,8 +103,8 @@ func TestStartStop(t *testing.T) {
 	pcf.EXPECT().CreatePeerChooser(gomock.Any(), gomock.Any()).Return(peerChooser, nil).AnyTimes()
 	ob := rpc.CombineOutbounds(
 		rpc.NewCrossDCOutbounds(clusterMetadata.GetAllClusterInfo(), pcf),
-		rpc.NewDirectOutboundBuilder(service.History, true, nil, directOutboundPCF, directConnRetainFn),
-		rpc.NewDirectOutboundBuilder(service.Matching, true, nil, directOutboundPCF, directConnRetainFn),
+		rpc.NewDirectOutboundBuilder(service.History, true, nil, directOutboundPCF, directConnRetainFn, nil),
+		rpc.NewDirectOutboundBuilder(service.Matching, true, nil, directOutboundPCF, directConnRetainFn, nil),
 	)
 	rpcFac := rpc.NewFactory(logger, rpc.Params{
 		ServiceName:      serviceName,

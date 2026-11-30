@@ -3613,6 +3613,13 @@ const (
 	// Allowed filters: ShardID
 	AsyncWorkflowQueueGCInterval
 
+	// DirectPeerChooserReleaseGracePeriod is how long the connection retaining direct peer chooser keeps a peer that left the membership ring before releasing it
+	// KeyName: system.directPeerChooserReleaseGracePeriod
+	// Value type: Duration
+	// Default value: 0
+	// Allowed filters: N/A
+	DirectPeerChooserReleaseGracePeriod
+
 	// LastDurationKey must be the last one in this const group
 	LastDurationKey
 )
@@ -6494,6 +6501,11 @@ var DurationKeys = map[DurationKey]DynamicDuration{
 		Filters:      []Filter{ShardID},
 		Description:  "AsyncWorkflowQueueGCInterval is the interval at which acknowledged async workflow queue messages are deleted",
 		DefaultValue: time.Minute,
+	},
+	DirectPeerChooserReleaseGracePeriod: {
+		KeyName:      "system.directPeerChooserReleaseGracePeriod",
+		Description:  "DirectPeerChooserReleaseGracePeriod is how long the connection retaining direct peer chooser keeps a peer that left the membership ring before releasing it",
+		DefaultValue: 0,
 	},
 }
 

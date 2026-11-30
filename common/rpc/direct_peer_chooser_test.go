@@ -27,10 +27,13 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
+	"go.uber.org/yarpc/api/peer"
 	"go.uber.org/yarpc/api/transport"
 	"go.uber.org/yarpc/transport/grpc"
 
+	"github.com/uber/cadence/common/clock"
 	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
 	"github.com/uber/cadence/common/log/testlogger"
 	"github.com/uber/cadence/common/membership"
@@ -44,7 +47,7 @@ func TestDirectChooser_PeerUpdates(t *testing.T) {
 	directConnRetainFn := func(opts ...dynamicproperties.FilterOption) bool { return true }
 	grpcTransport := grpc.NewTransport()
 	defer grpcTransport.Stop()
-	chooser := newDirectChooser(serviceName, grpcTransport, logger, metricCl, directConnRetainFn)
+	chooser := newDirectChooser(serviceName, grpcTransport, logger, metricCl, directConnRetainFn, nil)
 
 	choosePeers := func(peers ...string) {
 		t.Helper()
@@ -188,7 +191,7 @@ func TestDirectChooser_StartStop(t *testing.T) {
 			grpcTransport := grpc.NewTransport()
 			defer grpcTransport.Stop()
 
-			chooser := newDirectChooser(serviceName, grpcTransport, logger, metricCl, directConnRetainFn)
+			chooser := newDirectChooser(serviceName, grpcTransport, logger, metricCl, directConnRetainFn, nil)
 
 			assert.False(t, chooser.IsRunning(), "expected IsRunning()=false before Start()")
 
@@ -228,6 +231,82 @@ func TestDirectChooser_StartStop(t *testing.T) {
 			assert.NoError(t, chooser.Stop(), "stopping again should be no-op")
 		})
 	}
+}
+
+func TestDirectChooser_PeerLeavingRingIsKeptUntilGracePeriodElapses(t *testing.T) {
+	const grace = time.Minute
+	chooser, timeSource := newGracePeriodTestChooser(t, grace)
+	p := mustChoose(t, chooser, "peer1:80")
+
+	chooser.UpdatePeers("service", nil)
+	timeSource.Advance(grace - time.Nanosecond)
+	chooser.UpdatePeers("service", nil)
+	assert.Same(t, p, mustChoose(t, chooser, "peer1:80"))
+
+	timeSource.Advance(time.Nanosecond)
+	chooser.UpdatePeers("service", nil)
+	assert.NotSame(t, p, mustChoose(t, chooser, "peer1:80"))
+}
+
+func TestDirectChooser_RejoiningRingResetsGracePeriod(t *testing.T) {
+	const grace = time.Minute
+	chooser, timeSource := newGracePeriodTestChooser(t, grace)
+	p := mustChoose(t, chooser, "peer1:80")
+	ring := []membership.HostInfo{
+		membership.NewDetailedHostInfo("peer1:80", "peer1", membership.PortMap{membership.PortGRPC: 80}),
+	}
+
+	chooser.UpdatePeers("service", nil)
+	timeSource.Advance(grace / 2)
+	chooser.UpdatePeers("service", ring)
+	chooser.UpdatePeers("service", nil)
+	timeSource.Advance(grace / 2)
+	chooser.UpdatePeers("service", nil)
+	assert.Same(t, p, mustChoose(t, chooser, "peer1:80"))
+
+	timeSource.Advance(grace / 2)
+	chooser.UpdatePeers("service", nil)
+	assert.NotSame(t, p, mustChoose(t, chooser, "peer1:80"))
+}
+
+func TestDirectChooser_StopReleasesPeersInGracePeriod(t *testing.T) {
+	chooser, _ := newGracePeriodTestChooser(t, time.Minute)
+	mustChoose(t, chooser, "peer1:80")
+	chooser.UpdatePeers("service", nil)
+
+	require.NoError(t, chooser.Stop())
+	verifyNoGoroutineLeaks(t)
+}
+
+func newGracePeriodTestChooser(t *testing.T, grace time.Duration) (*directPeerChooser, clock.MockedTimeSource) {
+	t.Helper()
+	grpcTransport := grpc.NewTransport()
+	t.Cleanup(func() { grpcTransport.Stop() })
+	chooser := newDirectChooser(
+		"service",
+		grpcTransport,
+		testlogger.New(t),
+		metrics.NewNoopMetricsClient(),
+		dynamicproperties.GetBoolPropertyFn(true),
+		dynamicproperties.GetDurationPropertyFn(grace),
+	)
+	timeSource := clock.NewMockedTimeSource()
+	chooser.timeSource = timeSource
+	require.NoError(t, chooser.Start())
+	t.Cleanup(func() { chooser.Stop() })
+	return chooser, timeSource
+}
+
+func mustChoose(t *testing.T, chooser *directPeerChooser, shardKey string) peer.Peer {
+	t.Helper()
+	p, onFinish, err := chooser.Choose(context.Background(), &transport.Request{
+		Caller:   "caller",
+		Service:  "service",
+		ShardKey: shardKey,
+	})
+	require.NoError(t, err)
+	onFinish(nil)
+	return p
 }
 
 // verifyNoGoroutineLeaks polls for goroutine cleanup after a test.

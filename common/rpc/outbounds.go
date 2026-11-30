@@ -216,10 +216,11 @@ type directOutbound struct {
 	tlsConfig            *tls.Config
 	pcf                  PeerChooserFactory
 	enableConnRetainMode dynamicproperties.BoolPropertyFn
+	releaseGracePeriod   dynamicproperties.DurationPropertyFn
 }
 
-func NewDirectOutboundBuilder(serviceName string, grpcEnabled bool, tlsConfig *tls.Config, pcf PeerChooserFactory, enableConnRetainMode dynamicproperties.BoolPropertyFn) OutboundsBuilder {
-	return directOutbound{serviceName, grpcEnabled, tlsConfig, pcf, enableConnRetainMode}
+func NewDirectOutboundBuilder(serviceName string, grpcEnabled bool, tlsConfig *tls.Config, pcf PeerChooserFactory, enableConnRetainMode dynamicproperties.BoolPropertyFn, releaseGracePeriod dynamicproperties.DurationPropertyFn) OutboundsBuilder {
+	return directOutbound{serviceName, grpcEnabled, tlsConfig, pcf, enableConnRetainMode, releaseGracePeriod}
 }
 
 func (o directOutbound) Build(grpc *grpc.Transport, tchannel *tchannel.Transport) (*Outbounds, error) {
@@ -227,6 +228,7 @@ func (o directOutbound) Build(grpc *grpc.Transport, tchannel *tchannel.Transport
 	var streamOutbound transport.StreamOutbound
 	opts := PeerChooserOptions{
 		EnableConnectionRetainingDirectChooser: o.enableConnRetainMode,
+		DirectPeerChooserReleaseGracePeriod:    o.releaseGracePeriod,
 		ServiceName:                            o.serviceName,
 	}
 
