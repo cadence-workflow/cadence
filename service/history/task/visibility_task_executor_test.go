@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -87,6 +88,14 @@ func (env *visibilityTaskExecutorTestEnv) expectLoad(mutableState execution.Muta
 	env.wfContext.EXPECT().LoadWorkflowExecution(gomock.Any()).Return(mutableState, loadErr).Times(1)
 }
 
+// expectGetContextError makes the execution cache fail to return the workflow context.
+func (env *visibilityTaskExecutorTestEnv) expectGetContextError(err error) {
+	env.executionCache.EXPECT().
+		GetOrCreateWorkflowExecutionWithTimeout(constants.TestDomainID, gomock.Any(), gomock.Any()).
+		Return(nil, nil, err).
+		Times(1)
+}
+
 func (env *visibilityTaskExecutorTestEnv) expectVisibilityArchival(enabled bool) {
 	status := "disabled"
 	if enabled {
@@ -106,9 +115,16 @@ func newVisibilityTask(env *visibilityTaskExecutorTestEnv, info persistence.Task
 	return NewHistoryTaskV2(env.shard, info, QueueTypeVisibility, env.shard.GetLogger(), nil, nil, nil, nil)
 }
 
+var testWorkflowIdentifier = persistence.WorkflowIdentifier{
+	DomainID:   constants.TestDomainID,
+	WorkflowID: constants.TestWorkflowID,
+	RunID:      constants.TestRunID,
+}
+
 func TestVisibilityTaskExecutor_Execute(t *testing.T) {
 	version := constants.TestGlobalDomainEntry.GetFailoverVersion()
 	taskData := persistence.TaskData{Version: version, TaskID: 59}
+	errTest := errors.New("test error")
 
 	tests := map[string]struct {
 		// setup returns the task to execute after setting expectations on env
@@ -204,6 +220,113 @@ func TestVisibilityTaskExecutor_Execute(t *testing.T) {
 					TaskData:           taskData,
 				}
 			},
+		},
+		"record workflow started is skipped when the task version does not match the start version": {
+			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
+				workflowExecution, mutableState, _ := setupWorkflow(t, env.shard)
+				env.expectLoad(mutableState, nil)
+				return &persistence.RecordWorkflowStartedTask{
+					WorkflowIdentifier: workflowIdentifier(workflowExecution),
+					TaskData:           persistence.TaskData{Version: version + 1, TaskID: 59},
+				}
+			},
+		},
+		"record workflow started returns the visibility write error": {
+			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
+				workflowExecution, mutableState, _ := setupWorkflow(t, env.shard)
+				env.expectLoad(mutableState, nil)
+				env.visibilityMgr.EXPECT().RecordWorkflowExecutionStarted(gomock.Any(), gomock.Any()).Return(errTest).Times(1)
+				return &persistence.RecordWorkflowStartedTask{
+					WorkflowIdentifier: workflowIdentifier(workflowExecution),
+					TaskData:           taskData,
+				}
+			},
+			wantErr: errTest,
+		},
+		"upsert returns workflow busy when the workflow lock times out": {
+			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
+				env.expectGetContextError(context.DeadlineExceeded)
+				return &persistence.UpsertWorkflowSearchAttributesTask{
+					WorkflowIdentifier: testWorkflowIdentifier,
+					TaskData:           taskData,
+				}
+			},
+			wantErr: errWorkflowBusy,
+		},
+		"upsert returns the execution cache error": {
+			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
+				env.expectGetContextError(errTest)
+				return &persistence.UpsertWorkflowSearchAttributesTask{
+					WorkflowIdentifier: testWorkflowIdentifier,
+					TaskData:           taskData,
+				}
+			},
+			wantErr: errTest,
+		},
+		"upsert returns the mutable state load error": {
+			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
+				env.expectLoad(nil, errTest)
+				return &persistence.UpsertWorkflowSearchAttributesTask{
+					WorkflowIdentifier: testWorkflowIdentifier,
+					TaskData:           taskData,
+				}
+			},
+			wantErr: errTest,
+		},
+		"record workflow closed is skipped when the task version does not match the last write version": {
+			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
+				workflowExecution, mutableState, decisionCompletionID := setupWorkflow(t, env.shard)
+				completeWorkflow(t, mutableState, decisionCompletionID)
+				env.expectLoad(mutableState, nil)
+				return &persistence.RecordWorkflowClosedTask{
+					WorkflowIdentifier: workflowIdentifier(workflowExecution),
+					TaskData:           persistence.TaskData{Version: version + 1, TaskID: 59},
+				}
+			},
+		},
+		"record workflow closed returns the visibility write error": {
+			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
+				workflowExecution, mutableState, decisionCompletionID := setupWorkflow(t, env.shard)
+				completeWorkflow(t, mutableState, decisionCompletionID)
+				env.expectLoad(mutableState, nil)
+				env.expectVisibilityArchival(false)
+				env.visibilityMgr.EXPECT().RecordWorkflowExecutionClosed(gomock.Any(), gomock.Any()).Return(errTest).Times(1)
+				return &persistence.RecordWorkflowClosedTask{
+					WorkflowIdentifier: workflowIdentifier(workflowExecution),
+					TaskData:           taskData,
+				}
+			},
+			wantErr: errTest,
+		},
+		"record workflow closed returns workflow busy when the workflow lock times out": {
+			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
+				env.expectGetContextError(context.DeadlineExceeded)
+				return &persistence.RecordWorkflowClosedTask{
+					WorkflowIdentifier: testWorkflowIdentifier,
+					TaskData:           taskData,
+				}
+			},
+			wantErr: errWorkflowBusy,
+		},
+		"record workflow closed returns the execution cache error": {
+			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
+				env.expectGetContextError(errTest)
+				return &persistence.RecordWorkflowClosedTask{
+					WorkflowIdentifier: testWorkflowIdentifier,
+					TaskData:           taskData,
+				}
+			},
+			wantErr: errTest,
+		},
+		"record workflow closed returns the mutable state load error": {
+			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
+				env.expectLoad(nil, errTest)
+				return &persistence.RecordWorkflowClosedTask{
+					WorkflowIdentifier: testWorkflowIdentifier,
+					TaskData:           taskData,
+				}
+			},
+			wantErr: errTest,
 		},
 		"deleted workflow is skipped": {
 			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
