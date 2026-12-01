@@ -399,24 +399,22 @@ func (h *nosqlHistoryStore) DeleteHistoryBranch(
 	// might not in use by going and finding the topmost nodes that are currently
 	// referenced, and trimming those.
 	//
-	// validBRsMaxEndNode represents each branch range that is being used,
-	// we want to know what is the max nodeID referred by other valid branches
-	validBRsMaxEndNode := persistenceutils.GetBranchesMaxReferredNodeIDs(rsp.Branches)
+	// usedNodes records nodes still referenced by other live branches (excluding the
+	// branch being deleted). Live branches themselves are marked fully in use.
+	usedNodes := persistenceutils.GetBranchesUsedNodeIDs(rsp.Branches, branch.BranchID)
 
-	// Todo (david.porter) handle the case of the history nodes being left over
-	// in the last branch (see unit test TestDeleteHistoryBranch_usedBranchWithGarbageFullyCleanedUp).
-	//
-	// Todo (david.porter) handle the case of out of order deletions where the
-	// ancestor branch is still 'valid' or being deleted after, and this
-	// deletion shouldn't necessarily render it invalid. (see test skipped)
-
-	// for each branch range to delete, we iterate from bottom to up, and delete up to the point according to validBRsEndNode
+	// for each branch range to delete, we iterate from bottom to up, and delete up to the point according to usedNodes
 	// brsToDelete here includes both the current branch being operated on and its ancestors
 	for i := len(brsToDelete) - 1; i >= 0; i-- {
 
 		br := brsToDelete[i]
-		maxReferredEndNodeID, ok := validBRsMaxEndNode[br.BranchID]
-		if ok {
+
+		maxReferredEndNodeID, branchIsReferenced := usedNodes[br.BranchID]
+		if branchIsReferenced {
+			if maxReferredEndNodeID == persistenceutils.HistoryBranchFullyInUseNodeID {
+				// A live branch still owns these nodes; do not trim them.
+				break
+			}
 			// we can only delete from the maxEndNode and stop here
 			nodeFilter := &nosqlplugin.HistoryNodeFilter{
 				ShardID:   request.ShardID,
