@@ -126,6 +126,24 @@ func (s *WorkflowIDInternalRateLimitIntegrationSuite) TestWorkflowIDSpecificInte
 	ctx, cancel := createContext()
 	defer cancel()
 
+	// Internal workflow-ID limiter follows the cluster TimeSource. Advance it in lockstep
+	// with wall time so tokens refill while PollAndProcess* is blocked waiting for tasks.
+	// Event-timestamp assertions below still use the real clock (resource.Impl).
+	stopClock := make(chan struct{})
+	defer close(stopClock)
+	go func() {
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopClock:
+				return
+			case <-ticker.C:
+				s.TestClusterConfig.TimeSource.Advance(100 * time.Millisecond)
+			}
+		}
+	}()
+
 	we, err := s.Engine.StartWorkflowExecution(ctx, request)
 	s.NoError(err)
 
