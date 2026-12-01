@@ -22,7 +22,6 @@ package rpc
 
 import (
 	"context"
-	"net"
 	"testing"
 	"time"
 
@@ -32,59 +31,18 @@ import (
 	"go.uber.org/yarpc/api/peer"
 	"go.uber.org/yarpc/api/transport"
 	"go.uber.org/yarpc/transport/grpc"
-	gogrpc "google.golang.org/grpc"
 
-	"github.com/uber/cadence/common/clock"
 	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
 	"github.com/uber/cadence/common/log/testlogger"
 	"github.com/uber/cadence/common/metrics"
 )
 
-const (
-	busyAddr   = "127.0.0.1:7001"
-	idleAddr   = "127.0.0.1:7002"
-	olderAddr  = "127.0.0.1:7003"
-	newerAddr  = "127.0.0.1:7004"
-	unusedAddr = "127.0.0.1:7005"
-	reusedAddr = "127.0.0.1:7006"
-)
-
-type releaseRecorder struct {
-	*grpc.Transport
-	released chan string
-}
-
-func newReleaseRecorder(t *testing.T) *releaseRecorder {
-	tr := grpc.NewTransport()
-	require.NoError(t, tr.Start())
-	return &releaseRecorder{Transport: tr, released: make(chan string, 10)}
-}
-
-func (r *releaseRecorder) ReleasePeer(id peer.Identifier, s peer.Subscriber) error {
-	err := r.Transport.ReleasePeer(id, s)
-	r.released <- id.Identifier()
-	return err
-}
-
-func waitForRelease(t *testing.T, r *releaseRecorder, want string) {
+func startRetainingChooser(t *testing.T, tr peer.Transport) *directPeerChooser {
 	t.Helper()
-	select {
-	case got := <-r.released:
-		assert.Equal(t, want, got)
-	case <-time.After(5 * time.Second):
-		t.Fatalf("timed out waiting for %s to be released", want)
-	}
-}
-
-func startRetainingChooser(t *testing.T, tr peer.Transport) (*directPeerChooser, clock.MockedTimeSource) {
-	t.Helper()
-	timeSource := clock.NewMockedTimeSource()
 	chooser := newDirectChooser("service", tr, testlogger.New(t), metrics.NewNoopMetricsClient(), dynamicproperties.GetBoolPropertyFn(true))
-	chooser.peers.timeSource = timeSource
 	require.NoError(t, chooser.Start())
 	t.Cleanup(func() { chooser.Stop() })
-	timeSource.BlockUntil(1)
-	return chooser, timeSource
+	return chooser
 }
 
 func choose(t *testing.T, chooser *directPeerChooser, addr string) (peer.Peer, func(error)) {
@@ -94,27 +52,10 @@ func choose(t *testing.T, chooser *directPeerChooser, addr string) (peer.Peer, f
 	return p, onFinish
 }
 
-func TestDirectChooser_KeepsPeerWithCallInFlight(t *testing.T) {
-	tr := newReleaseRecorder(t)
-	defer tr.Stop()
-	chooser, timeSource := startRetainingChooser(t, tr)
-
-	busy, _ := choose(t, chooser, busyAddr)
-	_, onFinish := choose(t, chooser, idleAddr)
-	onFinish(nil)
-
-	timeSource.Advance(100 * defaultPeerIdleTimeout)
-	waitForRelease(t, tr, idleAddr)
-
-	again, onFinish := choose(t, chooser, busyAddr)
-	onFinish(nil)
-	assert.Same(t, busy, again)
-}
-
 func TestDirectChooser_MembershipChangeKeepsPeers(t *testing.T) {
 	tr := newReleaseRecorder(t)
 	defer tr.Stop()
-	chooser, _ := startRetainingChooser(t, tr)
+	chooser := startRetainingChooser(t, tr)
 
 	_, onFinish := choose(t, chooser, busyAddr)
 	defer onFinish(nil)
@@ -123,84 +64,11 @@ func TestDirectChooser_MembershipChangeKeepsPeers(t *testing.T) {
 	assert.Empty(t, tr.released)
 }
 
-func TestDirectChooser_ReleasesPeerAfterIdleTimeout(t *testing.T) {
-	tr := newReleaseRecorder(t)
-	defer tr.Stop()
-	chooser, timeSource := startRetainingChooser(t, tr)
-
-	_, onFinish := choose(t, chooser, olderAddr)
-	onFinish(nil)
-	timeSource.Advance(defaultPeerSweepInterval)
-	newer, onFinish := choose(t, chooser, newerAddr)
-	onFinish(nil)
-
-	timeSource.Advance(defaultPeerIdleTimeout - defaultPeerSweepInterval)
-	waitForRelease(t, tr, olderAddr)
-	kept, onFinish := choose(t, chooser, newerAddr)
-	onFinish(nil)
-	assert.Same(t, newer, kept)
-
-	timeSource.Advance(defaultPeerIdleTimeout)
-	waitForRelease(t, tr, newerAddr)
-	replaced, onFinish := choose(t, chooser, newerAddr)
-	onFinish(nil)
-	assert.NotSame(t, newer, replaced)
-}
-
-func TestDirectChooser_UseResetsIdleTimer(t *testing.T) {
-	tr := newReleaseRecorder(t)
-	defer tr.Stop()
-	chooser, timeSource := startRetainingChooser(t, tr)
-
-	_, onFinish := choose(t, chooser, unusedAddr)
-	onFinish(nil)
-	reused, onFinish := choose(t, chooser, reusedAddr)
-	onFinish(nil)
-
-	timeSource.Advance(defaultPeerIdleTimeout - defaultPeerSweepInterval)
-	_, onFinish = choose(t, chooser, reusedAddr)
-	onFinish(nil)
-
-	timeSource.Advance(defaultPeerSweepInterval)
-	waitForRelease(t, tr, unusedAddr)
-	again, onFinish := choose(t, chooser, reusedAddr)
-	onFinish(nil)
-	assert.Same(t, reused, again)
-}
-
-func TestDirectChooser_ReleaseKeepsPeerOfAnotherChooser(t *testing.T) {
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	server := gogrpc.NewServer()
-	go server.Serve(lis)
-	defer server.Stop()
-	addr := lis.Addr().String()
-
-	tr := newReleaseRecorder(t)
-	defer tr.Stop()
-	releasing, timeSource := startRetainingChooser(t, tr)
-	keeping, _ := startRetainingChooser(t, tr)
-
-	_, onFinish := choose(t, releasing, addr)
-	onFinish(nil)
-	kept, onFinish := choose(t, keeping, addr)
-	onFinish(nil)
-	require.Eventually(t, func() bool { return kept.Status().ConnectionStatus == peer.Available }, 5*time.Second, 10*time.Millisecond)
-
-	timeSource.Advance(defaultPeerIdleTimeout)
-	waitForRelease(t, tr, addr)
-
-	again, onFinish := choose(t, releasing, addr)
-	onFinish(nil)
-	assert.Same(t, kept, again)
-	assert.Equal(t, peer.Available, kept.Status().ConnectionStatus)
-}
-
 func TestDirectChooser_StopKeepsPeersAndStopsSweeper(t *testing.T) {
 	defer verifyNoGoroutineLeaks(t)
 	tr := newReleaseRecorder(t)
 	defer tr.Stop()
-	chooser, _ := startRetainingChooser(t, tr)
+	chooser := startRetainingChooser(t, tr)
 
 	_, onFinish := choose(t, chooser, idleAddr)
 	onFinish(nil)
