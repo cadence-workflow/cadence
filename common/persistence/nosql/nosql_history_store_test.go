@@ -682,6 +682,71 @@ func TestDeleteHistoryBranchWithAFewBranches_baseCase(t *testing.T) {
 
 }
 
+// TestDeleteHistoryBranch_RetryBaseBranchDeletionPreservesReferencedAncestorNodes
+// reproduces an at-least-once base retention deletion:
+//  1. The first call already removed base branch A's tree row.
+//  2. Reset branch B remains and still references A through node 4.
+//  3. Retrying deletion of A must preserve A's nodes below 4, including node 1.
+func TestDeleteHistoryBranch_RetryBaseBranchDeletionPreservesReferencedAncestorNodes(t *testing.T) {
+	store, dbMock, _ := setUpMocks(t)
+
+	request := &persistence.InternalDeleteHistoryBranchRequest{
+		BranchInfo: types.HistoryBranch{
+			TreeID:   "TestTreeID",
+			BranchID: "A",
+		},
+		ShardID: testShardID,
+	}
+
+	// A's row was removed by the first deletion. B is now the only tree row,
+	// but it still depends on A's shared prefix.
+	historyTree := []*nosqlplugin.HistoryTreeRow{
+		{
+			ShardID:  testShardID,
+			TreeID:   "TestTreeID",
+			BranchID: "B",
+			Ancestors: []*types.HistoryBranchRange{
+				{
+					BranchID:    "A",
+					BeginNodeID: 1,
+					EndNodeID:   4,
+				},
+			},
+		},
+	}
+	dbMock.EXPECT().SelectFromHistoryTree(gomock.Any(), gomock.Any()).
+		Return(historyTree, nil).Times(1)
+
+	expectedTreeFilter := &nosqlplugin.HistoryTreeFilter{
+		ShardID:  testShardID,
+		TreeID:   "TestTreeID",
+		BranchID: common.Ptr("A"),
+	}
+	var actualNodeFilters []*nosqlplugin.HistoryNodeFilter
+	dbMock.EXPECT().
+		DeleteFromHistoryTreeAndNode(gomock.Any(), expectedTreeFilter, gomock.Any()).
+		DoAndReturn(func(
+			_ ctx.Context,
+			_ *nosqlplugin.HistoryTreeFilter,
+			nodeFilters []*nosqlplugin.HistoryNodeFilter,
+		) error {
+			actualNodeFilters = nodeFilters
+			return nil
+		}).
+		Times(1)
+
+	err := store.DeleteHistoryBranch(ctx.Background(), request)
+	require.NoError(t, err)
+	require.Equal(t, []*nosqlplugin.HistoryNodeFilter{
+		{
+			ShardID:   testShardID,
+			TreeID:    "TestTreeID",
+			BranchID:  "A",
+			MinNodeID: 4,
+		},
+	}, actualNodeFilters, "retry must preserve ancestor nodes below the reset fork point")
+}
+
 // In this scenario, Branch A has already been deleted, but is referenced by
 // a couple of other branches.
 //

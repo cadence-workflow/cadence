@@ -22,12 +22,10 @@ package nosql
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/uber/cadence/common/config"
 	"github.com/uber/cadence/common/constants"
 	"github.com/uber/cadence/common/log"
-	"github.com/uber/cadence/common/log/tag"
 	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/persistence/nosql/nosqlplugin"
@@ -401,47 +399,22 @@ func (h *nosqlHistoryStore) DeleteHistoryBranch(
 	// might not in use by going and finding the topmost nodes that are currently
 	// referenced, and trimming those.
 	//
-	// validBRsMaxEndNode represents each branch range that is being used,
-	// we want to know what is the max nodeID referred by other valid branches
-	validBRsMaxEndNode := persistenceutils.GetBranchesMaxReferredNodeIDs(rsp.Branches)
+	// usedNodes records nodes still referenced by other live branches (excluding the
+	// branch being deleted). Live branches themselves are marked fully in use.
+	usedNodes := persistenceutils.GetBranchesUsedNodeIDs(rsp.Branches, branch.BranchID)
 
-	treesByBranchID := rsp.ByBranchID()
-
-	// for each branch range to delete, we iterate from bottom to up, and delete up to the point according to validBRsEndNode
+	// for each branch range to delete, we iterate from bottom to up, and delete up to the point according to usedNodes
 	// brsToDelete here includes both the current branch being operated on and its ancestors
 	for i := len(brsToDelete) - 1; i >= 0; i-- {
 
 		br := brsToDelete[i]
 
-		maxReferredEndNodeID, branchIsReferenced := validBRsMaxEndNode[br.BranchID]
-		isLastBranchRemaining := len(rsp.Branches) <= 1
-		_, treeExists := treesByBranchID[br.BranchID]
-
-		if treeExists && br.BranchID != request.BranchInfo.BranchID {
-			// the underlying assumption of this cleanup logic, is that cleanup will happen
-			// from the oldest branch cleaning up first, to the more recent.
-			//
-			// However, this is by no means guaranteed, timers jitter on deletion intentionally
-			// and so to avoid accidentally breaking valid ancestor branches with short-lived
-			// branches doing cleanup, we'll stop the history node reaping here and let them
-			// clean their history nodes when they're removed
-			h.GetLogger().Debug(fmt.Sprintf("out of order deletion observed trying to clean up branch %q", br.BranchID),
-				tag.WorkflowTreeID(request.BranchInfo.TreeID),
-				tag.WorkflowBranchID(request.BranchInfo.BranchID))
-			break
-		}
-
-		if isLastBranchRemaining && branchIsReferenced {
-			// special case, when this branch is being deleted is the last branch
-			// and it's referring to multiple other previous (and now nonexisting branches)
-			// then in this instance, delete all referenced branch nodes
-			nodeFilter := &nosqlplugin.HistoryNodeFilter{
-				ShardID:  request.ShardID,
-				TreeID:   treeID,
-				BranchID: br.BranchID,
+		maxReferredEndNodeID, branchIsReferenced := usedNodes[br.BranchID]
+		if branchIsReferenced {
+			if maxReferredEndNodeID == persistenceutils.HistoryBranchFullyInUseNodeID {
+				// A live branch still owns these nodes; do not trim them.
+				break
 			}
-			nodeFilters = append(nodeFilters, nodeFilter)
-		} else if branchIsReferenced {
 			// we can only delete from the maxEndNode and stop here
 			nodeFilter := &nosqlplugin.HistoryNodeFilter{
 				ShardID:   request.ShardID,
