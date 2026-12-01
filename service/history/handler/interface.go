@@ -84,6 +84,7 @@ type Handler interface {
 	SignalWorkflowExecution(context.Context, *types.HistorySignalWorkflowExecutionRequest) error
 	StartWorkflowExecution(context.Context, *types.HistoryStartWorkflowExecutionRequest) (*types.StartWorkflowExecutionResponse, error)
 	SyncActivity(context.Context, *types.SyncActivityRequest) error
+	ReplicateWorkflowPreparingEnded(context.Context, *types.ReplicateWorkflowPreparingEndedRequest) error
 	SyncShardStatus(context.Context, *types.SyncShardStatusRequest) error
 	TerminateWorkflowExecution(context.Context, *types.HistoryTerminateWorkflowExecutionRequest) error
 	GetFailoverInfo(context.Context, *types.GetFailoverInfoRequest) (*types.GetFailoverInfoResponse, error)

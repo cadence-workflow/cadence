@@ -191,6 +191,12 @@ func (c *historyClient) ReplicateEventsV2(ctx context.Context, rp1 *types.Replic
 	return c.client.ReplicateEventsV2(ctx, rp1, p1...)
 }
 
+func (c *historyClient) ReplicateWorkflowPreparingEnded(ctx context.Context, rp1 *types.ReplicateWorkflowPreparingEndedRequest, p1 ...yarpc.CallOption) (err error) {
+	ctx, cancel := createContext(ctx, c.timeout)
+	defer cancel()
+	return c.client.ReplicateWorkflowPreparingEnded(ctx, rp1, p1...)
+}
+
 func (c *historyClient) RequestCancelWorkflowExecution(ctx context.Context, hp1 *types.HistoryRequestCancelWorkflowExecutionRequest, p1 ...yarpc.CallOption) (err error) {
 	ctx, cancel := createContext(ctx, c.timeout)
 	defer cancel()

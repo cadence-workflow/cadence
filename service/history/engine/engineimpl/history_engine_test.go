@@ -6576,3 +6576,10 @@ func Test_createShardNameFromShardID(t *testing.T) {
 	shardName := createShardNameFromShardID(shardID)
 	assert.Equal(t, fmt.Sprintf("history-engine-%d", shardID), shardName)
 }
+
+func TestReplicateWorkflowPreparingEnded(t *testing.T) {
+	engine := &historyEngineImpl{}
+	err := engine.ReplicateWorkflowPreparingEnded(context.Background(), &types.ReplicateWorkflowPreparingEndedRequest{})
+	var badRequestErr *types.BadRequestError
+	assert.ErrorAs(t, err, &badRequestErr)
+}

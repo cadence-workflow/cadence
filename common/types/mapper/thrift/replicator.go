@@ -179,6 +179,32 @@ func ToSemaphoreMetadataTaskAttributes(t *replicator.SemaphoreMetadataTaskAttrib
 	}
 }
 
+// FromWorkflowPreparingEndedTaskAttributes converts internal WorkflowPreparingEndedTaskAttributes type to thrift
+func FromWorkflowPreparingEndedTaskAttributes(t *types.WorkflowPreparingEndedTaskAttributes) *replicator.WorkflowPreparingEndedTaskAttributes {
+	if t == nil {
+		return nil
+	}
+	return &replicator.WorkflowPreparingEndedTaskAttributes{
+		DomainId:       &t.DomainID,
+		WorkflowId:     &t.WorkflowID,
+		RunId:          &t.RunID,
+		VersionHistory: FromVersionHistory(t.VersionHistory),
+	}
+}
+
+// ToWorkflowPreparingEndedTaskAttributes converts thrift WorkflowPreparingEndedTaskAttributes type to internal
+func ToWorkflowPreparingEndedTaskAttributes(t *replicator.WorkflowPreparingEndedTaskAttributes) *types.WorkflowPreparingEndedTaskAttributes {
+	if t == nil {
+		return nil
+	}
+	return &types.WorkflowPreparingEndedTaskAttributes{
+		DomainID:       t.GetDomainId(),
+		WorkflowID:     t.GetWorkflowId(),
+		RunID:          t.GetRunId(),
+		VersionHistory: ToVersionHistory(t.VersionHistory),
+	}
+}
+
 // FromFailoverMarkers converts internal FailoverMarkers type to thrift
 func FromFailoverMarkers(t *types.FailoverMarkers) *replicator.FailoverMarkers {
 	if t == nil {
@@ -519,15 +545,16 @@ func FromReplicationTask(t *types.ReplicationTask) *replicator.ReplicationTask {
 		return nil
 	}
 	return &replicator.ReplicationTask{
-		TaskType:                        FromReplicationTaskType(t.TaskType),
-		SourceTaskId:                    &t.SourceTaskID,
-		DomainTaskAttributes:            FromDomainTaskAttributes(t.DomainTaskAttributes),
-		SyncShardStatusTaskAttributes:   FromSyncShardStatusTaskAttributes(t.SyncShardStatusTaskAttributes),
-		SyncActivityTaskAttributes:      FromSyncActivityTaskAttributes(t.SyncActivityTaskAttributes),
-		HistoryTaskV2Attributes:         FromHistoryTaskV2Attributes(t.HistoryTaskV2Attributes),
-		FailoverMarkerAttributes:        FromFailoverMarkerAttributes(t.FailoverMarkerAttributes),
-		CreationTime:                    t.CreationTime,
-		SemaphoreMetadataTaskAttributes: FromSemaphoreMetadataTaskAttributes(t.SemaphoreMetadataTaskAttributes),
+		TaskType:                             FromReplicationTaskType(t.TaskType),
+		SourceTaskId:                         &t.SourceTaskID,
+		DomainTaskAttributes:                 FromDomainTaskAttributes(t.DomainTaskAttributes),
+		SyncShardStatusTaskAttributes:        FromSyncShardStatusTaskAttributes(t.SyncShardStatusTaskAttributes),
+		SyncActivityTaskAttributes:           FromSyncActivityTaskAttributes(t.SyncActivityTaskAttributes),
+		HistoryTaskV2Attributes:              FromHistoryTaskV2Attributes(t.HistoryTaskV2Attributes),
+		FailoverMarkerAttributes:             FromFailoverMarkerAttributes(t.FailoverMarkerAttributes),
+		CreationTime:                         t.CreationTime,
+		SemaphoreMetadataTaskAttributes:      FromSemaphoreMetadataTaskAttributes(t.SemaphoreMetadataTaskAttributes),
+		WorkflowPreparingEndedTaskAttributes: FromWorkflowPreparingEndedTaskAttributes(t.WorkflowPreparingEndedTaskAttributes),
 	}
 }
 
@@ -537,15 +564,16 @@ func ToReplicationTask(t *replicator.ReplicationTask) *types.ReplicationTask {
 		return nil
 	}
 	return &types.ReplicationTask{
-		TaskType:                        ToReplicationTaskType(t.TaskType),
-		SourceTaskID:                    t.GetSourceTaskId(),
-		DomainTaskAttributes:            ToDomainTaskAttributes(t.DomainTaskAttributes),
-		SyncShardStatusTaskAttributes:   ToSyncShardStatusTaskAttributes(t.SyncShardStatusTaskAttributes),
-		SyncActivityTaskAttributes:      ToSyncActivityTaskAttributes(t.SyncActivityTaskAttributes),
-		HistoryTaskV2Attributes:         ToHistoryTaskV2Attributes(t.HistoryTaskV2Attributes),
-		FailoverMarkerAttributes:        ToFailoverMarkerAttributes(t.FailoverMarkerAttributes),
-		CreationTime:                    t.CreationTime,
-		SemaphoreMetadataTaskAttributes: ToSemaphoreMetadataTaskAttributes(t.SemaphoreMetadataTaskAttributes),
+		TaskType:                             ToReplicationTaskType(t.TaskType),
+		SourceTaskID:                         t.GetSourceTaskId(),
+		DomainTaskAttributes:                 ToDomainTaskAttributes(t.DomainTaskAttributes),
+		SyncShardStatusTaskAttributes:        ToSyncShardStatusTaskAttributes(t.SyncShardStatusTaskAttributes),
+		SyncActivityTaskAttributes:           ToSyncActivityTaskAttributes(t.SyncActivityTaskAttributes),
+		HistoryTaskV2Attributes:              ToHistoryTaskV2Attributes(t.HistoryTaskV2Attributes),
+		FailoverMarkerAttributes:             ToFailoverMarkerAttributes(t.FailoverMarkerAttributes),
+		CreationTime:                         t.CreationTime,
+		SemaphoreMetadataTaskAttributes:      ToSemaphoreMetadataTaskAttributes(t.SemaphoreMetadataTaskAttributes),
+		WorkflowPreparingEndedTaskAttributes: ToWorkflowPreparingEndedTaskAttributes(t.WorkflowPreparingEndedTaskAttributes),
 	}
 }
 
@@ -615,6 +643,9 @@ func FromReplicationTaskType(t *types.ReplicationTaskType) *replicator.Replicati
 	case types.ReplicationTaskTypeSemaphoreMetadata:
 		v := replicator.ReplicationTaskTypeSemaphoreMetadata
 		return &v
+	case types.ReplicationTaskTypeWorkflowPreparingEnded:
+		v := replicator.ReplicationTaskTypeWorkflowPreparingEnded
+		return &v
 	}
 	panic("unexpected enum value")
 }
@@ -648,6 +679,9 @@ func ToReplicationTaskType(t *replicator.ReplicationTaskType) *types.Replication
 		return &v
 	case replicator.ReplicationTaskTypeSemaphoreMetadata:
 		v := types.ReplicationTaskTypeSemaphoreMetadata
+		return &v
+	case replicator.ReplicationTaskTypeWorkflowPreparingEnded:
+		v := types.ReplicationTaskTypeWorkflowPreparingEnded
 		return &v
 	}
 	panic("unexpected enum value")
