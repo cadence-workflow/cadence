@@ -80,7 +80,7 @@ func startRetainingChooser(t *testing.T, tr peer.Transport) (*directPeerChooser,
 	t.Helper()
 	timeSource := clock.NewMockedTimeSource()
 	chooser := newDirectChooser("service", tr, testlogger.New(t), metrics.NewNoopMetricsClient(), dynamicproperties.GetBoolPropertyFn(true))
-	chooser.timeSource = timeSource
+	chooser.peers.timeSource = timeSource
 	require.NoError(t, chooser.Start())
 	t.Cleanup(func() { chooser.Stop() })
 	timeSource.BlockUntil(1)
@@ -103,7 +103,7 @@ func TestDirectChooser_KeepsPeerWithCallInFlight(t *testing.T) {
 	_, onFinish := choose(t, chooser, idleAddr)
 	onFinish(nil)
 
-	timeSource.Advance(100 * peerIdleTimeout)
+	timeSource.Advance(100 * defaultPeerIdleTimeout)
 	waitForRelease(t, tr, idleAddr)
 
 	again, onFinish := choose(t, chooser, busyAddr)
@@ -130,17 +130,17 @@ func TestDirectChooser_ReleasesPeerAfterIdleTimeout(t *testing.T) {
 
 	_, onFinish := choose(t, chooser, olderAddr)
 	onFinish(nil)
-	timeSource.Advance(peerSweepInterval)
+	timeSource.Advance(defaultPeerSweepInterval)
 	newer, onFinish := choose(t, chooser, newerAddr)
 	onFinish(nil)
 
-	timeSource.Advance(peerIdleTimeout - peerSweepInterval)
+	timeSource.Advance(defaultPeerIdleTimeout - defaultPeerSweepInterval)
 	waitForRelease(t, tr, olderAddr)
 	kept, onFinish := choose(t, chooser, newerAddr)
 	onFinish(nil)
 	assert.Same(t, newer, kept)
 
-	timeSource.Advance(peerIdleTimeout)
+	timeSource.Advance(defaultPeerIdleTimeout)
 	waitForRelease(t, tr, newerAddr)
 	replaced, onFinish := choose(t, chooser, newerAddr)
 	onFinish(nil)
@@ -157,11 +157,11 @@ func TestDirectChooser_UseResetsIdleTimer(t *testing.T) {
 	reused, onFinish := choose(t, chooser, reusedAddr)
 	onFinish(nil)
 
-	timeSource.Advance(peerIdleTimeout - peerSweepInterval)
+	timeSource.Advance(defaultPeerIdleTimeout - defaultPeerSweepInterval)
 	_, onFinish = choose(t, chooser, reusedAddr)
 	onFinish(nil)
 
-	timeSource.Advance(peerSweepInterval)
+	timeSource.Advance(defaultPeerSweepInterval)
 	waitForRelease(t, tr, unusedAddr)
 	again, onFinish := choose(t, chooser, reusedAddr)
 	onFinish(nil)
@@ -187,7 +187,7 @@ func TestDirectChooser_ReleaseKeepsPeerOfAnotherChooser(t *testing.T) {
 	onFinish(nil)
 	require.Eventually(t, func() bool { return kept.Status().ConnectionStatus == peer.Available }, 5*time.Second, 10*time.Millisecond)
 
-	timeSource.Advance(peerIdleTimeout)
+	timeSource.Advance(defaultPeerIdleTimeout)
 	waitForRelease(t, tr, addr)
 
 	again, onFinish := choose(t, releasing, addr)
