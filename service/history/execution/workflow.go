@@ -181,6 +181,8 @@ func (r *workflowImpl) SuppressBy(
 	//  then use active logic to terminate this workflow
 	// if the workflow to be suppressed has last write version being remote active
 	//  then turn this workflow into a zombie
+	// if the workflow to be suppressed is an import in progress
+	//  then turn this workflow into a zombie, on the local active cluster too
 
 	currentVectorClock, err := r.GetVectorClock()
 	if err != nil {

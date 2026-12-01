@@ -53,14 +53,15 @@ func TestValidateWorkflowStateCloseStatus_WorkflowStatePreparing(t *testing.T) {
 
 	for name, closeStatus := range tests {
 		t.Run(name, func(t *testing.T) {
-			assert.NoError(t, ValidateCreateWorkflowStateCloseStatus(WorkflowStatePreparing, closeStatus))
 			// Valid: an import in progress has any close status
 			assert.NoError(t, ValidateUpdateWorkflowStateCloseStatus(WorkflowStatePreparing, closeStatus, true))
-			// Valid with close status None, invalid with any other close status: a Preparing run that
-			// is not an import
+			// Valid with close status None, invalid with any other close status: the create of any run
+			// (a run is created from its first batch), and the update of a run that is not an import
 			if closeStatus == WorkflowCloseStatusNone {
+				assert.NoError(t, ValidateCreateWorkflowStateCloseStatus(WorkflowStatePreparing, closeStatus))
 				assert.NoError(t, ValidateUpdateWorkflowStateCloseStatus(WorkflowStatePreparing, closeStatus, false))
 			} else {
+				assert.Error(t, ValidateCreateWorkflowStateCloseStatus(WorkflowStatePreparing, closeStatus))
 				assert.Error(t, ValidateUpdateWorkflowStateCloseStatus(WorkflowStatePreparing, closeStatus, false))
 			}
 		})

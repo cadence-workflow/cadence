@@ -292,7 +292,6 @@ func (r *transactionManagerImpl) backfillWorkflowEventsReapply(
 	// workflow already received its signals. A reapply would deliver them again. A current import is
 	// also not running, so the reapply would first reset it into a new run.
 	if targetWorkflow.GetMutableState().GetExecutionInfo().ImportInProgress {
-		r.metricsClient.IncCounter(metrics.HistoryReapplyEventsScope, metrics.EventReapplySkippedCount)
 		if isCurrentWorkflow {
 			return persistence.UpdateWorkflowModeUpdateCurrent, execution.TransactionPolicyPassive, nil
 		}

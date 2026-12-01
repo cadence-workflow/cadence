@@ -60,12 +60,6 @@ func ValidateCreateWorkflowStateCloseStatus(
 		return err
 	}
 
-	// An import writes its imported events, including the close event, while the run is
-	// Preparing, so any close status is valid.
-	if state == WorkflowStatePreparing {
-		return nil
-	}
-
 	// validate workflow state & close status
 	if state == WorkflowStateCompleted || closeStatus != WorkflowCloseStatusNone {
 		return &types.InternalServiceError{
