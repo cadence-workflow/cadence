@@ -501,6 +501,8 @@ func (p *taskProcessorImpl) processTaskOnce(replicationTask *types.ReplicationTa
 			domainID = replicationTask.SyncActivityTaskAttributes.GetDomainID()
 		case types.ReplicationTaskTypeFailoverMarker:
 			domainID = replicationTask.FailoverMarkerAttributes.GetDomainID()
+		case types.ReplicationTaskTypeWorkflowPreparingEnded:
+			domainID = replicationTask.WorkflowPreparingEndedTaskAttributes.GetDomainID()
 		}
 		var domainName string
 		if domainID != "" {
