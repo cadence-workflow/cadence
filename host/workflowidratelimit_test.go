@@ -128,25 +128,16 @@ func (s *WorkflowIDRateLimitIntegrationSuite) TestWorkflowIDSpecificRateLimits()
 		_, err := s.Engine.StartWorkflowExecution(ctx, request)
 		assert.NoError(s.T(), err)
 	}
-
-	// Now we should get a rate limit error (with some fuzziness for time passing)
-	limited := 0
 	for i := 0; i < 5; i++ {
 		_, err := s.Engine.StartWorkflowExecution(ctx, request)
 		var busyErr *types.ServiceBusyError
-		if err != nil {
-			if assert.ErrorAs(s.T(), err, &busyErr) {
-				limited++
-				assert.Equal(s.T(), constants.WorkflowIDRateLimitReason, busyErr.Reason)
-			}
+		if assert.ErrorAs(s.T(), err, &busyErr) {
+			assert.Equal(s.T(), constants.WorkflowIDRateLimitReason, busyErr.Reason)
 		}
 	}
-	// 5 fails occasionally, trying 4.  If needed, reduce to 3 or find a way to
-	// make this test less sensitive to latency, as test-runner hosts vary a lot.
-	assert.GreaterOrEqual(s.T(), limited, 4, "should have encountered some rate-limit errors after the burst was exhausted")
 
-	// After 1 second (200ms at a minimum) we should be able to start more workflows without being limited
-	time.Sleep(1 * time.Second)
+	// After 1 second the bucket has refilled, so we can start more workflows.
+	s.TestClusterConfig.TimeSource.Advance(time.Second)
 	_, err := s.Engine.StartWorkflowExecution(ctx, request)
 	assert.NoError(s.T(), err)
 }
