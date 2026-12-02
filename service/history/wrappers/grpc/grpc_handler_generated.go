@@ -165,6 +165,11 @@ func (g GRPCHandler) ReplicateEventsV2(ctx context.Context, request *historyv1.R
 	return &historyv1.ReplicateEventsV2Response{}, proto.FromError(err)
 }
 
+func (g GRPCHandler) ReplicateWorkflowPreparingEnded(ctx context.Context, request *historyv1.ReplicateWorkflowPreparingEndedRequest) (*historyv1.ReplicateWorkflowPreparingEndedResponse, error) {
+	err := g.h.ReplicateWorkflowPreparingEnded(ctx, proto.ToHistoryReplicateWorkflowPreparingEndedRequest(request))
+	return &historyv1.ReplicateWorkflowPreparingEndedResponse{}, proto.FromError(err)
+}
+
 func (g GRPCHandler) RequestCancelWorkflowExecution(ctx context.Context, request *historyv1.RequestCancelWorkflowExecutionRequest) (*historyv1.RequestCancelWorkflowExecutionResponse, error) {
 	err := g.h.RequestCancelWorkflowExecution(ctx, proto.ToHistoryRequestCancelWorkflowExecutionRequest(request))
 	return &historyv1.RequestCancelWorkflowExecutionResponse{}, proto.FromError(err)

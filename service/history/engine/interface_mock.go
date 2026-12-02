@@ -443,6 +443,20 @@ func (mr *MockEngineMockRecorder) ReplicateEventsV2(ctx, request any) *gomock.Ca
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReplicateEventsV2", reflect.TypeOf((*MockEngine)(nil).ReplicateEventsV2), ctx, request)
 }
 
+// ReplicateWorkflowPreparingEnded mocks base method.
+func (m *MockEngine) ReplicateWorkflowPreparingEnded(ctx context.Context, request *types.ReplicateWorkflowPreparingEndedRequest) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReplicateWorkflowPreparingEnded", ctx, request)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ReplicateWorkflowPreparingEnded indicates an expected call of ReplicateWorkflowPreparingEnded.
+func (mr *MockEngineMockRecorder) ReplicateWorkflowPreparingEnded(ctx, request any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReplicateWorkflowPreparingEnded", reflect.TypeOf((*MockEngine)(nil).ReplicateWorkflowPreparingEnded), ctx, request)
+}
+
 // RequestCancelWorkflowExecution mocks base method.
 func (m *MockEngine) RequestCancelWorkflowExecution(ctx context.Context, request *types.HistoryRequestCancelWorkflowExecutionRequest) error {
 	m.ctrl.T.Helper()

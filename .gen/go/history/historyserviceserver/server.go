@@ -149,6 +149,11 @@ type Interface interface {
 		ReplicateV2Request *history.ReplicateEventsV2Request,
 	) error
 
+	ReplicateWorkflowPreparingEnded(
+		ctx context.Context,
+		ReplicateWorkflowPreparingEndedRequest *history.ReplicateWorkflowPreparingEndedRequest,
+	) error
+
 	RequestCancelWorkflowExecution(
 		ctx context.Context,
 		CancelRequest *history.RequestCancelWorkflowExecutionRequest,
@@ -559,6 +564,18 @@ func New(impl Interface, opts ...thrift.RegisterOption) []transport.Procedure {
 			},
 
 			thrift.Method{
+				Name: "ReplicateWorkflowPreparingEnded",
+				HandlerSpec: thrift.HandlerSpec{
+
+					Type:   transport.Unary,
+					Unary:  thrift.UnaryHandler(h.ReplicateWorkflowPreparingEnded),
+					NoWire: replicateworkflowpreparingended_NoWireHandler{impl},
+				},
+				Signature:    "ReplicateWorkflowPreparingEnded(ReplicateWorkflowPreparingEndedRequest *history.ReplicateWorkflowPreparingEndedRequest)",
+				ThriftModule: history.ThriftModule,
+			},
+
+			thrift.Method{
 				Name: "RequestCancelWorkflowExecution",
 				HandlerSpec: thrift.HandlerSpec{
 
@@ -764,7 +781,7 @@ func New(impl Interface, opts ...thrift.RegisterOption) []transport.Procedure {
 		},
 	}
 
-	procedures := make([]transport.Procedure, 0, 43)
+	procedures := make([]transport.Procedure, 0, 44)
 	procedures = append(procedures, thrift.BuildProcedures(service, opts...)...)
 	return procedures
 }
@@ -1536,6 +1553,36 @@ func (h handler) ReplicateEventsV2(ctx context.Context, body wire.Value) (thrift
 
 	hadError := appErr != nil
 	result, err := history.HistoryService_ReplicateEventsV2_Helper.WrapResponse(appErr)
+
+	var response thrift.Response
+	if err == nil {
+		response.IsApplicationError = hadError
+		response.Body = result
+		if namer, ok := appErr.(yarpcErrorNamer); ok {
+			response.ApplicationErrorName = namer.YARPCErrorName()
+		}
+		if extractor, ok := appErr.(yarpcErrorCoder); ok {
+			response.ApplicationErrorCode = extractor.YARPCErrorCode()
+		}
+		if appErr != nil {
+			response.ApplicationErrorDetails = appErr.Error()
+		}
+	}
+
+	return response, err
+}
+
+func (h handler) ReplicateWorkflowPreparingEnded(ctx context.Context, body wire.Value) (thrift.Response, error) {
+	var args history.HistoryService_ReplicateWorkflowPreparingEnded_Args
+	if err := args.FromWire(body); err != nil {
+		return thrift.Response{}, yarpcerrors.InvalidArgumentErrorf(
+			"could not decode Thrift request for service 'HistoryService' procedure 'ReplicateWorkflowPreparingEnded': %w", err)
+	}
+
+	appErr := h.impl.ReplicateWorkflowPreparingEnded(ctx, args.ReplicateWorkflowPreparingEndedRequest)
+
+	hadError := appErr != nil
+	result, err := history.HistoryService_ReplicateWorkflowPreparingEnded_Helper.WrapResponse(appErr)
 
 	var response thrift.Response
 	if err == nil {
@@ -3009,6 +3056,43 @@ func (h replicateeventsv2_NoWireHandler) HandleNoWire(ctx context.Context, nwc *
 
 	hadError := appErr != nil
 	result, err := history.HistoryService_ReplicateEventsV2_Helper.WrapResponse(appErr)
+	response := thrift.NoWireResponse{ResponseWriter: rw}
+	if err == nil {
+		response.IsApplicationError = hadError
+		response.Body = result
+		if namer, ok := appErr.(yarpcErrorNamer); ok {
+			response.ApplicationErrorName = namer.YARPCErrorName()
+		}
+		if extractor, ok := appErr.(yarpcErrorCoder); ok {
+			response.ApplicationErrorCode = extractor.YARPCErrorCode()
+		}
+		if appErr != nil {
+			response.ApplicationErrorDetails = appErr.Error()
+		}
+	}
+	return response, err
+
+}
+
+type replicateworkflowpreparingended_NoWireHandler struct{ impl Interface }
+
+func (h replicateworkflowpreparingended_NoWireHandler) HandleNoWire(ctx context.Context, nwc *thrift.NoWireCall) (thrift.NoWireResponse, error) {
+	var (
+		args history.HistoryService_ReplicateWorkflowPreparingEnded_Args
+		rw   stream.ResponseWriter
+		err  error
+	)
+
+	rw, err = nwc.RequestReader.ReadRequest(ctx, nwc.EnvelopeType, nwc.Reader, &args)
+	if err != nil {
+		return thrift.NoWireResponse{}, yarpcerrors.InvalidArgumentErrorf(
+			"could not decode (via no wire) Thrift request for service 'HistoryService' procedure 'ReplicateWorkflowPreparingEnded': %w", err)
+	}
+
+	appErr := h.impl.ReplicateWorkflowPreparingEnded(ctx, args.ReplicateWorkflowPreparingEndedRequest)
+
+	hadError := appErr != nil
+	result, err := history.HistoryService_ReplicateWorkflowPreparingEnded_Helper.WrapResponse(appErr)
 	response := thrift.NoWireResponse{ResponseWriter: rw}
 	if err == nil {
 		response.IsApplicationError = hadError

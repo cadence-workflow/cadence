@@ -1322,6 +1322,31 @@ func TestClient_withNoResponse(t *testing.T) {
 			},
 		},
 		{
+			name: "ReplicateWorkflowPreparingEnded",
+			op: func(c Client) error {
+				return c.ReplicateWorkflowPreparingEnded(context.Background(), &types.ReplicateWorkflowPreparingEndedRequest{
+					WorkflowID: "test-workflow",
+				})
+			},
+			mock: func(p *MockPeerResolver, c *MockClient) {
+				p.EXPECT().FromWorkflowID("test-workflow").Return("test-peer", nil).Times(1)
+				c.EXPECT().ReplicateWorkflowPreparingEnded(gomock.Any(), gomock.Any(), []yarpc.CallOption{yarpc.WithShardKey("test-peer")}).
+					Return(nil).Times(1)
+			},
+		},
+		{
+			name: "ReplicateWorkflowPreparingEnded peer resolve failure",
+			op: func(c Client) error {
+				return c.ReplicateWorkflowPreparingEnded(context.Background(), &types.ReplicateWorkflowPreparingEndedRequest{
+					WorkflowID: "test-workflow",
+				})
+			},
+			mock: func(p *MockPeerResolver, c *MockClient) {
+				p.EXPECT().FromWorkflowID("test-workflow").Return("", fmt.Errorf("some error")).Times(1)
+			},
+			wantError: true,
+		},
+		{
 			name: "SyncShardStatus",
 			op: func(c Client) error {
 				return c.SyncShardStatus(context.Background(), &types.SyncShardStatusRequest{
