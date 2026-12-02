@@ -206,7 +206,7 @@ func (db *CDB) SelectSemaphoreOwnershipByOwner(ctx context.Context, domainID, se
 
 // SelectSemaphoreTokenRowsByBucket scans a bucket's token rows, paginated.
 func (db *CDB) SelectSemaphoreTokenRowsByBucket(ctx context.Context, filter *nosqlplugin.SemaphoreOwnershipFilter) ([]*nosqlplugin.SemaphoreOwnershipRow, []byte, error) {
-	query := db.session.Query(templateSelectSemaphoreTokenRowsByBucketQuery,
+	query := db.session.Query(templateSelectSemaphoreRowsByTypeQuery,
 		filter.DomainID, filter.SemaphoreName, filter.Bucket, persistence.SemaphoreRowTypeToken,
 	).WithContext(ctx)
 

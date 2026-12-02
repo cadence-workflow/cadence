@@ -64,9 +64,9 @@ const (
 		`FROM semaphore_tokens ` +
 		`WHERE domain_id = ? AND semaphore_name = ? AND bucket = ? AND type = ? AND token_id = ? AND owner_id = ?`
 
-	// Bucket read: token rows only. A release deletes its owner row, so the owner rows' part of the
-	// partition fills with tombstones; restricting type keeps the read out of that part.
-	templateSelectSemaphoreTokenRowsByBucketQuery = `SELECT ` +
+	// Reads one row type of a bucket. The bucket scan reads token rows only: a release deletes its
+	// owner row, so the owner rows' part of the partition fills with tombstones.
+	templateSelectSemaphoreRowsByTypeQuery = `SELECT ` +
 		`domain_id, semaphore_name, bucket, type, token_id, owner_id, holder, held_token, updated_time ` +
 		`FROM semaphore_tokens ` +
 		`WHERE domain_id = ? AND semaphore_name = ? AND bucket = ? AND type = ?`
