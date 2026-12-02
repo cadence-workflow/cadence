@@ -349,8 +349,7 @@ func (m *semaphoreManagerImpl) readTokenRange(ctx context.Context) (commonsemaph
 	return tokenRange, nil
 }
 
-// buildCache scans the bucket's rows in semaphore_tokens and builds a new cache for tokenRange
-// from them.
+// buildCache scans the bucket's token rows and builds a new cache for tokenRange from them.
 func (m *semaphoreManagerImpl) buildCache(ctx context.Context, tokenRange commonsemaphore.TokenRange) (*bucketCache, error) {
 	rows, err := m.bucketDB.scanTokenRows(ctx)
 	if err != nil {

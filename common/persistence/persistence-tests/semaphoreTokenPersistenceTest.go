@@ -216,7 +216,6 @@ func (s *SemaphoreTokenPersistenceSuite) TestScanSemaphoreBucket() {
 	// scan with a page size of 2, so the three rows take two pages. Expect one token row per grant
 	// and no owner rows.
 	pageSize := 2
-	total := 0
 	byRowType := map[persistence.SemaphoreRowType]int{}
 	var nextPageToken []byte
 	for {
@@ -229,7 +228,6 @@ func (s *SemaphoreTokenPersistenceSuite) TestScanSemaphoreBucket() {
 		})
 		s.NoError(err)
 		s.NotNil(scanResp)
-		total += len(scanResp.Ownerships)
 		for _, ownership := range scanResp.Ownerships {
 			byRowType[ownership.RowType]++
 		}
@@ -238,6 +236,5 @@ func (s *SemaphoreTokenPersistenceSuite) TestScanSemaphoreBucket() {
 		}
 		nextPageToken = scanResp.NextPageToken
 	}
-	s.Equal(numGranted, total)
 	s.Equal(map[persistence.SemaphoreRowType]int{persistence.SemaphoreRowTypeToken: numGranted}, byRowType)
 }

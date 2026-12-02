@@ -453,7 +453,7 @@ func TestSelectSemaphoreTokenRowsByBucket(t *testing.T) {
 		wantErr     bool
 	}{
 		{
-			name:   "a held and a FREE token row: the placeholder owner and FREE holder read back as empty",
+			name:   "a held and a FREE token row: both returned, the FREE one with an empty holder",
 			filter: &nosqlplugin.SemaphoreOwnershipFilter{DomainID: testSemaphoreDomainID, SemaphoreName: testSemaphoreName, Bucket: 0},
 			queryMockFn: func(query *gocql.MockQuery) {
 				query.EXPECT().WithContext(gomock.Any()).Return(query).Times(1)
