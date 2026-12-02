@@ -64,8 +64,7 @@ const (
 		`FROM semaphore_tokens ` +
 		`WHERE domain_id = ? AND semaphore_name = ? AND bucket = ? AND type = ? AND token_id = ? AND owner_id = ?`
 
-	// Reads one row type of a bucket. The bucket scan reads token rows only: a release deletes its
-	// owner row, so the owner rows' part of the partition fills with tombstones.
+	// Reads one row type of a bucket.
 	templateSelectSemaphoreRowsByTypeQuery = `SELECT ` +
 		`domain_id, semaphore_name, bucket, type, token_id, owner_id, holder, held_token, updated_time ` +
 		`FROM semaphore_tokens ` +
