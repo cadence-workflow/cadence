@@ -75,7 +75,11 @@ func (c *clientImpl) AddActivityTask(
 		Name: partition,
 		Kind: originalTaskList.Kind,
 	}
-	peer, err := c.peerResolver.FromTaskList(request.GetDomainUUID(), request.TaskList.GetName())
+	peer, err := c.peerResolver.FromTaskList(TaskListKey{
+		DomainID: request.GetDomainUUID(),
+		Name:     request.TaskList.GetName(),
+		Type:     persistence.TaskListTypeActivity,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +116,11 @@ func (c *clientImpl) AddDecisionTask(
 		Name: partition,
 		Kind: originalTaskList.Kind,
 	}
-	peer, err := c.peerResolver.FromTaskList(request.GetDomainUUID(), request.TaskList.GetName())
+	peer, err := c.peerResolver.FromTaskList(TaskListKey{
+		DomainID: request.GetDomainUUID(),
+		Name:     request.TaskList.GetName(),
+		Type:     persistence.TaskListTypeDecision,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +165,11 @@ func (c *clientImpl) PollForActivityTask(
 		Name: partition,
 		Kind: originalTaskList.Kind,
 	}
-	peer, err := c.peerResolver.FromTaskList(request.GetDomainUUID(), request.PollRequest.TaskList.GetName())
+	peer, err := c.peerResolver.FromTaskList(TaskListKey{
+		DomainID: request.GetDomainUUID(),
+		Name:     request.PollRequest.TaskList.GetName(),
+		Type:     persistence.TaskListTypeActivity,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +218,11 @@ func (c *clientImpl) PollForDecisionTask(
 		Name: partition,
 		Kind: originalTaskList.Kind,
 	}
-	peer, err := c.peerResolver.FromTaskList(request.GetDomainUUID(), request.PollRequest.TaskList.GetName())
+	peer, err := c.peerResolver.FromTaskList(TaskListKey{
+		DomainID: request.GetDomainUUID(),
+		Name:     request.PollRequest.TaskList.GetName(),
+		Type:     persistence.TaskListTypeDecision,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +263,11 @@ func (c *clientImpl) QueryWorkflow(
 		Name: partition,
 		Kind: originalTaskList.Kind,
 	}
-	peer, err := c.peerResolver.FromTaskList(request.GetDomainUUID(), request.TaskList.GetName())
+	peer, err := c.peerResolver.FromTaskList(TaskListKey{
+		DomainID: request.GetDomainUUID(),
+		Name:     request.TaskList.GetName(),
+		Type:     persistence.TaskListTypeDecision,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +290,11 @@ func (c *clientImpl) RespondQueryTaskCompleted(
 	request *types.MatchingRespondQueryTaskCompletedRequest,
 	opts ...yarpc.CallOption,
 ) error {
-	peer, err := c.peerResolver.FromTaskList(request.GetDomainUUID(), request.TaskList.GetName())
+	peer, err := c.peerResolver.FromTaskList(TaskListKey{
+		DomainID: request.GetDomainUUID(),
+		Name:     request.TaskList.GetName(),
+		Type:     persistence.TaskListTypeDecision,
+	})
 	if err != nil {
 		return err
 	}
@@ -286,7 +310,11 @@ func (c *clientImpl) CancelOutstandingPoll(
 	request *types.CancelOutstandingPollRequest,
 	opts ...yarpc.CallOption,
 ) error {
-	peer, err := c.peerResolver.FromTaskList(request.GetDomainUUID(), request.TaskList.GetName())
+	peer, err := c.peerResolver.FromTaskList(TaskListKey{
+		DomainID: request.GetDomainUUID(),
+		Name:     request.TaskList.GetName(),
+		Type:     int(request.GetTaskListType()),
+	})
 	if err != nil {
 		return err
 	}
@@ -302,7 +330,11 @@ func (c *clientImpl) DescribeTaskList(
 	request *types.MatchingDescribeTaskListRequest,
 	opts ...yarpc.CallOption,
 ) (*types.DescribeTaskListResponse, error) {
-	peer, err := c.peerResolver.FromTaskList(request.GetDomainUUID(), request.DescRequest.TaskList.GetName())
+	peer, err := c.peerResolver.FromTaskList(TaskListKey{
+		DomainID: request.GetDomainUUID(),
+		Name:     request.DescRequest.TaskList.GetName(),
+		Type:     persistenceTaskListType(request.DescRequest.GetTaskListType()),
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -318,10 +350,14 @@ func (c *clientImpl) ListTaskListPartitions(
 	request *types.MatchingListTaskListPartitionsRequest,
 	opts ...yarpc.CallOption,
 ) (*types.ListTaskListPartitionsResponse, error) {
-	// The request has no domain ID, only the domain name, so route without one. The receiving host
-	// doesn't need to own the task list: it resolves the domain ID from its domain cache and looks
-	// up each partition's owner through the router, so any matching host returns the same answer.
-	peer, err := c.peerResolver.FromTaskList("", request.TaskList.GetName())
+	// The request has no domain ID or task type, only the domain name, so route without a domain ID and
+	// as a decision task list. The receiving host doesn't need to own the task list: it resolves the
+	// domain ID from its domain cache and looks up each partition's owner through the router, so any
+	// matching host returns the same answer.
+	peer, err := c.peerResolver.FromTaskList(TaskListKey{
+		Name: request.TaskList.GetName(),
+		Type: persistence.TaskListTypeDecision,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -431,7 +467,11 @@ func (c *clientImpl) UpdateTaskListPartitionConfig(
 	request *types.MatchingUpdateTaskListPartitionConfigRequest,
 	opts ...yarpc.CallOption,
 ) (*types.MatchingUpdateTaskListPartitionConfigResponse, error) {
-	peer, err := c.peerResolver.FromTaskList(request.DomainUUID, request.TaskList.GetName())
+	peer, err := c.peerResolver.FromTaskList(TaskListKey{
+		DomainID: request.DomainUUID,
+		Name:     request.TaskList.GetName(),
+		Type:     persistenceTaskListType(request.GetTaskListType()),
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -447,7 +487,11 @@ func (c *clientImpl) RefreshTaskListPartitionConfig(
 	request *types.MatchingRefreshTaskListPartitionConfigRequest,
 	opts ...yarpc.CallOption,
 ) (*types.MatchingRefreshTaskListPartitionConfigResponse, error) {
-	peer, err := c.peerResolver.FromTaskList(request.DomainUUID, request.TaskList.GetName())
+	peer, err := c.peerResolver.FromTaskList(TaskListKey{
+		DomainID: request.DomainUUID,
+		Name:     request.TaskList.GetName(),
+		Type:     persistenceTaskListType(request.GetTaskListType()),
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -456,4 +500,13 @@ func (c *clientImpl) RefreshTaskListPartitionConfig(
 		return nil, err
 	}
 	return resp, nil
+}
+
+// persistenceTaskListType converts an API task list type the way matching does when it loads the task
+// list, so the request routes to the host that owns it.
+func persistenceTaskListType(taskListType types.TaskListType) int {
+	if taskListType == types.TaskListTypeActivity {
+		return persistence.TaskListTypeActivity
+	}
+	return persistence.TaskListTypeDecision
 }

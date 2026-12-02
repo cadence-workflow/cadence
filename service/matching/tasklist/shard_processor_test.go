@@ -130,7 +130,7 @@ func TestShardProcessor_ShardByHashSkipsTaskListsOwnedByHashRing(t *testing.T) {
 		metrics.NewNoopMetricsClient(),
 		dynamicproperties.GetBoolPropertyFn(true),
 		dynamicproperties.GetBoolPropertyFn(true),
-		dynamicproperties.GetBoolPropertyFn(true),
+		dynamicproperties.GetBoolPropertyFn(false),
 		dynamicproperties.GetIntPropertyFn(100),
 		shardCount,
 	)
@@ -151,63 +151,63 @@ func TestShardProcessor_ShardByHashSkipsTaskListsOwnedByHashRing(t *testing.T) {
 	shardProcessor.Stop()
 }
 
-// The registry files a task list under its shard by name and its shard by domain ID and name, so
-// flipping matching.hashDomainIDForShardManager while task lists are loaded moves them
+// The registry files a task list under its shard by domain ID and name and its shard by domain ID, name
+// and task type, so flipping matching.hashTaskTypeForShardManager while task lists are loaded moves them
 // between shard processors without re-registering them.
-func TestShardProcessor_FollowsTaskListsWhenTheDomainFlagFlips(t *testing.T) {
+func TestShardProcessor_FollowsTaskListsWhenTheTaskTypeFlagFlips(t *testing.T) {
 	defer goleak.VerifyNone(t)
 	ctrl := gomock.NewController(t)
 	shardCount := 100
 	reportTTL := time.Second
 	timeSource := clock.NewMockedTimeSource()
 
-	nameShardID := "14" // farm.Fingerprint64([]byte("billing"))%100
+	domainShardID := "8" // farm.Fingerprint64([]byte("domain-b/billing"))%100
 
-	domainBTaskListID := mustNewIdentifier("domain-b", "billing", persistence.TaskListTypeDecision)
-	domainBShardID := "8" // farm.Fingerprint64([]byte("domain-b/billing"))%100
-	require.Equal(t, nameShardID, matching.TaskListNameToShard(domainBTaskListID.GetName(), shardCount))
-	require.Equal(t, domainBShardID, matching.TaskListToShard(domainBTaskListID.GetDomainID(), domainBTaskListID.GetName(), shardCount))
-	domainBTaskListQPS := 2.0
-	domainBTaskList := NewMockManager(ctrl)
-	domainBTaskList.EXPECT().TaskListID().Return(domainBTaskListID).AnyTimes()
-	domainBTaskList.EXPECT().QueriesPerSecond().Return(domainBTaskListQPS).AnyTimes()
+	decisionTaskListID := mustNewIdentifier("domain-b", "billing", persistence.TaskListTypeDecision)
+	decisionShardID := "79" // farm.Fingerprint64([]byte("domain-b/billing/0"))%100
+	require.Equal(t, domainShardID, matching.TaskListToShard(decisionTaskListID.GetDomainID(), decisionTaskListID.GetName(), shardCount))
+	require.Equal(t, decisionShardID, matching.TaskListWithTypeToShard(decisionTaskListID.GetDomainID(), decisionTaskListID.GetName(), decisionTaskListID.GetType(), shardCount))
+	decisionTaskListQPS := 2.0
+	decisionTaskList := NewMockManager(ctrl)
+	decisionTaskList.EXPECT().TaskListID().Return(decisionTaskListID).AnyTimes()
+	decisionTaskList.EXPECT().QueriesPerSecond().Return(decisionTaskListQPS).AnyTimes()
 
-	domainCTaskListID := mustNewIdentifier("domain-c", "billing", persistence.TaskListTypeDecision)
-	require.NotEqual(t, domainBShardID, matching.TaskListToShard(domainCTaskListID.GetDomainID(), domainCTaskListID.GetName(), shardCount))
-	domainCTaskListQPS := 3.0
-	domainCTaskList := NewMockManager(ctrl)
-	domainCTaskList.EXPECT().TaskListID().Return(domainCTaskListID).AnyTimes()
-	domainCTaskList.EXPECT().QueriesPerSecond().Return(domainCTaskListQPS).AnyTimes()
+	activityTaskListID := mustNewIdentifier("domain-b", "billing", persistence.TaskListTypeActivity)
+	require.NotEqual(t, decisionShardID, matching.TaskListWithTypeToShard(activityTaskListID.GetDomainID(), activityTaskListID.GetName(), activityTaskListID.GetType(), shardCount))
+	activityTaskListQPS := 3.0
+	activityTaskList := NewMockManager(ctrl)
+	activityTaskList.EXPECT().TaskListID().Return(activityTaskListID).AnyTimes()
+	activityTaskList.EXPECT().QueriesPerSecond().Return(activityTaskListQPS).AnyTimes()
 
 	registry := NewTaskListRegistry(metrics.NewNoopMetricsClient(), shardCount)
-	registry.Register(*domainBTaskListID, domainBTaskList)
-	registry.Register(*domainCTaskListID, domainCTaskList)
+	registry.Register(*decisionTaskListID, decisionTaskList)
+	registry.Register(*activityTaskListID, activityTaskList)
 
-	hashDomainID := false
+	hashTaskType := false
 	taskListDifferentiator := matching.NewTaskListDifferentiator(
 		metrics.NewNoopMetricsClient(),
 		dynamicproperties.GetBoolPropertyFn(true),
 		dynamicproperties.GetBoolPropertyFn(true),
-		func(...dynamicproperties.FilterOption) bool { return hashDomainID },
+		func(...dynamicproperties.FilterOption) bool { return hashTaskType },
 		dynamicproperties.GetIntPropertyFn(100),
 		shardCount,
 	)
-	nameShardProcessor := mustNewShardProcessorForTest(t, nameShardID, registry, reportTTL, timeSource, taskListDifferentiator)
-	domainBShardProcessor := mustNewShardProcessorForTest(t, domainBShardID, registry, reportTTL, timeSource, taskListDifferentiator)
+	domainShardProcessor := mustNewShardProcessorForTest(t, domainShardID, registry, reportTTL, timeSource, taskListDifferentiator)
+	decisionShardProcessor := mustNewShardProcessorForTest(t, decisionShardID, registry, reportTTL, timeSource, taskListDifferentiator)
 
 	timeSource.Advance(reportTTL + time.Second)
-	assert.Equal(t, domainBTaskListQPS+domainCTaskListQPS, nameShardProcessor.GetShardReport().ShardLoad, "by name alone both task lists should be in the name's shard")
-	assert.Equal(t, 0.0, domainBShardProcessor.GetShardReport().ShardLoad, "no task list should be in domain-b's shard before the flip")
+	assert.Equal(t, decisionTaskListQPS+activityTaskListQPS, domainShardProcessor.GetShardReport().ShardLoad, "without the task type both task lists should be in the shard of the domain and name")
+	assert.Equal(t, 0.0, decisionShardProcessor.GetShardReport().ShardLoad, "no task list should be in the decision task list's shard before the flip")
 
-	hashDomainID = true
+	hashTaskType = true
 
 	timeSource.Advance(reportTTL + time.Second)
-	assert.Equal(t, 0.0, nameShardProcessor.GetShardReport().ShardLoad, "no task list should be left in the name's shard after the flip")
-	assert.Equal(t, domainBTaskListQPS, domainBShardProcessor.GetShardReport().ShardLoad, "only domain-b's task list should be in its shard after the flip")
+	assert.Equal(t, 0.0, domainShardProcessor.GetShardReport().ShardLoad, "no task list should be left in the shard of the domain and name after the flip")
+	assert.Equal(t, decisionTaskListQPS, decisionShardProcessor.GetShardReport().ShardLoad, "only the decision task list should be in its shard after the flip")
 
-	domainBTaskList.EXPECT().Stop()
-	domainBShardProcessor.Stop()
-	nameShardProcessor.Stop()
+	decisionTaskList.EXPECT().Stop()
+	decisionShardProcessor.Stop()
+	domainShardProcessor.Stop()
 }
 
 func mustNewShardProcessorForTest(

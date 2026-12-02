@@ -50,12 +50,13 @@ func TestPeerResolver(t *testing.T) {
 			membership.PortGRPC:     1245,
 		},
 	)
-	domainID := "domain-id-a"
+	taskListA := TaskListKey{DomainID: "domain-id-a", Name: "taskListA"}
+	invalidTaskList := TaskListKey{DomainID: "domain-id-a", Name: "invalid"}
 	taskListRouter := NewMockTaskListRouter(controller)
-	taskListRouter.EXPECT().FromTaskList(domainID, "taskListA").Return(
+	taskListRouter.EXPECT().FromTaskList(taskListA).Return(
 		host1,
 		nil)
-	taskListRouter.EXPECT().FromTaskList(domainID, "invalid").Return(membership.HostInfo{}, assert.AnError)
+	taskListRouter.EXPECT().FromTaskList(invalidTaskList).Return(membership.HostInfo{}, assert.AnError)
 	serviceResolver.EXPECT().LookupByAddress(service.Matching, "invalid address").Return(membership.HostInfo{}, assert.AnError)
 
 	serviceResolver.EXPECT().Members(service.Matching).Return([]membership.HostInfo{
@@ -73,11 +74,11 @@ func TestPeerResolver(t *testing.T) {
 	).AnyTimes()
 	r := NewPeerResolver(serviceResolver, taskListRouter, membership.PortGRPC)
 
-	peer, err := r.FromTaskList(domainID, "taskListA")
+	peer, err := r.FromTaskList(taskListA)
 	assert.NoError(t, err)
 	assert.Equal(t, "tasklistHost:1244", peer)
 
-	_, err = r.FromTaskList(domainID, "invalid")
+	_, err = r.FromTaskList(invalidTaskList)
 	assert.Error(t, err)
 
 	_, err = r.FromHostAddress("invalid address")

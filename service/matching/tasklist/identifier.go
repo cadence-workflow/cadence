@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/uber/cadence/client/matching"
 	"github.com/uber/cadence/common/constants"
 	"github.com/uber/cadence/common/persistence"
 )
@@ -159,6 +160,15 @@ func (tid *Identifier) GetDomainID() string {
 // GetType returns the task type of the task list
 func (tid *Identifier) GetType() int {
 	return tid.taskType
+}
+
+// TaskListKey returns the key that decides the task list's shard and owner.
+func (tid *Identifier) TaskListKey() matching.TaskListKey {
+	return matching.TaskListKey{
+		DomainID: tid.domainID,
+		Name:     tid.name,
+		Type:     tid.taskType,
+	}
 }
 
 func (tid *Identifier) String() string {

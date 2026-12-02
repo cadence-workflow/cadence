@@ -9,6 +9,7 @@ import (
 
 	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
 	"github.com/uber/cadence/common/metrics"
+	"github.com/uber/cadence/common/persistence"
 )
 
 const (
@@ -159,12 +160,13 @@ func TestTaskListDifferentiator_TaskListShard_Onboarded(t *testing.T) {
 				metrics.NewNoopMetricsClient(),
 				dynamicproperties.GetBoolPropertyFn(tt.excludeShortLivedTaskLists),
 				dynamicproperties.GetBoolPropertyFn(tt.shardTaskListsByHash),
-				dynamicproperties.GetBoolPropertyFn(true),
+				dynamicproperties.GetBoolPropertyFn(false),
 				dynamicproperties.GetIntPropertyFn(tt.percentageOnboarded),
 				shardCount,
 			)
 
-			_, onboardedToShardDistributor := differentiator.TaskListShard(tt.domainID, tt.taskListName).ShardID()
+			taskList := TaskListKey{DomainID: tt.domainID, Name: tt.taskListName}
+			_, onboardedToShardDistributor := differentiator.TaskListShard(taskList).ShardID()
 			assert.Equal(t, tt.wantOnboarded, onboardedToShardDistributor)
 		})
 	}
@@ -224,8 +226,9 @@ func TestTaskListDifferentiator_TaskListShard_ID(t *testing.T) {
 		name                 string
 		domainID             string
 		taskListName         string
+		taskType             int
 		shardTaskListsByHash bool
-		hashDomainID         bool
+		hashTaskType         bool
 		percentageOnboarded  int
 		wantShardID          string
 		wantOnboarded        bool
@@ -249,11 +252,32 @@ func TestTaskListDifferentiator_TaskListShard_ID(t *testing.T) {
 			wantOnboarded:        true,
 		},
 		{
+			name:                 "shard by task list name ignores the task type flag",
+			domainID:             testDomainID,
+			taskListName:         "orders",
+			taskType:             persistence.TaskListTypeActivity,
+			shardTaskListsByHash: false,
+			hashTaskType:         true,
+			percentageOnboarded:  100,
+			wantShardID:          "orders",
+			wantOnboarded:        true,
+		},
+		{
 			name:                 "shard by hash",
 			domainID:             testDomainID,
 			taskListName:         "orders", // farm.Fingerprint64([]byte(testDomainID+"/orders"))%1000 = 127
+			taskType:             persistence.TaskListTypeDecision,
 			shardTaskListsByHash: true,
-			hashDomainID:         true,
+			percentageOnboarded:  100,
+			wantShardID:          "127",
+			wantOnboarded:        true,
+		},
+		{
+			name:                 "shard by hash puts the activity task list of a name in the same shard",
+			domainID:             testDomainID,
+			taskListName:         "orders", // farm.Fingerprint64([]byte(testDomainID+"/orders"))%1000 = 127
+			taskType:             persistence.TaskListTypeActivity,
+			shardTaskListsByHash: true,
 			percentageOnboarded:  100,
 			wantShardID:          "127",
 			wantOnboarded:        true,
@@ -263,27 +287,8 @@ func TestTaskListDifferentiator_TaskListShard_ID(t *testing.T) {
 			domainID:             testOtherDomainID,
 			taskListName:         "orders", // farm.Fingerprint64([]byte(testOtherDomainID+"/orders"))%1000 = 208
 			shardTaskListsByHash: true,
-			hashDomainID:         true,
 			percentageOnboarded:  100,
 			wantShardID:          "208",
-			wantOnboarded:        true,
-		},
-		{
-			name:                 "shard by hash of the name alone",
-			domainID:             testDomainID,
-			taskListName:         "orders", // farm.Fingerprint64([]byte("orders"))%1000 = 639
-			shardTaskListsByHash: true,
-			percentageOnboarded:  100,
-			wantShardID:          "639",
-			wantOnboarded:        true,
-		},
-		{
-			name:                 "shard by hash of the name alone puts the same name in another domain in the same shard",
-			domainID:             testOtherDomainID,
-			taskListName:         "orders", // farm.Fingerprint64([]byte("orders"))%1000 = 639
-			shardTaskListsByHash: true,
-			percentageOnboarded:  100,
-			wantShardID:          "639",
 			wantOnboarded:        true,
 		},
 		{
@@ -291,9 +296,30 @@ func TestTaskListDifferentiator_TaskListShard_ID(t *testing.T) {
 			domainID:             "",
 			taskListName:         "orders", // farm.Fingerprint64([]byte("/orders"))%1000 = 469
 			shardTaskListsByHash: true,
-			hashDomainID:         true,
 			percentageOnboarded:  100,
 			wantShardID:          "469",
+			wantOnboarded:        true,
+		},
+		{
+			name:                 "shard by hash with the task type",
+			domainID:             testDomainID,
+			taskListName:         "orders", // farm.Fingerprint64([]byte(testDomainID+"/orders/0"))%1000 = 453
+			taskType:             persistence.TaskListTypeDecision,
+			shardTaskListsByHash: true,
+			hashTaskType:         true,
+			percentageOnboarded:  100,
+			wantShardID:          "453",
+			wantOnboarded:        true,
+		},
+		{
+			name:                 "shard by hash with the task type puts the activity task list of a name in another shard",
+			domainID:             testDomainID,
+			taskListName:         "orders", // farm.Fingerprint64([]byte(testDomainID+"/orders/1"))%1000 = 160
+			taskType:             persistence.TaskListTypeActivity,
+			shardTaskListsByHash: true,
+			hashTaskType:         true,
+			percentageOnboarded:  100,
+			wantShardID:          "160",
 			wantOnboarded:        true,
 		},
 		{
@@ -310,7 +336,6 @@ func TestTaskListDifferentiator_TaskListShard_ID(t *testing.T) {
 			domainID:             testDomainID,
 			taskListName:         "orders",
 			shardTaskListsByHash: true,
-			hashDomainID:         true,
 			percentageOnboarded:  0,
 			wantShardID:          "",
 			wantOnboarded:        false,
@@ -329,7 +354,6 @@ func TestTaskListDifferentiator_TaskListShard_ID(t *testing.T) {
 			domainID:             testDomainID,
 			taskListName:         "orders",
 			shardTaskListsByHash: true,
-			hashDomainID:         true,
 			percentageOnboarded:  -1,
 			wantShardID:          "",
 			wantOnboarded:        false,
@@ -341,12 +365,13 @@ func TestTaskListDifferentiator_TaskListShard_ID(t *testing.T) {
 				metrics.NewNoopMetricsClient(),
 				dynamicproperties.GetBoolPropertyFn(false),
 				dynamicproperties.GetBoolPropertyFn(tt.shardTaskListsByHash),
-				dynamicproperties.GetBoolPropertyFn(tt.hashDomainID),
+				dynamicproperties.GetBoolPropertyFn(tt.hashTaskType),
 				dynamicproperties.GetIntPropertyFn(tt.percentageOnboarded),
 				shardCount,
 			)
 
-			shardID, onboardedToShardDistributor := differentiator.TaskListShard(tt.domainID, tt.taskListName).ShardID()
+			taskList := TaskListKey{DomainID: tt.domainID, Name: tt.taskListName, Type: tt.taskType}
+			shardID, onboardedToShardDistributor := differentiator.TaskListShard(taskList).ShardID()
 			assert.Equal(t, tt.wantShardID, shardID)
 			assert.Equal(t, tt.wantOnboarded, onboardedToShardDistributor)
 		})
@@ -355,35 +380,35 @@ func TestTaskListDifferentiator_TaskListShard_ID(t *testing.T) {
 
 func TestTaskListDifferentiator_ReadsDynamicConfigOnEveryCall(t *testing.T) {
 	shardCount := 1000
-	taskListName := "orders"
-	nameShardID := "639"   // farm.Fingerprint64([]byte("orders"))%1000 = 639
+	taskList := TaskListKey{DomainID: testDomainID, Name: "orders", Type: persistence.TaskListTypeActivity}
 	domainShardID := "127" // farm.Fingerprint64([]byte(testDomainID+"/orders"))%1000 = 127
+	typeShardID := "160"   // farm.Fingerprint64([]byte(testDomainID+"/orders/1"))%1000 = 160
 
 	shardTaskListsByHash := false
-	hashDomainID := false
+	hashTaskType := false
 	percentageOnboarded := 0
 
 	differentiator := NewTaskListDifferentiator(
 		metrics.NewNoopMetricsClient(),
 		dynamicproperties.GetBoolPropertyFn(false),
 		func(...dynamicproperties.FilterOption) bool { return shardTaskListsByHash },
-		func(...dynamicproperties.FilterOption) bool { return hashDomainID },
+		func(...dynamicproperties.FilterOption) bool { return hashTaskType },
 		func(...dynamicproperties.FilterOption) int { return percentageOnboarded },
 		shardCount,
 	)
 
 	assert.False(t, differentiator.ShardsByHash())
-	assert.Equal(t, TaskListShard{id: "", onboardedToShardDistributor: false}, differentiator.TaskListShard(testDomainID, taskListName))
+	assert.Equal(t, TaskListShard{id: "", onboardedToShardDistributor: false}, differentiator.TaskListShard(taskList))
 
 	shardTaskListsByHash = true
 	percentageOnboarded = 100
 
 	assert.True(t, differentiator.ShardsByHash())
-	assert.Equal(t, TaskListShard{id: nameShardID, onboardedToShardDistributor: true}, differentiator.TaskListShard(testDomainID, taskListName))
+	assert.Equal(t, TaskListShard{id: domainShardID, onboardedToShardDistributor: true}, differentiator.TaskListShard(taskList))
 
-	hashDomainID = true
+	hashTaskType = true
 
-	assert.Equal(t, TaskListShard{id: domainShardID, onboardedToShardDistributor: true}, differentiator.TaskListShard(testDomainID, taskListName))
+	assert.Equal(t, TaskListShard{id: typeShardID, onboardedToShardDistributor: true}, differentiator.TaskListShard(taskList))
 }
 
 func TestTaskListDifferentiator_ShardDistributorEnabled(t *testing.T) {
@@ -404,7 +429,7 @@ func TestTaskListDifferentiator_ShardDistributorEnabled(t *testing.T) {
 				metricsClient,
 				dynamicproperties.GetBoolPropertyFn(false),
 				dynamicproperties.GetBoolPropertyFn(true),
-				dynamicproperties.GetBoolPropertyFn(true),
+				dynamicproperties.GetBoolPropertyFn(false),
 				dynamicproperties.GetIntPropertyFn(tt.percentageOnboarded),
 				1000,
 			)

@@ -108,10 +108,9 @@ func (sp *shardProcessorImpl) SetShardStatus(status smtypes.ShardStatus) {
 func (sp *shardProcessorImpl) getShardLoad() float64 {
 	var load float64
 
-	// We assign a shard based on the task list name, plus the domain ID when task lists are sharded by hash,
-	// so task lists of different task type (decisions/activities) or of different kind (normal, sticky, ephemeral)
-	// will be assigned all to the same matching instance (executor)
-	// we need to sum the rps for each of the tasklist to calculate the load.
+	// A shard can hold several task lists: every task list that hashes to it when task lists are sharded by
+	// hash, and otherwise every task list with the shard's name, whatever its domain or task type. So we sum
+	// the rps of each task list to calculate the load.
 	for _, tlMgr := range sp.ownedManagers() {
 		qps := tlMgr.QueriesPerSecond()
 		load = load + qps
@@ -139,8 +138,7 @@ func (sp *shardProcessorImpl) ownedManagers() []Manager {
 // ring owns, such as short-lived ones, and for task lists the registry also files under this shard but
 // that currently hash to another one.
 func (sp *shardProcessorImpl) ownsTaskList(tlMgr Manager) bool {
-	id := tlMgr.TaskListID()
-	shard := sp.taskListDifferentiator.TaskListShard(id.GetDomainID(), id.GetName())
+	shard := sp.taskListDifferentiator.TaskListShard(tlMgr.TaskListID().TaskListKey())
 	shardID, onboardedToShardDistributor := shard.ShardID()
 	return onboardedToShardDistributor && shardID == sp.shardID
 }

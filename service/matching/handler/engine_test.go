@@ -283,14 +283,14 @@ func TestListTaskListPartitions(t *testing.T) {
 			mockSetup: func(mockDomainCache *cache.MockDomainCache, mockRouter *matching.MockTaskListRouter) {
 				// activity tasklist
 				mockDomainCache.EXPECT().GetDomainID("test-domain").Return("test-domain-id", nil)
-				mockRouter.EXPECT().FromTaskList("test-domain-id", "test-tasklist").Return(membership.NewHostInfo("addr2"), nil)
-				mockRouter.EXPECT().FromTaskList("test-domain-id", "/__cadence_sys/test-tasklist/1").Return(membership.HostInfo{}, errors.New("some error"))
-				mockRouter.EXPECT().FromTaskList("test-domain-id", "/__cadence_sys/test-tasklist/2").Return(membership.NewHostInfo("addr3"), nil)
+				mockRouter.EXPECT().FromTaskList(matching.TaskListKey{DomainID: "test-domain-id", Name: "test-tasklist", Type: persistence.TaskListTypeActivity}).Return(membership.NewHostInfo("addr2"), nil)
+				mockRouter.EXPECT().FromTaskList(matching.TaskListKey{DomainID: "test-domain-id", Name: "/__cadence_sys/test-tasklist/1", Type: persistence.TaskListTypeActivity}).Return(membership.HostInfo{}, errors.New("some error"))
+				mockRouter.EXPECT().FromTaskList(matching.TaskListKey{DomainID: "test-domain-id", Name: "/__cadence_sys/test-tasklist/2", Type: persistence.TaskListTypeActivity}).Return(membership.NewHostInfo("addr3"), nil)
 				// decision tasklist
 				mockDomainCache.EXPECT().GetDomainID("test-domain").Return("test-domain-id", nil)
-				mockRouter.EXPECT().FromTaskList("test-domain-id", "test-tasklist").Return(membership.NewHostInfo("addr0"), nil)
-				mockRouter.EXPECT().FromTaskList("test-domain-id", "/__cadence_sys/test-tasklist/1").Return(membership.HostInfo{}, errors.New("some error"))
-				mockRouter.EXPECT().FromTaskList("test-domain-id", "/__cadence_sys/test-tasklist/2").Return(membership.NewHostInfo("addr1"), nil)
+				mockRouter.EXPECT().FromTaskList(matching.TaskListKey{DomainID: "test-domain-id", Name: "test-tasklist", Type: persistence.TaskListTypeDecision}).Return(membership.NewHostInfo("addr0"), nil)
+				mockRouter.EXPECT().FromTaskList(matching.TaskListKey{DomainID: "test-domain-id", Name: "/__cadence_sys/test-tasklist/1", Type: persistence.TaskListTypeDecision}).Return(membership.HostInfo{}, errors.New("some error"))
+				mockRouter.EXPECT().FromTaskList(matching.TaskListKey{DomainID: "test-domain-id", Name: "/__cadence_sys/test-tasklist/2", Type: persistence.TaskListTypeDecision}).Return(membership.NewHostInfo("addr1"), nil)
 			},
 			wantErr: false,
 			want: &types.ListTaskListPartitionsResponse{
@@ -439,7 +439,7 @@ func TestErrIfShardOwnershipLost(t *testing.T) {
 	// checkOwnership computes the task list's shard the way getOrCreateTaskListManager does, then
 	// checks ownership with it.
 	checkOwnership := func(engine *matchingEngineImpl, taskListID *tasklist.Identifier) error {
-		shard := engine.taskListDifferentiator.TaskListShard(taskListID.GetDomainID(), taskListID.GetName())
+		shard := engine.taskListDifferentiator.TaskListShard(taskListID.TaskListKey())
 		return engine.errIfShardOwnershipLost(context.Background(), taskListID, shard)
 	}
 
@@ -2491,7 +2491,7 @@ func newTestTaskListDifferentiator(excludeShortLivedTaskLists, shardTaskListsByH
 		metrics.NewNoopMetricsClient(),
 		dynamicproperties.GetBoolPropertyFn(excludeShortLivedTaskLists),
 		dynamicproperties.GetBoolPropertyFn(shardTaskListsByHash),
-		dynamicproperties.GetBoolPropertyFn(true),
+		dynamicproperties.GetBoolPropertyFn(false),
 		dynamicproperties.GetIntPropertyFn(100),
 		commonConfig.DefaultNumMatchingShards,
 	)

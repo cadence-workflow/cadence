@@ -322,7 +322,7 @@ func (e *matchingEngineImpl) getOrCreateTaskListManager(ctx context.Context, tas
 	// The first check is an optimization so almost all requests will have a task list manager
 	// and return avoiding the write lock
 	result, ok := e.taskListRegistry.ManagerByTaskListIdentifier(*taskList)
-	shard := e.taskListDifferentiator.TaskListShard(taskList.GetDomainID(), taskList.GetName())
+	shard := e.taskListDifferentiator.TaskListShard(taskList.TaskListKey())
 	shardID, onboardedToShardDistributor := shard.ShardID()
 
 	// Task lists excluded from the ShardDistributor (short-lived task lists with UUIDs) bypass
@@ -1292,7 +1292,12 @@ func (e *matchingEngineImpl) listTaskListPartitions(
 
 	var partitionHostInfo []*types.TaskListPartitionMetadata
 	for _, partition := range partitions {
-		host, _ := e.getHostInfo(domainID, partition)
+		taskList := matching.TaskListKey{
+			DomainID: domainID,
+			Name:     partition,
+			Type:     taskListType,
+		}
+		host, _ := e.getHostInfo(taskList)
 		partitionHostInfo = append(partitionHostInfo,
 			&types.TaskListPartitionMetadata{
 				Key:           partition,
@@ -1413,8 +1418,8 @@ func (e *matchingEngineImpl) RefreshTaskListPartitionConfig(
 	return &types.MatchingRefreshTaskListPartitionConfigResponse{}, nil
 }
 
-func (e *matchingEngineImpl) getHostInfo(domainID, partitionKey string) (string, error) {
-	host, err := e.taskListRouter.FromTaskList(domainID, partitionKey)
+func (e *matchingEngineImpl) getHostInfo(taskList matching.TaskListKey) (string, error) {
+	host, err := e.taskListRouter.FromTaskList(taskList)
 	if err != nil {
 		return "", err
 	}

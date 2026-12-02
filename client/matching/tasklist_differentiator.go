@@ -15,12 +15,20 @@ const uuidRegex = `[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 
 var uuidRegexp = regexp.MustCompile(uuidRegex)
 
+// TaskListKey identifies the task list a request is for, which decides its shard and owner.
+type TaskListKey struct {
+	DomainID string
+	Name     string
+	// Type is persistence.TaskListTypeDecision or persistence.TaskListTypeActivity.
+	Type int
+}
+
 // TaskListDifferentiator decides which shard holds a task list and whether the shard distributor
 // manages it.
 type TaskListDifferentiator struct {
 	excludeShortLivedTaskLists dynamicproperties.BoolPropertyFn
 	shardTaskListsByHash       dynamicproperties.BoolPropertyFn
-	hashDomainID               dynamicproperties.BoolPropertyFn
+	hashTaskType               dynamicproperties.BoolPropertyFn
 	percentageOnboarded        shardmanager.PercentageOnboarded
 	shardCount                 int
 }
@@ -29,14 +37,14 @@ func NewTaskListDifferentiator(
 	metricsClient metrics.Client,
 	excludeShortLivedTaskLists dynamicproperties.BoolPropertyFn,
 	shardTaskListsByHash dynamicproperties.BoolPropertyFn,
-	hashDomainID dynamicproperties.BoolPropertyFn,
+	hashTaskType dynamicproperties.BoolPropertyFn,
 	percentageOnboarded dynamicproperties.IntPropertyFn,
 	shardCount int,
 ) *TaskListDifferentiator {
 	return &TaskListDifferentiator{
 		excludeShortLivedTaskLists: excludeShortLivedTaskLists,
 		shardTaskListsByHash:       shardTaskListsByHash,
-		hashDomainID:               hashDomainID,
+		hashTaskType:               hashTaskType,
 		percentageOnboarded:        shardmanager.NewPercentageOnboarded(metricsClient, metrics.ShardManagerOnboardingScope, percentageOnboarded, shardCount),
 		shardCount:                 shardCount,
 	}
@@ -58,17 +66,17 @@ func (s TaskListShard) ShardID() (id string, onboardedToShardDistributor bool) {
 // TaskListShard returns the shard that holds the task list and whether the shard distributor
 // manages it. It reads the dynamic config once, so the two always agree. Callers that make several
 // decisions about one task list should compute it once and pass it on.
-func (d *TaskListDifferentiator) TaskListShard(domainID, taskListName string) TaskListShard {
+func (d *TaskListDifferentiator) TaskListShard(key TaskListKey) TaskListShard {
 	// This regex checks if the task list name has a UUID, if it does we
 	// consider it a short lived tasklist that will not be managed by the shard distributor.
-	excludedAsShortLived := d.excludeShortLivedTaskLists() && uuidRegexp.MatchString(taskListName)
+	excludedAsShortLived := d.excludeShortLivedTaskLists() && uuidRegexp.MatchString(key.Name)
 
 	if d.shardTaskListsByHash() {
 		var shardIndex uint64
-		if d.hashDomainID() {
-			shardIndex = taskListShardIndex(domainID, taskListName, d.shardCount)
+		if d.hashTaskType() {
+			shardIndex = taskListWithTypeShardIndex(key.DomainID, key.Name, key.Type, d.shardCount)
 		} else {
-			shardIndex = taskListNameShardIndex(taskListName, d.shardCount)
+			shardIndex = taskListShardIndex(key.DomainID, key.Name, d.shardCount)
 		}
 		// Onboard the first percentageOnboarded percent of shards, so every task list in a shard
 		// gets the same decision.
@@ -78,11 +86,11 @@ func (d *TaskListDifferentiator) TaskListShard(domainID, taskListName string) Ta
 		return TaskListShard{id: formatShardID(shardIndex), onboardedToShardDistributor: true}
 	}
 
-	hash := farm.Fingerprint64([]byte(taskListName))
+	hash := farm.Fingerprint64([]byte(key.Name))
 	if excludedAsShortLived || !isbelowPercentage(hash, d.percentageOnboarded.Current()) {
 		return TaskListShard{id: "", onboardedToShardDistributor: false}
 	}
-	return TaskListShard{id: taskListName, onboardedToShardDistributor: true}
+	return TaskListShard{id: key.Name, onboardedToShardDistributor: true}
 }
 
 // ShardDistributorEnabled reports whether the onboarding percentage is above 0. Matching hosts
@@ -101,16 +109,17 @@ func (d *TaskListDifferentiator) ShardCount() int {
 	return d.shardCount
 }
 
-// TaskListToShard returns which of shardCount shards a task list hashes to by domain ID and name.
+// TaskListToShard returns which of shardCount shards a task list hashes to by domain ID and name, which
+// is its shard while matching.hashTaskTypeForShardManager is disabled.
 func TaskListToShard(domainID, taskListName string, shardCount int) string {
 	shardIndex := taskListShardIndex(domainID, taskListName, shardCount)
 	return formatShardID(shardIndex)
 }
 
-// TaskListNameToShard returns which of shardCount shards a task list hashes to by name alone, which
-// is its shard while matching.hashDomainIDForShardManager is disabled.
-func TaskListNameToShard(taskListName string, shardCount int) string {
-	shardIndex := taskListNameShardIndex(taskListName, shardCount)
+// TaskListWithTypeToShard returns which of shardCount shards a task list hashes to by domain ID, name
+// and task type, which is its shard while matching.hashTaskTypeForShardManager is enabled.
+func TaskListWithTypeToShard(domainID, taskListName string, taskType int, shardCount int) string {
+	shardIndex := taskListWithTypeShardIndex(domainID, taskListName, taskType, shardCount)
 	return formatShardID(shardIndex)
 }
 
@@ -120,9 +129,10 @@ func taskListShardIndex(domainID, taskListName string, shardCount int) uint64 {
 	return hash % uint64(shardCount)
 }
 
-// taskListNameShardIndex puts every task list with the same name in the same shard, whatever its domain.
-func taskListNameShardIndex(taskListName string, shardCount int) uint64 {
-	hash := farm.Fingerprint64([]byte(taskListName))
+// taskListWithTypeShardIndex also hashes the task type, so the decision and activity task lists of a
+// name spread over the shards.
+func taskListWithTypeShardIndex(domainID, taskListName string, taskType int, shardCount int) uint64 {
+	hash := farm.Fingerprint64([]byte(domainID + "/" + taskListName + "/" + strconv.Itoa(taskType)))
 	return hash % uint64(shardCount)
 }
 
