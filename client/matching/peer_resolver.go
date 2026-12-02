@@ -33,7 +33,7 @@ import (
 //go:generate mockgen -package $GOPACKAGE -source $GOFILE -destination peer_resolver_mock.go -package matching github.com/uber/cadence/client/matching PeerResolver
 
 type PeerResolver interface {
-	FromTaskList(key TaskListKey) (string, error)
+	FromTaskList(taskListKey TaskListKey) (string, error)
 	FromSemaphoreBucket(domainID, semaphoreName string, bucket int) (string, error)
 	GetAllPeers() ([]string, error)
 	FromHostAddress(hostAddress string) (string, error)
@@ -57,8 +57,8 @@ func NewPeerResolver(membership membership.Resolver, taskListRouter TaskListRout
 // FromTaskList resolves the matching peer responsible for the given task list.
 // It uses the task list router to lookup which instance currently owns the given task list.
 // FromHostAddress is used for further resolving.
-func (pr peerResolver) FromTaskList(key TaskListKey) (string, error) {
-	host, err := pr.taskListRouter.FromTaskList(key)
+func (pr peerResolver) FromTaskList(taskListKey TaskListKey) (string, error) {
+	host, err := pr.taskListRouter.FromTaskList(taskListKey)
 	if err != nil {
 		return "", common.ToServiceTransientError(err)
 	}

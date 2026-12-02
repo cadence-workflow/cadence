@@ -66,17 +66,17 @@ func (s TaskListShard) ShardID() (id string, onboardedToShardDistributor bool) {
 // TaskListShard returns the shard that holds the task list and whether the shard distributor
 // manages it. It reads the dynamic config once, so the two always agree. Callers that make several
 // decisions about one task list should compute it once and pass it on.
-func (d *TaskListDifferentiator) TaskListShard(key TaskListKey) TaskListShard {
+func (d *TaskListDifferentiator) TaskListShard(taskListKey TaskListKey) TaskListShard {
 	// This regex checks if the task list name has a UUID, if it does we
 	// consider it a short lived tasklist that will not be managed by the shard distributor.
-	excludedAsShortLived := d.excludeShortLivedTaskLists() && uuidRegexp.MatchString(key.Name)
+	excludedAsShortLived := d.excludeShortLivedTaskLists() && uuidRegexp.MatchString(taskListKey.Name)
 
 	if d.shardTaskListsByHash() {
 		var shardIndex uint64
 		if d.hashTaskType() {
-			shardIndex = taskListWithTypeShardIndex(key.DomainID, key.Name, key.Type, d.shardCount)
+			shardIndex = taskListWithTypeShardIndex(taskListKey.DomainID, taskListKey.Name, taskListKey.Type, d.shardCount)
 		} else {
-			shardIndex = taskListShardIndex(key.DomainID, key.Name, d.shardCount)
+			shardIndex = taskListShardIndex(taskListKey.DomainID, taskListKey.Name, d.shardCount)
 		}
 		// Onboard the first percentageOnboarded percent of shards, so every task list in a shard
 		// gets the same decision.
@@ -86,11 +86,11 @@ func (d *TaskListDifferentiator) TaskListShard(key TaskListKey) TaskListShard {
 		return TaskListShard{id: formatShardID(shardIndex), onboardedToShardDistributor: true}
 	}
 
-	hash := farm.Fingerprint64([]byte(key.Name))
+	hash := farm.Fingerprint64([]byte(taskListKey.Name))
 	if excludedAsShortLived || !isbelowPercentage(hash, d.percentageOnboarded.Current()) {
 		return TaskListShard{id: "", onboardedToShardDistributor: false}
 	}
-	return TaskListShard{id: key.Name, onboardedToShardDistributor: true}
+	return TaskListShard{id: taskListKey.Name, onboardedToShardDistributor: true}
 }
 
 // ShardDistributorEnabled reports whether the onboarding percentage is above 0. Matching hosts

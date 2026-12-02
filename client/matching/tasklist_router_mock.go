@@ -42,16 +42,16 @@ func (m *MockTaskListRouter) EXPECT() *MockTaskListRouterMockRecorder {
 }
 
 // FromTaskList mocks base method.
-func (m *MockTaskListRouter) FromTaskList(key TaskListKey) (membership.HostInfo, error) {
+func (m *MockTaskListRouter) FromTaskList(taskListKey TaskListKey) (membership.HostInfo, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "FromTaskList", key)
+	ret := m.ctrl.Call(m, "FromTaskList", taskListKey)
 	ret0, _ := ret[0].(membership.HostInfo)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // FromTaskList indicates an expected call of FromTaskList.
-func (mr *MockTaskListRouterMockRecorder) FromTaskList(key any) *gomock.Call {
+func (mr *MockTaskListRouterMockRecorder) FromTaskList(taskListKey any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FromTaskList", reflect.TypeOf((*MockTaskListRouter)(nil).FromTaskList), key)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FromTaskList", reflect.TypeOf((*MockTaskListRouter)(nil).FromTaskList), taskListKey)
 }
