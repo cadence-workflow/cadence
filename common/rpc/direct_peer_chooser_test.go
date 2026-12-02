@@ -54,7 +54,6 @@ func choose(t *testing.T, chooser *directPeerChooser, addr string) (peer.Peer, f
 
 func TestDirectChooser_MembershipChangeKeepsPeers(t *testing.T) {
 	tr := newReleaseRecorder(t)
-	defer tr.Stop()
 	chooser := startRetainingChooser(t, tr)
 
 	_, onFinish := choose(t, chooser, busyAddr)
@@ -65,9 +64,8 @@ func TestDirectChooser_MembershipChangeKeepsPeers(t *testing.T) {
 }
 
 func TestDirectChooser_StopKeepsPeersAndStopsSweeper(t *testing.T) {
-	defer verifyNoGoroutineLeaks(t)
+	t.Cleanup(func() { verifyNoGoroutineLeaks(t) })
 	tr := newReleaseRecorder(t)
-	defer tr.Stop()
 	chooser := startRetainingChooser(t, tr)
 
 	_, onFinish := choose(t, chooser, idleAddr)

@@ -32,6 +32,7 @@ import (
 	"go.uber.org/yarpc/yarpcerrors"
 
 	"github.com/uber/cadence/common"
+	"github.com/uber/cadence/common/clock"
 	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
 	"github.com/uber/cadence/common/log"
 	"github.com/uber/cadence/common/log/tag"
@@ -49,7 +50,7 @@ type directPeerChooser struct {
 	legacyChooserMu      sync.RWMutex
 	legacyChooser        peer.Chooser
 	legacyChooserErr     error
-	peers                *peerCache
+	cache                *peerCache
 }
 
 func newDirectChooser(
@@ -65,7 +66,7 @@ func newDirectChooser(
 		t:                    t,
 		enableConnRetainMode: enableConnRetainMode,
 	}
-	dpc.peers = newPeerCache(t, dpc.logger, dpc.scope)
+	dpc.cache = newPeerCache(t, dpc.logger, dpc.scope, clock.NewRealTimeSource())
 
 	if dpc.enableConnRetainMode == nil {
 		dpc.enableConnRetainMode = func(opts ...dynamicproperties.FilterOption) bool { return false }
@@ -88,7 +89,7 @@ func (g *directPeerChooser) Start() (err error) {
 		g.logger.Info("direct peer chooser started")
 	}()
 
-	g.peers.startSweeper()
+	g.cache.Start()
 
 	if !g.enableConnRetainMode() {
 		c, ok := g.getLegacyChooser()
@@ -114,7 +115,7 @@ func (g *directPeerChooser) Stop() error {
 		err = g.legacyChooser.Stop()
 	}
 
-	g.peers.stopSweeper()
+	g.cache.Stop()
 
 	g.logger.Info("direct peer chooser stopped", tag.Error(err))
 	return err
@@ -148,7 +149,7 @@ func (g *directPeerChooser) Choose(ctx context.Context, req *transport.Request) 
 		return nil, nil, yarpcerrors.InvalidArgumentErrorf("chooser requires ShardKey to be non-empty")
 	}
 
-	p, onFinish, err := g.peers.Acquire(req.ShardKey)
+	p, onFinish, err := g.cache.Acquire(req.ShardKey)
 	if err != nil {
 		return nil, nil, yarpcerrors.InternalErrorf("failed to add peer for shard key %v, err: %v", req.ShardKey, err)
 	}
