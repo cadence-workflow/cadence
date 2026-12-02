@@ -212,7 +212,7 @@ func TestDeleteHistoryBranch(t *testing.T) {
 						{
 							BranchID:    "730ec3d3-f74b-423f-a138-3b35494fe691",
 							BeginNodeID: 1,
-							EndNodeID:   3,
+							EndNodeID:   10,
 						},
 					},
 				}, nil)
