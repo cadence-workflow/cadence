@@ -1081,6 +1081,7 @@ func FromDataBlob(t *types.DataBlob) *shared.DataBlob {
 	return &shared.DataBlob{
 		EncodingType: FromEncodingType(t.EncodingType),
 		Data:         t.Data,
+		Checksum:     t.Checksum,
 	}
 }
 
@@ -1092,6 +1093,7 @@ func ToDataBlob(t *shared.DataBlob) *types.DataBlob {
 	return &types.DataBlob{
 		EncodingType: ToEncodingType(t.EncodingType),
 		Data:         t.Data,
+		Checksum:     t.Checksum,
 	}
 }
 
@@ -1115,6 +1117,8 @@ func FromDecision(t *types.Decision) *shared.Decision {
 		StartChildWorkflowExecutionDecisionAttributes:            FromStartChildWorkflowExecutionDecisionAttributes(t.StartChildWorkflowExecutionDecisionAttributes),
 		SignalExternalWorkflowExecutionDecisionAttributes:        FromSignalExternalWorkflowExecutionDecisionAttributes(t.SignalExternalWorkflowExecutionDecisionAttributes),
 		UpsertWorkflowSearchAttributesDecisionAttributes:         FromUpsertWorkflowSearchAttributesDecisionAttributes(t.UpsertWorkflowSearchAttributesDecisionAttributes),
+		AcquireSemaphoreDecisionAttributes:                       FromAcquireSemaphoreDecisionAttributes(t.AcquireSemaphoreDecisionAttributes),
+		ReleaseSemaphoreDecisionAttributes:                       FromReleaseSemaphoreDecisionAttributes(t.ReleaseSemaphoreDecisionAttributes),
 	}
 }
 
@@ -1138,6 +1142,8 @@ func ToDecision(t *shared.Decision) *types.Decision {
 		StartChildWorkflowExecutionDecisionAttributes:            ToStartChildWorkflowExecutionDecisionAttributes(t.StartChildWorkflowExecutionDecisionAttributes),
 		SignalExternalWorkflowExecutionDecisionAttributes:        ToSignalExternalWorkflowExecutionDecisionAttributes(t.SignalExternalWorkflowExecutionDecisionAttributes),
 		UpsertWorkflowSearchAttributesDecisionAttributes:         ToUpsertWorkflowSearchAttributesDecisionAttributes(t.UpsertWorkflowSearchAttributesDecisionAttributes),
+		AcquireSemaphoreDecisionAttributes:                       ToAcquireSemaphoreDecisionAttributes(t.AcquireSemaphoreDecisionAttributes),
+		ReleaseSemaphoreDecisionAttributes:                       ToReleaseSemaphoreDecisionAttributes(t.ReleaseSemaphoreDecisionAttributes),
 	}
 }
 
@@ -1244,6 +1250,12 @@ func FromDecisionTaskFailedCause(t *types.DecisionTaskFailedCause) *shared.Decis
 	case types.DecisionTaskFailedCauseBadSearchAttributes:
 		v := shared.DecisionTaskFailedCauseBadSearchAttributes
 		return &v
+	case types.DecisionTaskFailedCauseBadAcquireSemaphoreAttributes:
+		v := shared.DecisionTaskFailedCauseBadAcquireSemaphoreAttributes
+		return &v
+	case types.DecisionTaskFailedCauseBadReleaseSemaphoreAttributes:
+		v := shared.DecisionTaskFailedCauseBadReleaseSemaphoreAttributes
+		return &v
 	}
 	panic("unexpected enum value")
 }
@@ -1322,6 +1334,12 @@ func ToDecisionTaskFailedCause(t *shared.DecisionTaskFailedCause) *types.Decisio
 		return &v
 	case shared.DecisionTaskFailedCauseBadSearchAttributes:
 		v := types.DecisionTaskFailedCauseBadSearchAttributes
+		return &v
+	case shared.DecisionTaskFailedCauseBadAcquireSemaphoreAttributes:
+		v := types.DecisionTaskFailedCauseBadAcquireSemaphoreAttributes
+		return &v
+	case shared.DecisionTaskFailedCauseBadReleaseSemaphoreAttributes:
+		v := types.DecisionTaskFailedCauseBadReleaseSemaphoreAttributes
 		return &v
 	}
 	panic("unexpected enum value")
@@ -1528,6 +1546,12 @@ func FromDecisionType(t *types.DecisionType) *shared.DecisionType {
 	case types.DecisionTypeUpsertWorkflowSearchAttributes:
 		v := shared.DecisionTypeUpsertWorkflowSearchAttributes
 		return &v
+	case types.DecisionTypeAcquireSemaphore:
+		v := shared.DecisionTypeAcquireSemaphore
+		return &v
+	case types.DecisionTypeReleaseSemaphore:
+		v := shared.DecisionTypeReleaseSemaphore
+		return &v
 	}
 	panic("unexpected enum value")
 }
@@ -1576,6 +1600,12 @@ func ToDecisionType(t *shared.DecisionType) *types.DecisionType {
 		return &v
 	case shared.DecisionTypeUpsertWorkflowSearchAttributes:
 		v := types.DecisionTypeUpsertWorkflowSearchAttributes
+		return &v
+	case shared.DecisionTypeAcquireSemaphore:
+		v := types.DecisionTypeAcquireSemaphore
+		return &v
+	case shared.DecisionTypeReleaseSemaphore:
+		v := types.DecisionTypeReleaseSemaphore
 		return &v
 	}
 	panic("unexpected enum value")
@@ -1683,11 +1713,12 @@ func FromFailoverDomainRequest(t *types.FailoverDomainRequest) *shared.FailoverD
 		return nil
 	}
 	return &shared.FailoverDomainRequest{
-		DomainName:               &t.DomainName,
-		DomainActiveClusterName:  t.DomainActiveClusterName,
-		ActiveClusters:           FromActiveClusters(t.ActiveClusters),
-		Reason:                   t.Reason,
-		FailoverTimeoutInSeconds: t.FailoverTimeoutInSeconds,
+		DomainName:                  &t.DomainName,
+		DomainActiveClusterName:     t.DomainActiveClusterName,
+		ActiveClusters:              FromActiveClusters(t.ActiveClusters),
+		Reason:                      t.Reason,
+		FailoverTimeoutInSeconds:    t.FailoverTimeoutInSeconds,
+		SkipDestinationClusterCheck: common.BoolPtr(t.SkipDestinationClusterCheck),
 	}
 }
 
@@ -1697,11 +1728,12 @@ func ToFailoverDomainRequest(t *shared.FailoverDomainRequest) *types.FailoverDom
 		return nil
 	}
 	return &types.FailoverDomainRequest{
-		DomainName:               t.GetDomainName(),
-		DomainActiveClusterName:  t.DomainActiveClusterName,
-		ActiveClusters:           ToActiveClusters(t.ActiveClusters),
-		Reason:                   t.Reason,
-		FailoverTimeoutInSeconds: t.FailoverTimeoutInSeconds,
+		DomainName:                  t.GetDomainName(),
+		DomainActiveClusterName:     t.DomainActiveClusterName,
+		ActiveClusters:              ToActiveClusters(t.ActiveClusters),
+		Reason:                      t.Reason,
+		FailoverTimeoutInSeconds:    t.FailoverTimeoutInSeconds,
+		SkipDestinationClusterCheck: t.GetSkipDestinationClusterCheck(),
 	}
 }
 
@@ -2543,6 +2575,21 @@ func FromEventType(t *types.EventType) *shared.EventType {
 	case types.EventTypeUpsertWorkflowSearchAttributes:
 		v := shared.EventTypeUpsertWorkflowSearchAttributes
 		return &v
+	case types.EventTypeSemaphoreAcquireInitiated:
+		v := shared.EventTypeSemaphoreAcquireInitiated
+		return &v
+	case types.EventTypeSemaphoreAcquired:
+		v := shared.EventTypeSemaphoreAcquired
+		return &v
+	case types.EventTypeSemaphoreReleased:
+		v := shared.EventTypeSemaphoreReleased
+		return &v
+	case types.EventTypeSemaphoreAcquireFailed:
+		v := shared.EventTypeSemaphoreAcquireFailed
+		return &v
+	case types.EventTypeSemaphoreTokenLost:
+		v := shared.EventTypeSemaphoreTokenLost
+		return &v
 	}
 	panic("unexpected enum value")
 }
@@ -2678,6 +2725,21 @@ func ToEventType(t *shared.EventType) *types.EventType {
 		return &v
 	case shared.EventTypeUpsertWorkflowSearchAttributes:
 		v := types.EventTypeUpsertWorkflowSearchAttributes
+		return &v
+	case shared.EventTypeSemaphoreAcquireInitiated:
+		v := types.EventTypeSemaphoreAcquireInitiated
+		return &v
+	case shared.EventTypeSemaphoreAcquired:
+		v := types.EventTypeSemaphoreAcquired
+		return &v
+	case shared.EventTypeSemaphoreReleased:
+		v := types.EventTypeSemaphoreReleased
+		return &v
+	case shared.EventTypeSemaphoreAcquireFailed:
+		v := types.EventTypeSemaphoreAcquireFailed
+		return &v
+	case shared.EventTypeSemaphoreTokenLost:
+		v := types.EventTypeSemaphoreTokenLost
 		return &v
 	}
 	panic("unexpected enum value")
@@ -2976,6 +3038,11 @@ func FromHistoryEvent(t *types.HistoryEvent) *shared.HistoryEvent {
 		SignalExternalWorkflowExecutionFailedEventAttributes:           FromSignalExternalWorkflowExecutionFailedEventAttributes(t.SignalExternalWorkflowExecutionFailedEventAttributes),
 		ExternalWorkflowExecutionSignaledEventAttributes:               FromExternalWorkflowExecutionSignaledEventAttributes(t.ExternalWorkflowExecutionSignaledEventAttributes),
 		UpsertWorkflowSearchAttributesEventAttributes:                  FromUpsertWorkflowSearchAttributesEventAttributes(t.UpsertWorkflowSearchAttributesEventAttributes),
+		SemaphoreAcquireInitiatedEventAttributes:                       FromSemaphoreAcquireInitiatedEventAttributes(t.SemaphoreAcquireInitiatedEventAttributes),
+		SemaphoreAcquiredEventAttributes:                               FromSemaphoreAcquiredEventAttributes(t.SemaphoreAcquiredEventAttributes),
+		SemaphoreReleasedEventAttributes:                               FromSemaphoreReleasedEventAttributes(t.SemaphoreReleasedEventAttributes),
+		SemaphoreAcquireFailedEventAttributes:                          FromSemaphoreAcquireFailedEventAttributes(t.SemaphoreAcquireFailedEventAttributes),
+		SemaphoreTokenLostEventAttributes:                              FromSemaphoreTokenLostEventAttributes(t.SemaphoreTokenLostEventAttributes),
 	}
 }
 
@@ -3032,6 +3099,11 @@ func ToHistoryEvent(t *shared.HistoryEvent) *types.HistoryEvent {
 		SignalExternalWorkflowExecutionFailedEventAttributes:           ToSignalExternalWorkflowExecutionFailedEventAttributes(t.SignalExternalWorkflowExecutionFailedEventAttributes),
 		ExternalWorkflowExecutionSignaledEventAttributes:               ToExternalWorkflowExecutionSignaledEventAttributes(t.ExternalWorkflowExecutionSignaledEventAttributes),
 		UpsertWorkflowSearchAttributesEventAttributes:                  ToUpsertWorkflowSearchAttributesEventAttributes(t.UpsertWorkflowSearchAttributesEventAttributes),
+		SemaphoreAcquireInitiatedEventAttributes:                       ToSemaphoreAcquireInitiatedEventAttributes(t.SemaphoreAcquireInitiatedEventAttributes),
+		SemaphoreAcquiredEventAttributes:                               ToSemaphoreAcquiredEventAttributes(t.SemaphoreAcquiredEventAttributes),
+		SemaphoreReleasedEventAttributes:                               ToSemaphoreReleasedEventAttributes(t.SemaphoreReleasedEventAttributes),
+		SemaphoreAcquireFailedEventAttributes:                          ToSemaphoreAcquireFailedEventAttributes(t.SemaphoreAcquireFailedEventAttributes),
+		SemaphoreTokenLostEventAttributes:                              ToSemaphoreTokenLostEventAttributes(t.SemaphoreTokenLostEventAttributes),
 	}
 }
 
@@ -5275,6 +5347,7 @@ func FromRetryPolicy(t *types.RetryPolicy) *shared.RetryPolicy {
 		MaximumAttempts:             &t.MaximumAttempts,
 		NonRetriableErrorReasons:    t.NonRetriableErrorReasons,
 		ExpirationIntervalInSeconds: &t.ExpirationIntervalInSeconds,
+		JitterCoefficient:           &t.JitterCoefficient,
 	}
 }
 
@@ -5290,6 +5363,7 @@ func ToRetryPolicy(t *shared.RetryPolicy) *types.RetryPolicy {
 		MaximumAttempts:             t.GetMaximumAttempts(),
 		NonRetriableErrorReasons:    t.NonRetriableErrorReasons,
 		ExpirationIntervalInSeconds: t.GetExpirationIntervalInSeconds(),
+		JitterCoefficient:           t.GetJitterCoefficient(),
 	}
 }
 
@@ -6211,6 +6285,9 @@ func FromIsolationGroupMetrics(t *types.IsolationGroupMetrics) *shared.Isolation
 }
 
 func ToIsolationGroupMetrics(t *shared.IsolationGroupMetrics) *types.IsolationGroupMetrics {
+	if t == nil {
+		return nil
+	}
 	return &types.IsolationGroupMetrics{
 		NewTasksPerSecond: t.GetNewTasksPerSecond(),
 		PollerCount:       t.GetPollerCount(),
@@ -6553,6 +6630,232 @@ func ToUpsertWorkflowSearchAttributesDecisionAttributes(t *shared.UpsertWorkflow
 	}
 }
 
+// FromAcquireSemaphoreDecisionAttributes converts internal AcquireSemaphoreDecisionAttributes type to thrift
+func FromAcquireSemaphoreDecisionAttributes(t *types.AcquireSemaphoreDecisionAttributes) *shared.AcquireSemaphoreDecisionAttributes {
+	if t == nil {
+		return nil
+	}
+	return &shared.AcquireSemaphoreDecisionAttributes{
+		SemaphoreName:      &t.SemaphoreName,
+		WaitTimeoutSeconds: t.WaitTimeoutSeconds,
+		Control:            t.Control,
+	}
+}
+
+// ToAcquireSemaphoreDecisionAttributes converts thrift AcquireSemaphoreDecisionAttributes type to internal
+func ToAcquireSemaphoreDecisionAttributes(t *shared.AcquireSemaphoreDecisionAttributes) *types.AcquireSemaphoreDecisionAttributes {
+	if t == nil {
+		return nil
+	}
+	return &types.AcquireSemaphoreDecisionAttributes{
+		SemaphoreName:      t.GetSemaphoreName(),
+		WaitTimeoutSeconds: t.WaitTimeoutSeconds,
+		Control:            t.Control,
+	}
+}
+
+// FromReleaseSemaphoreDecisionAttributes converts internal ReleaseSemaphoreDecisionAttributes type to thrift
+func FromReleaseSemaphoreDecisionAttributes(t *types.ReleaseSemaphoreDecisionAttributes) *shared.ReleaseSemaphoreDecisionAttributes {
+	if t == nil {
+		return nil
+	}
+	return &shared.ReleaseSemaphoreDecisionAttributes{
+		InitiatedEventId: &t.InitiatedEventID,
+	}
+}
+
+// ToReleaseSemaphoreDecisionAttributes converts thrift ReleaseSemaphoreDecisionAttributes type to internal
+func ToReleaseSemaphoreDecisionAttributes(t *shared.ReleaseSemaphoreDecisionAttributes) *types.ReleaseSemaphoreDecisionAttributes {
+	if t == nil {
+		return nil
+	}
+	return &types.ReleaseSemaphoreDecisionAttributes{
+		InitiatedEventID: t.GetInitiatedEventId(),
+	}
+}
+
+// FromSemaphoreAcquireInitiatedEventAttributes converts internal SemaphoreAcquireInitiatedEventAttributes type to thrift
+func FromSemaphoreAcquireInitiatedEventAttributes(t *types.SemaphoreAcquireInitiatedEventAttributes) *shared.SemaphoreAcquireInitiatedEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &shared.SemaphoreAcquireInitiatedEventAttributes{
+		SemaphoreName:                &t.SemaphoreName,
+		WaitTimeoutSeconds:           t.WaitTimeoutSeconds,
+		DecisionTaskCompletedEventId: &t.DecisionTaskCompletedEventID,
+		Control:                      t.Control,
+	}
+}
+
+// ToSemaphoreAcquireInitiatedEventAttributes converts thrift SemaphoreAcquireInitiatedEventAttributes type to internal
+func ToSemaphoreAcquireInitiatedEventAttributes(t *shared.SemaphoreAcquireInitiatedEventAttributes) *types.SemaphoreAcquireInitiatedEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &types.SemaphoreAcquireInitiatedEventAttributes{
+		SemaphoreName:                t.GetSemaphoreName(),
+		WaitTimeoutSeconds:           t.WaitTimeoutSeconds,
+		DecisionTaskCompletedEventID: t.GetDecisionTaskCompletedEventId(),
+		Control:                      t.Control,
+	}
+}
+
+// FromSemaphoreAcquiredEventAttributes converts internal SemaphoreAcquiredEventAttributes type to thrift
+func FromSemaphoreAcquiredEventAttributes(t *types.SemaphoreAcquiredEventAttributes) *shared.SemaphoreAcquiredEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &shared.SemaphoreAcquiredEventAttributes{
+		TokenId:          &t.TokenID,
+		InitiatedEventId: &t.InitiatedEventID,
+	}
+}
+
+// ToSemaphoreAcquiredEventAttributes converts thrift SemaphoreAcquiredEventAttributes type to internal
+func ToSemaphoreAcquiredEventAttributes(t *shared.SemaphoreAcquiredEventAttributes) *types.SemaphoreAcquiredEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &types.SemaphoreAcquiredEventAttributes{
+		TokenID:          t.GetTokenId(),
+		InitiatedEventID: t.GetInitiatedEventId(),
+	}
+}
+
+// FromSemaphoreReleasedEventAttributes converts internal SemaphoreReleasedEventAttributes type to thrift
+func FromSemaphoreReleasedEventAttributes(t *types.SemaphoreReleasedEventAttributes) *shared.SemaphoreReleasedEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &shared.SemaphoreReleasedEventAttributes{
+		TokenId:                      &t.TokenID,
+		InitiatedEventId:             &t.InitiatedEventID,
+		DecisionTaskCompletedEventId: &t.DecisionTaskCompletedEventID,
+	}
+}
+
+// ToSemaphoreReleasedEventAttributes converts thrift SemaphoreReleasedEventAttributes type to internal
+func ToSemaphoreReleasedEventAttributes(t *shared.SemaphoreReleasedEventAttributes) *types.SemaphoreReleasedEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &types.SemaphoreReleasedEventAttributes{
+		TokenID:                      t.GetTokenId(),
+		InitiatedEventID:             t.GetInitiatedEventId(),
+		DecisionTaskCompletedEventID: t.GetDecisionTaskCompletedEventId(),
+	}
+}
+
+// FromSemaphoreAcquireFailedCause converts internal SemaphoreAcquireFailedCause type to thrift
+func FromSemaphoreAcquireFailedCause(t *types.SemaphoreAcquireFailedCause) *shared.SemaphoreAcquireFailedCause {
+	if t == nil {
+		return nil
+	}
+	switch *t {
+	case types.SemaphoreAcquireFailedCauseNotFound:
+		v := shared.SemaphoreAcquireFailedCauseNotFound
+		return &v
+	case types.SemaphoreAcquireFailedCauseTimedOut:
+		v := shared.SemaphoreAcquireFailedCauseTimedOut
+		return &v
+	}
+	panic("unexpected enum value")
+}
+
+// ToSemaphoreAcquireFailedCause converts thrift SemaphoreAcquireFailedCause type to internal
+func ToSemaphoreAcquireFailedCause(t *shared.SemaphoreAcquireFailedCause) *types.SemaphoreAcquireFailedCause {
+	if t == nil {
+		return nil
+	}
+	switch *t {
+	case shared.SemaphoreAcquireFailedCauseNotFound:
+		v := types.SemaphoreAcquireFailedCauseNotFound
+		return &v
+	case shared.SemaphoreAcquireFailedCauseTimedOut:
+		v := types.SemaphoreAcquireFailedCauseTimedOut
+		return &v
+	}
+	panic("unexpected enum value")
+}
+
+// FromSemaphoreAcquireFailedEventAttributes converts internal SemaphoreAcquireFailedEventAttributes type to thrift
+func FromSemaphoreAcquireFailedEventAttributes(t *types.SemaphoreAcquireFailedEventAttributes) *shared.SemaphoreAcquireFailedEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &shared.SemaphoreAcquireFailedEventAttributes{
+		Cause:            FromSemaphoreAcquireFailedCause(t.Cause),
+		InitiatedEventId: &t.InitiatedEventID,
+	}
+}
+
+// ToSemaphoreAcquireFailedEventAttributes converts thrift SemaphoreAcquireFailedEventAttributes type to internal
+func ToSemaphoreAcquireFailedEventAttributes(t *shared.SemaphoreAcquireFailedEventAttributes) *types.SemaphoreAcquireFailedEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &types.SemaphoreAcquireFailedEventAttributes{
+		Cause:            ToSemaphoreAcquireFailedCause(t.Cause),
+		InitiatedEventID: t.GetInitiatedEventId(),
+	}
+}
+
+// FromSemaphoreTokenLostCause converts internal SemaphoreTokenLostCause type to thrift
+func FromSemaphoreTokenLostCause(t *types.SemaphoreTokenLostCause) *shared.SemaphoreTokenLostCause {
+	if t == nil {
+		return nil
+	}
+	switch *t {
+	case types.SemaphoreTokenLostCauseNotHeld:
+		v := shared.SemaphoreTokenLostCauseNotHeld
+		return &v
+	case types.SemaphoreTokenLostCauseReset:
+		v := shared.SemaphoreTokenLostCauseReset
+		return &v
+	}
+	panic("unexpected enum value")
+}
+
+// ToSemaphoreTokenLostCause converts thrift SemaphoreTokenLostCause type to internal
+func ToSemaphoreTokenLostCause(t *shared.SemaphoreTokenLostCause) *types.SemaphoreTokenLostCause {
+	if t == nil {
+		return nil
+	}
+	switch *t {
+	case shared.SemaphoreTokenLostCauseNotHeld:
+		v := types.SemaphoreTokenLostCauseNotHeld
+		return &v
+	case shared.SemaphoreTokenLostCauseReset:
+		v := types.SemaphoreTokenLostCauseReset
+		return &v
+	}
+	panic("unexpected enum value")
+}
+
+// FromSemaphoreTokenLostEventAttributes converts internal SemaphoreTokenLostEventAttributes type to thrift
+func FromSemaphoreTokenLostEventAttributes(t *types.SemaphoreTokenLostEventAttributes) *shared.SemaphoreTokenLostEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &shared.SemaphoreTokenLostEventAttributes{
+		Cause:            FromSemaphoreTokenLostCause(t.Cause),
+		TokenId:          &t.TokenID,
+		InitiatedEventId: &t.InitiatedEventID,
+	}
+}
+
+// ToSemaphoreTokenLostEventAttributes converts thrift SemaphoreTokenLostEventAttributes type to internal
+func ToSemaphoreTokenLostEventAttributes(t *shared.SemaphoreTokenLostEventAttributes) *types.SemaphoreTokenLostEventAttributes {
+	if t == nil {
+		return nil
+	}
+	return &types.SemaphoreTokenLostEventAttributes{
+		Cause:            ToSemaphoreTokenLostCause(t.Cause),
+		TokenID:          t.GetTokenId(),
+		InitiatedEventID: t.GetInitiatedEventId(),
+	}
+}
+
 // FromUpsertWorkflowSearchAttributesEventAttributes converts internal UpsertWorkflowSearchAttributesEventAttributes type to thrift
 func FromUpsertWorkflowSearchAttributesEventAttributes(t *types.UpsertWorkflowSearchAttributesEventAttributes) *shared.UpsertWorkflowSearchAttributesEventAttributes {
 	if t == nil {
@@ -6845,6 +7148,9 @@ func FromWorkflowExecutionStatus(t *types.WorkflowExecutionStatus) *shared.Workf
 	case types.WorkflowExecutionStatusTimedOut:
 		v := shared.WorkflowExecutionStatusTimedOut
 		return &v
+	case types.WorkflowExecutionStatusPreparing:
+		v := shared.WorkflowExecutionStatusPreparing
+		return &v
 	}
 	panic("unexpected enum value")
 }
@@ -6878,6 +7184,9 @@ func ToWorkflowExecutionStatus(t *shared.WorkflowExecutionStatus) *types.Workflo
 		return &v
 	case shared.WorkflowExecutionStatusTimedOut:
 		v := types.WorkflowExecutionStatusTimedOut
+		return &v
+	case shared.WorkflowExecutionStatusPreparing:
+		v := types.WorkflowExecutionStatusPreparing
 		return &v
 	}
 	panic("unexpected enum value")
@@ -7159,6 +7468,9 @@ func FromWorkflowExecutionStartedEventAttributes(t *types.WorkflowExecutionStart
 		RequestId:                           &t.RequestID,
 		ActiveClusterSelectionPolicy:        FromActiveClusterSelectionPolicy(t.ActiveClusterSelectionPolicy),
 		CronOverlapPolicy:                   FromCronOverlapPolicy(t.CronOverlapPolicy),
+		ImportSourceExecution:               FromWorkflowExecution(t.ImportSourceExecution),
+		ImportTimestamp:                     t.ImportTimestamp,
+		ImportLastEventID:                   t.ImportLastEventID,
 	}
 }
 
@@ -7199,6 +7511,9 @@ func ToWorkflowExecutionStartedEventAttributes(t *shared.WorkflowExecutionStarte
 		RequestID:                           t.GetRequestId(),
 		ActiveClusterSelectionPolicy:        ToActiveClusterSelectionPolicy(t.ActiveClusterSelectionPolicy),
 		CronOverlapPolicy:                   ToCronOverlapPolicy(t.CronOverlapPolicy),
+		ImportSourceExecution:               ToWorkflowExecution(t.ImportSourceExecution),
+		ImportTimestamp:                     t.ImportTimestamp,
+		ImportLastEventID:                   t.ImportLastEventID,
 	}
 }
 
@@ -9037,4 +9352,58 @@ func ToCronOverlapPolicy(t *shared.CronOverlapPolicy) *types.CronOverlapPolicy {
 		return types.CronOverlapPolicySkipped.Ptr()
 	}
 	panic("unexpected enum value")
+}
+
+// FromExportWorkflowExecutionRequest converts internal ExportWorkflowExecutionRequest type to thrift
+func FromExportWorkflowExecutionRequest(t *types.ExportWorkflowExecutionRequest) *shared.ExportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &shared.ExportWorkflowExecutionRequest{
+		Domain:        &t.Domain,
+		Execution:     FromWorkflowExecution(t.Execution),
+		PageSize:      &t.PageSize,
+		NextPageToken: t.NextPageToken,
+		LastEventID:   t.LastEventID,
+	}
+}
+
+// ToExportWorkflowExecutionRequest converts thrift ExportWorkflowExecutionRequest type to internal
+func ToExportWorkflowExecutionRequest(t *shared.ExportWorkflowExecutionRequest) *types.ExportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &types.ExportWorkflowExecutionRequest{
+		Domain:        t.GetDomain(),
+		Execution:     ToWorkflowExecution(t.Execution),
+		PageSize:      t.GetPageSize(),
+		NextPageToken: t.NextPageToken,
+		LastEventID:   t.LastEventID,
+	}
+}
+
+// FromExportWorkflowExecutionResponse converts internal ExportWorkflowExecutionResponse type to thrift
+func FromExportWorkflowExecutionResponse(t *types.ExportWorkflowExecutionResponse) *shared.ExportWorkflowExecutionResponse {
+	if t == nil {
+		return nil
+	}
+	return &shared.ExportWorkflowExecutionResponse{
+		Execution:      FromWorkflowExecution(t.Execution),
+		HistoryBatches: FromDataBlobArray(t.HistoryBatches),
+		NextPageToken:  t.NextPageToken,
+		Version:        &t.Version,
+	}
+}
+
+// ToExportWorkflowExecutionResponse converts thrift ExportWorkflowExecutionResponse type to internal
+func ToExportWorkflowExecutionResponse(t *shared.ExportWorkflowExecutionResponse) *types.ExportWorkflowExecutionResponse {
+	if t == nil {
+		return nil
+	}
+	return &types.ExportWorkflowExecutionResponse{
+		Execution:      ToWorkflowExecution(t.Execution),
+		HistoryBatches: ToDataBlobArray(t.HistoryBatches),
+		NextPageToken:  t.NextPageToken,
+		Version:        t.GetVersion(),
+	}
 }

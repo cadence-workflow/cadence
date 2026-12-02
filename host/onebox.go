@@ -92,50 +92,53 @@ type Cadence interface {
 	GetHistoryClient() historyClient.Client
 	GetMatchingClient() matchingClient.Client
 	GetMatchingClients() []matchingClient.Client
+	GetDomainCaches() []cache.DomainCache
 	GetExecutionManager() persistence.ExecutionManager
 }
 
 type (
 	cadenceImpl struct {
-		frontendService  common.Daemon
-		matchingServices []common.Daemon
-		historyServices  []common.Daemon
+		frontendService     resource.Resource
+		matchingServices    []common.Daemon
+		historyServices     []common.Daemon
+		historyDomainCaches []cache.DomainCache
 
-		adminClient                   adminClient.Client
-		frontendClient                frontendClient.Client
-		historyClient                 historyClient.Client
-		matchingClients               []matchingClient.Client
-		logger                        log.Logger
-		zapLogger                     *zap.Logger
-		clusterMetadata               cluster.Metadata
-		persistenceConfig             config.Persistence
-		messagingClient               messaging.Client
-		domainManager                 persistence.DomainManager
-		historyV2Mgr                  persistence.HistoryManager
-		executionMgr                  persistence.ExecutionManager
-		domainReplicationQueue        domain.ReplicationQueue
-		shutdownCh                    chan struct{}
-		shutdownWG                    sync.WaitGroup
-		clusterNo                     int // cluster number
-		replicator                    *replicator.Replicator
-		clientWorker                  archiver.ClientWorker
-		indexer                       *indexer.Indexer
-		schedulerWorkerManager        *scheduler.WorkerManager
-		archiverMetadata              carchiver.ArchivalMetadata
-		archiverProvider              provider.ArchiverProvider
-		historyConfig                 *HistoryConfig
-		matchingConfig                *MatchingConfig
-		esConfig                      *config.ElasticSearchConfig
-		esClient                      elasticsearch.GenericClient
-		workerConfig                  *WorkerConfig
-		mockAdminClient               map[string]adminClient.Client
-		domainReplicationTaskExecutor domain.ReplicationTaskExecutor
-		authorizationConfig           config.Authorization
-		pinotConfig                   *config.PinotVisibilityConfig
-		pinotClient                   pinot.GenericClient
-		asyncWFQueues                 map[string]config.AsyncWorkflowQueueProvider
-		timeSource                    clock.TimeSource
-		dynamicClient                 dynamicconfig.Client
+		adminClient                      adminClient.Client
+		frontendClient                   frontendClient.Client
+		historyClient                    historyClient.Client
+		matchingClients                  []matchingClient.Client
+		logger                           log.Logger
+		zapLogger                        *zap.Logger
+		clusterMetadata                  cluster.Metadata
+		persistenceConfig                config.Persistence
+		messagingClient                  messaging.Client
+		domainManager                    persistence.DomainManager
+		historyV2Mgr                     persistence.HistoryManager
+		executionMgr                     persistence.ExecutionManager
+		domainReplicationQueue           domain.ReplicationQueue
+		shutdownCh                       chan struct{}
+		shutdownWG                       sync.WaitGroup
+		clusterNo                        int // cluster number
+		replicator                       *replicator.Replicator
+		clientWorker                     archiver.ClientWorker
+		indexer                          *indexer.Indexer
+		schedulerWorkerManager           *scheduler.WorkerManager
+		archiverMetadata                 carchiver.ArchivalMetadata
+		archiverProvider                 provider.ArchiverProvider
+		historyConfig                    *HistoryConfig
+		matchingConfig                   *MatchingConfig
+		esConfig                         *config.ElasticSearchConfig
+		esClient                         elasticsearch.GenericClient
+		workerConfig                     *WorkerConfig
+		mockAdminClient                  map[string]adminClient.Client
+		domainReplicationTaskExecutor    domain.ReplicationTaskExecutor
+		semaphoreReplicationTaskExecutor domain.SemaphoreReplicationTaskExecutor
+		authorizationConfig              config.Authorization
+		pinotConfig                      *config.PinotVisibilityConfig
+		pinotClient                      pinot.GenericClient
+		asyncWFQueues                    map[string]config.AsyncWorkflowQueueProvider
+		timeSource                       clock.TimeSource
+		dynamicClient                    dynamicconfig.Client
 
 		// dynamicconfig overrides per service
 		frontendDynCfgOverrides map[dynamicproperties.Key]interface{}
@@ -307,32 +310,33 @@ type (
 
 	// CadenceParams contains everything needed to bootstrap Cadence
 	CadenceParams struct {
-		ClusterMetadata               cluster.Metadata
-		PersistenceConfig             config.Persistence
-		MessagingClient               messaging.Client
-		DomainManager                 persistence.DomainManager
-		HistoryV2Mgr                  persistence.HistoryManager
-		ExecutionMgr                  persistence.ExecutionManager
-		DomainReplicationQueue        domain.ReplicationQueue
-		Logger                        log.Logger
-		ZapLogger                     *zap.Logger
-		ClusterNo                     int
-		ArchiverMetadata              carchiver.ArchivalMetadata
-		ArchiverProvider              provider.ArchiverProvider
-		EnableReadHistoryFromArchival bool
-		HistoryConfig                 *HistoryConfig
-		MatchingConfig                *MatchingConfig
-		ESConfig                      *config.ElasticSearchConfig
-		ESClient                      elasticsearch.GenericClient
-		WorkerConfig                  *WorkerConfig
-		MockAdminClient               map[string]adminClient.Client
-		DomainReplicationTaskExecutor domain.ReplicationTaskExecutor
-		AuthorizationConfig           config.Authorization
-		PinotConfig                   *config.PinotVisibilityConfig
-		PinotClient                   pinot.GenericClient
-		AsyncWFQueues                 map[string]config.AsyncWorkflowQueueProvider
-		TimeSource                    clock.TimeSource
-		DynamicClient                 dynamicconfig.Client
+		ClusterMetadata                  cluster.Metadata
+		PersistenceConfig                config.Persistence
+		MessagingClient                  messaging.Client
+		DomainManager                    persistence.DomainManager
+		HistoryV2Mgr                     persistence.HistoryManager
+		ExecutionMgr                     persistence.ExecutionManager
+		DomainReplicationQueue           domain.ReplicationQueue
+		Logger                           log.Logger
+		ZapLogger                        *zap.Logger
+		ClusterNo                        int
+		ArchiverMetadata                 carchiver.ArchivalMetadata
+		ArchiverProvider                 provider.ArchiverProvider
+		EnableReadHistoryFromArchival    bool
+		HistoryConfig                    *HistoryConfig
+		MatchingConfig                   *MatchingConfig
+		ESConfig                         *config.ElasticSearchConfig
+		ESClient                         elasticsearch.GenericClient
+		WorkerConfig                     *WorkerConfig
+		MockAdminClient                  map[string]adminClient.Client
+		DomainReplicationTaskExecutor    domain.ReplicationTaskExecutor
+		SemaphoreReplicationTaskExecutor domain.SemaphoreReplicationTaskExecutor
+		AuthorizationConfig              config.Authorization
+		PinotConfig                      *config.PinotVisibilityConfig
+		PinotClient                      pinot.GenericClient
+		AsyncWFQueues                    map[string]config.AsyncWorkflowQueueProvider
+		TimeSource                       clock.TimeSource
+		DynamicClient                    dynamicconfig.Client
 
 		FrontendDynCfgOverrides map[dynamicproperties.Key]interface{}
 		HistoryDynCfgOverrides  map[dynamicproperties.Key]interface{}
@@ -344,36 +348,37 @@ type (
 // NewCadence returns an instance that hosts full cadence in one process
 func NewCadence(params *CadenceParams) Cadence {
 	return &cadenceImpl{
-		logger:                        params.Logger,
-		zapLogger:                     params.ZapLogger,
-		clusterMetadata:               params.ClusterMetadata,
-		persistenceConfig:             params.PersistenceConfig,
-		messagingClient:               params.MessagingClient,
-		domainManager:                 params.DomainManager,
-		historyV2Mgr:                  params.HistoryV2Mgr,
-		executionMgr:                  params.ExecutionMgr,
-		domainReplicationQueue:        params.DomainReplicationQueue,
-		shutdownCh:                    make(chan struct{}),
-		clusterNo:                     params.ClusterNo,
-		esConfig:                      params.ESConfig,
-		esClient:                      params.ESClient,
-		archiverMetadata:              params.ArchiverMetadata,
-		archiverProvider:              params.ArchiverProvider,
-		historyConfig:                 params.HistoryConfig,
-		matchingConfig:                params.MatchingConfig,
-		workerConfig:                  params.WorkerConfig,
-		mockAdminClient:               params.MockAdminClient,
-		domainReplicationTaskExecutor: params.DomainReplicationTaskExecutor,
-		authorizationConfig:           params.AuthorizationConfig,
-		pinotConfig:                   params.PinotConfig,
-		pinotClient:                   params.PinotClient,
-		asyncWFQueues:                 params.AsyncWFQueues,
-		timeSource:                    params.TimeSource,
-		dynamicClient:                 params.DynamicClient,
-		frontendDynCfgOverrides:       params.FrontendDynCfgOverrides,
-		historyDynCfgOverrides:        params.HistoryDynCfgOverrides,
-		matchingDynCfgOverrides:       params.MatchingDynCfgOverrides,
-		workerDynCfgOverrides:         params.WorkerDynCfgOverrides,
+		logger:                           params.Logger,
+		zapLogger:                        params.ZapLogger,
+		clusterMetadata:                  params.ClusterMetadata,
+		persistenceConfig:                params.PersistenceConfig,
+		messagingClient:                  params.MessagingClient,
+		domainManager:                    params.DomainManager,
+		historyV2Mgr:                     params.HistoryV2Mgr,
+		executionMgr:                     params.ExecutionMgr,
+		domainReplicationQueue:           params.DomainReplicationQueue,
+		shutdownCh:                       make(chan struct{}),
+		clusterNo:                        params.ClusterNo,
+		esConfig:                         params.ESConfig,
+		esClient:                         params.ESClient,
+		archiverMetadata:                 params.ArchiverMetadata,
+		archiverProvider:                 params.ArchiverProvider,
+		historyConfig:                    params.HistoryConfig,
+		matchingConfig:                   params.MatchingConfig,
+		workerConfig:                     params.WorkerConfig,
+		mockAdminClient:                  params.MockAdminClient,
+		domainReplicationTaskExecutor:    params.DomainReplicationTaskExecutor,
+		semaphoreReplicationTaskExecutor: params.SemaphoreReplicationTaskExecutor,
+		authorizationConfig:              params.AuthorizationConfig,
+		pinotConfig:                      params.PinotConfig,
+		pinotClient:                      params.PinotClient,
+		asyncWFQueues:                    params.AsyncWFQueues,
+		timeSource:                       params.TimeSource,
+		dynamicClient:                    params.DynamicClient,
+		frontendDynCfgOverrides:          params.FrontendDynCfgOverrides,
+		historyDynCfgOverrides:           params.HistoryDynCfgOverrides,
+		matchingDynCfgOverrides:          params.MatchingDynCfgOverrides,
+		workerDynCfgOverrides:            params.WorkerDynCfgOverrides,
 	}
 }
 
@@ -676,7 +681,18 @@ func (c *cadenceImpl) GetMatchingClients() []matchingClient.Client {
 func setOperationalDefaults(params *resource.Params) {
 	params.OperationalConfigStore = configstore.NewNopClient()
 	// OperationalDynamicConfig will be set after DynamicConfig is available
-	params.PercentageOnboarded = membership.StaticPercentageOnboarded(0)
+}
+
+// newTaskListDifferentiator reads params.OperationalDynamicConfig, so call it after that is set.
+func newTaskListDifferentiator(params *resource.Params) *matchingClient.TaskListDifferentiator {
+	return matchingClient.NewTaskListDifferentiator(
+		params.MetricsClient,
+		params.OperationalDynamicConfig.GetBoolProperty(dynamicproperties.MatchingExcludeShortLivedTaskListsFromShardManager),
+		params.OperationalDynamicConfig.GetBoolProperty(dynamicproperties.MatchingShardTaskListsByHashForShardManager),
+		params.OperationalDynamicConfig.GetBoolProperty(dynamicproperties.MatchingHashDomainIDForShardManager),
+		dynamicproperties.GetIntPropertyFn(0),
+		config.DefaultNumMatchingShards,
+	)
 }
 
 func (c *cadenceImpl) startFrontend(hosts map[string][]membership.HostInfo, startWG *sync.WaitGroup) {
@@ -713,6 +729,7 @@ func (c *cadenceImpl) startFrontend(hosts map[string][]membership.HostInfo, star
 	params.PinotConfig = c.pinotConfig
 	params.PinotClient = c.pinotClient
 	params.GetIsolationGroups = getFromDynamicConfig(params)
+	params.TaskListDifferentiator = newTaskListDifferentiator(params)
 	var err error
 	authorizer, err := authorization.NewAuthorizer(c.authorizationConfig, params.Logger, nil)
 	if err != nil {
@@ -810,6 +827,7 @@ func (c *cadenceImpl) startHistory(hosts map[string][]membership.HostInfo, start
 		params.ESClient = c.esClient
 		params.PinotConfig = c.pinotConfig
 		params.GetIsolationGroups = getFromDynamicConfig(params)
+		params.TaskListDifferentiator = newTaskListDifferentiator(params)
 
 		var err error
 		params.PersistenceConfig, err = copyPersistenceConfig(c.persistenceConfig)
@@ -853,6 +871,7 @@ func (c *cadenceImpl) startHistory(hosts map[string][]membership.HostInfo, start
 		// Need to change those tests and modify the interface for getting history client.
 		c.historyClient = NewHistoryClient(historyService.GetDispatcher())
 		c.historyServices = append(c.historyServices, historyService)
+		c.historyDomainCaches = append(c.historyDomainCaches, historyService.GetDomainCache())
 
 		go historyService.Start()
 	}
@@ -903,6 +922,7 @@ func (c *cadenceImpl) startMatching(hosts map[string][]membership.HostInfo, star
 		params.ArchivalMetadata = c.archiverMetadata
 		params.ArchiverProvider = c.archiverProvider
 		params.GetIsolationGroups = getFromDynamicConfig(params)
+		params.TaskListDifferentiator = newTaskListDifferentiator(params)
 
 		var err error
 		params.PersistenceConfig, err = copyPersistenceConfig(c.persistenceConfig)
@@ -925,7 +945,6 @@ func (c *cadenceImpl) startMatching(hosts map[string][]membership.HostInfo, star
 				TTLReport:         1 * time.Minute,
 			}},
 		}
-
 		matchingService, err := matching.NewService(params)
 		if err != nil {
 			params.Logger.Fatal("unable to start matching service", tag.Error(err))
@@ -986,6 +1005,7 @@ func (c *cadenceImpl) startWorker(hosts map[string][]membership.HostInfo, startW
 	params.ArchivalMetadata = c.archiverMetadata
 	params.ArchiverProvider = c.archiverProvider
 	params.GetIsolationGroups = getFromDynamicConfig(params)
+	params.TaskListDifferentiator = newTaskListDifferentiator(params)
 
 	var err error
 	params.PersistenceConfig, err = copyPersistenceConfig(c.persistenceConfig)
@@ -1079,6 +1099,7 @@ func (c *cadenceImpl) startWorkerReplicator(svc Service) {
 		svc.GetMembershipResolver(),
 		c.domainReplicationQueue,
 		c.domainReplicationTaskExecutor,
+		c.semaphoreReplicationTaskExecutor,
 		time.Millisecond,
 	)
 	if err := c.replicator.Start(); err != nil {
@@ -1202,6 +1223,10 @@ func (c *cadenceImpl) createSystemDomain() error {
 
 func (c *cadenceImpl) GetExecutionManager() persistence.ExecutionManager {
 	return c.executionMgr
+}
+
+func (c *cadenceImpl) GetDomainCaches() []cache.DomainCache {
+	return append([]cache.DomainCache{c.frontendService.GetDomainCache()}, c.historyDomainCaches...)
 }
 
 func (c *cadenceImpl) overrideHistoryDynamicConfig(client *dynamicClient) {

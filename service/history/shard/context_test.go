@@ -123,7 +123,6 @@ func (s *contextTestSuite) newContext() *contextImpl {
 		shardID:                      shardInfo.ShardID,
 		rangeID:                      shardInfo.RangeID,
 		shardInfo:                    shardInfo,
-		executionManager:             s.mockResource.ExecutionMgr,
 		activeClusterManager:         s.mockResource.ActiveClusterMgr,
 		closeCallback:                func(i int, item *historyShardsItem) {},
 		config:                       config,
@@ -137,6 +136,11 @@ func (s *contextTestSuite) newContext() *contextImpl {
 		failoverLevels:               make(map[persistence.HistoryTaskCategory]map[string]persistence.FailoverLevel),
 		eventsCache:                  eventsCache,
 	}
+
+	context.executionManager = newNotifyingExecutionManager(s.mockResource.ExecutionMgr, newTaskNotifier(
+		context.shardID, context.config, context.logger,
+		context.GetEngine, context.fetchClusterCurrentTimesLocked,
+	))
 
 	s.Require().True(testMaxTransferSequenceNumber < (1<<context.config.RangeSizeBits), "bad config value")
 
@@ -1551,7 +1555,7 @@ func TestGetWorkflowExecution(t *testing.T) {
 	for _, tc := range testCases {
 		mockExecutionMgr := &mocks.ExecutionManager{}
 		shardContext := &contextImpl{
-			executionManager: mockExecutionMgr,
+			executionManager: newNotifyingExecutionManager(mockExecutionMgr, nil),
 			shardInfo: &persistence.ShardInfo{
 				RangeID: 12,
 			},
@@ -1584,6 +1588,46 @@ func TestCloseShard(t *testing.T) {
 
 	assert.WithinDuration(t, time.Now(), *shardContext.closedAt.Load(), time.Second)
 	assert.Equal(t, int64(-1), shardContext.shardInfo.RangeID)
+}
+
+func TestGetQueueState_Visibility(t *testing.T) {
+	persistedState := &types.QueueState{
+		ExclusiveMaxReadLevel: &types.TaskKey{TaskID: 100},
+	}
+
+	tests := map[string]struct {
+		queueStates map[int32]*types.QueueState
+		want        *types.QueueState
+	}{
+		"no persisted state starts from the minimum key": {
+			queueStates: map[int32]*types.QueueState{},
+			want: &types.QueueState{
+				ExclusiveMaxReadLevel: &types.TaskKey{TaskID: 0},
+			},
+		},
+		"persisted state is returned as is": {
+			queueStates: map[int32]*types.QueueState{
+				int32(persistence.HistoryTaskCategoryIDVisibility): persistedState,
+			},
+			want: persistedState,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			shardContext := &contextImpl{
+				shardInfo: &persistence.ShardInfo{
+					// legacy transfer ack level must not leak into the visibility queue state
+					TransferAckLevel: 50,
+					QueueStates:      tc.queueStates,
+				},
+			}
+
+			got, err := shardContext.GetQueueState(persistence.HistoryTaskCategoryVisibility)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
 }
 
 func TestCloseShard_AlreadyClosed(t *testing.T) {

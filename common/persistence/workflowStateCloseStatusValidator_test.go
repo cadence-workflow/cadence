@@ -23,6 +23,7 @@ package persistence
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
 
 	"github.com/uber/cadence/common/types"
@@ -37,6 +38,52 @@ type (
 func TestWorkflowStateCloseStatusSuite(t *testing.T) {
 	s := new(workflowStateCloseStatusSuite)
 	suite.Run(t, s)
+}
+
+func TestValidateWorkflowStateCloseStatus_WorkflowStatePreparing(t *testing.T) {
+	tests := map[string]int{
+		"None":           WorkflowCloseStatusNone,
+		"Completed":      WorkflowCloseStatusCompleted,
+		"Failed":         WorkflowCloseStatusFailed,
+		"Canceled":       WorkflowCloseStatusCanceled,
+		"Terminated":     WorkflowCloseStatusTerminated,
+		"ContinuedAsNew": WorkflowCloseStatusContinuedAsNew,
+		"TimedOut":       WorkflowCloseStatusTimedOut,
+	}
+
+	for name, closeStatus := range tests {
+		t.Run(name, func(t *testing.T) {
+			// Valid: an import in progress has any close status
+			assert.NoError(t, ValidateUpdateWorkflowStateCloseStatus(WorkflowStatePreparing, closeStatus, true))
+			// Valid with close status None, invalid with any other close status: the create of any run
+			// (a run is created from its first batch), and the update of a run that is not an import
+			if closeStatus == WorkflowCloseStatusNone {
+				assert.NoError(t, ValidateCreateWorkflowStateCloseStatus(WorkflowStatePreparing, closeStatus))
+				assert.NoError(t, ValidateUpdateWorkflowStateCloseStatus(WorkflowStatePreparing, closeStatus, false))
+			} else {
+				assert.Error(t, ValidateCreateWorkflowStateCloseStatus(WorkflowStatePreparing, closeStatus))
+				assert.Error(t, ValidateUpdateWorkflowStateCloseStatus(WorkflowStatePreparing, closeStatus, false))
+			}
+		})
+	}
+}
+
+func TestValidateUpdateWorkflowStateCloseStatus_ZombieImportInProgress(t *testing.T) {
+	tests := map[string]int{
+		"None":           WorkflowCloseStatusNone,
+		"Completed":      WorkflowCloseStatusCompleted,
+		"Failed":         WorkflowCloseStatusFailed,
+		"Canceled":       WorkflowCloseStatusCanceled,
+		"Terminated":     WorkflowCloseStatusTerminated,
+		"ContinuedAsNew": WorkflowCloseStatusContinuedAsNew,
+		"TimedOut":       WorkflowCloseStatusTimedOut,
+	}
+
+	for name, closeStatus := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.NoError(t, ValidateUpdateWorkflowStateCloseStatus(WorkflowStateZombie, closeStatus, true))
+		})
+	}
 }
 
 func (s *workflowStateCloseStatusSuite) SetupSuite() {
@@ -133,10 +180,10 @@ func (s *workflowStateCloseStatusSuite) TestUpdateWorkflowStateCloseStatus_Workf
 		WorkflowCloseStatusTimedOut,
 	}
 
-	s.Nil(ValidateUpdateWorkflowStateCloseStatus(WorkflowStateCreated, WorkflowCloseStatusNone))
+	s.Nil(ValidateUpdateWorkflowStateCloseStatus(WorkflowStateCreated, WorkflowCloseStatusNone, false))
 
 	for _, closeStatus := range closeStatuses {
-		s.NotNil(ValidateUpdateWorkflowStateCloseStatus(WorkflowStateCreated, closeStatus))
+		s.NotNil(ValidateUpdateWorkflowStateCloseStatus(WorkflowStateCreated, closeStatus, false))
 	}
 }
 
@@ -150,10 +197,10 @@ func (s *workflowStateCloseStatusSuite) TestUpdateWorkflowStateCloseStatus_Workf
 		WorkflowCloseStatusTimedOut,
 	}
 
-	s.Nil(ValidateUpdateWorkflowStateCloseStatus(WorkflowStateRunning, WorkflowCloseStatusNone))
+	s.Nil(ValidateUpdateWorkflowStateCloseStatus(WorkflowStateRunning, WorkflowCloseStatusNone, false))
 
 	for _, closeStatus := range closeStatuses {
-		s.NotNil(ValidateUpdateWorkflowStateCloseStatus(WorkflowStateRunning, closeStatus))
+		s.NotNil(ValidateUpdateWorkflowStateCloseStatus(WorkflowStateRunning, closeStatus, false))
 	}
 }
 
@@ -167,10 +214,10 @@ func (s *workflowStateCloseStatusSuite) TestUpdateWorkflowStateCloseStatus_Workf
 		WorkflowCloseStatusTimedOut,
 	}
 
-	s.NotNil(ValidateUpdateWorkflowStateCloseStatus(WorkflowStateCompleted, WorkflowCloseStatusNone))
+	s.NotNil(ValidateUpdateWorkflowStateCloseStatus(WorkflowStateCompleted, WorkflowCloseStatusNone, false))
 
 	for _, closeStatus := range closeStatuses {
-		s.Nil(ValidateUpdateWorkflowStateCloseStatus(WorkflowStateCompleted, closeStatus))
+		s.Nil(ValidateUpdateWorkflowStateCloseStatus(WorkflowStateCompleted, closeStatus, false))
 	}
 }
 
@@ -184,10 +231,10 @@ func (s *workflowStateCloseStatusSuite) TestUpdateWorkflowStateCloseStatus_Workf
 		WorkflowCloseStatusTimedOut,
 	}
 
-	s.Nil(ValidateUpdateWorkflowStateCloseStatus(WorkflowStateZombie, WorkflowCloseStatusNone))
+	s.Nil(ValidateUpdateWorkflowStateCloseStatus(WorkflowStateZombie, WorkflowCloseStatusNone, false))
 
 	for _, closeStatus := range closeStatuses {
-		s.NotNil(ValidateUpdateWorkflowStateCloseStatus(WorkflowStateZombie, closeStatus))
+		s.NotNil(ValidateUpdateWorkflowStateCloseStatus(WorkflowStateZombie, closeStatus, false))
 	}
 }
 

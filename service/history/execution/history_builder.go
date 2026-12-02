@@ -618,6 +618,83 @@ func (b *HistoryBuilder) AddUpsertWorkflowSearchAttributesEvent(
 	return b.addEventToHistory(event)
 }
 
+// AddSemaphoreAcquireInitiatedEvent adds SemaphoreAcquireInitiated event to history.
+// The request's wait timeout must already have the server's default and max applied.
+func (b *HistoryBuilder) AddSemaphoreAcquireInitiatedEvent(
+	decisionTaskCompletedEventID int64,
+	request *types.AcquireSemaphoreDecisionAttributes,
+) *types.HistoryEvent {
+	event := b.msBuilder.CreateNewHistoryEvent(types.EventTypeSemaphoreAcquireInitiated)
+	event.SemaphoreAcquireInitiatedEventAttributes = &types.SemaphoreAcquireInitiatedEventAttributes{
+		SemaphoreName:                request.SemaphoreName,
+		WaitTimeoutSeconds:           request.WaitTimeoutSeconds,
+		DecisionTaskCompletedEventID: decisionTaskCompletedEventID,
+		Control:                      request.Control,
+	}
+
+	return b.addEventToHistory(event)
+}
+
+// AddSemaphoreAcquiredEvent adds SemaphoreAcquired event to history
+func (b *HistoryBuilder) AddSemaphoreAcquiredEvent(
+	initiatedEventID int64,
+	tokenID int32,
+) *types.HistoryEvent {
+	event := b.msBuilder.CreateNewHistoryEvent(types.EventTypeSemaphoreAcquired)
+	event.SemaphoreAcquiredEventAttributes = &types.SemaphoreAcquiredEventAttributes{
+		TokenID:          tokenID,
+		InitiatedEventID: initiatedEventID,
+	}
+
+	return b.addEventToHistory(event)
+}
+
+// AddSemaphoreAcquireFailedEvent adds SemaphoreAcquireFailed event to history
+func (b *HistoryBuilder) AddSemaphoreAcquireFailedEvent(
+	initiatedEventID int64,
+	cause types.SemaphoreAcquireFailedCause,
+) *types.HistoryEvent {
+	event := b.msBuilder.CreateNewHistoryEvent(types.EventTypeSemaphoreAcquireFailed)
+	event.SemaphoreAcquireFailedEventAttributes = &types.SemaphoreAcquireFailedEventAttributes{
+		Cause:            cause.Ptr(),
+		InitiatedEventID: initiatedEventID,
+	}
+
+	return b.addEventToHistory(event)
+}
+
+// AddSemaphoreReleasedEvent adds SemaphoreReleased event to history
+func (b *HistoryBuilder) AddSemaphoreReleasedEvent(
+	decisionTaskCompletedEventID int64,
+	initiatedEventID int64,
+	tokenID int32,
+) *types.HistoryEvent {
+	event := b.msBuilder.CreateNewHistoryEvent(types.EventTypeSemaphoreReleased)
+	event.SemaphoreReleasedEventAttributes = &types.SemaphoreReleasedEventAttributes{
+		TokenID:                      tokenID,
+		InitiatedEventID:             initiatedEventID,
+		DecisionTaskCompletedEventID: decisionTaskCompletedEventID,
+	}
+
+	return b.addEventToHistory(event)
+}
+
+// AddSemaphoreTokenLostEvent adds SemaphoreTokenLost event to history
+func (b *HistoryBuilder) AddSemaphoreTokenLostEvent(
+	initiatedEventID int64,
+	tokenID int32,
+	cause types.SemaphoreTokenLostCause,
+) *types.HistoryEvent {
+	event := b.msBuilder.CreateNewHistoryEvent(types.EventTypeSemaphoreTokenLost)
+	event.SemaphoreTokenLostEventAttributes = &types.SemaphoreTokenLostEventAttributes{
+		Cause:            cause.Ptr(),
+		TokenID:          tokenID,
+		InitiatedEventID: initiatedEventID,
+	}
+
+	return b.addEventToHistory(event)
+}
+
 // AddSignalExternalWorkflowExecutionFailedEvent adds SignalExternalWorkflowExecutionFailed event to history
 func (b *HistoryBuilder) AddSignalExternalWorkflowExecutionFailedEvent(decisionTaskCompletedEventID, initiatedEventID int64,
 	domain, workflowID, runID string, control []byte, cause types.SignalExternalWorkflowExecutionFailedCause) *types.HistoryEvent {

@@ -77,6 +77,15 @@ type (
 		GenerateSignalExternalTasks(
 			event *types.HistoryEvent,
 		) error
+		GenerateAcquireSemaphoreTasks(
+			initiatedEventID int64,
+		) error
+		GenerateSemaphoreAcquireTimeoutTasks(
+			initiatedEventID int64,
+		) error
+		GenerateReleaseSemaphoreTasks(
+			initiatedEventID int64,
+		) error
 		GenerateWorkflowSearchAttrTasks() error
 		GenerateWorkflowResetTasks() error
 		// these 2 APIs should only be called when mutable state transaction is being closed
@@ -170,6 +179,14 @@ func (r *mutableStateTaskGeneratorImpl) GenerateWorkflowCloseTasks(
 		},
 		TaskList: taskList,
 	})
+
+	// Release every hold the run still has. A hold still waiting is released too, since Matching
+	// may have granted it a token History never recorded.
+	for initiatedEventID := range r.mutableState.GetPendingSemaphoreInfos() {
+		if err := r.GenerateReleaseSemaphoreTasks(initiatedEventID); err != nil {
+			return err
+		}
+	}
 
 	retentionInDays := defaultWorkflowRetentionInDays
 	domainEntry, err := r.domainCache.GetDomainByID(executionInfo.DomainID)
@@ -459,6 +476,101 @@ func (r *mutableStateTaskGeneratorImpl) GenerateActivityRetryTasks(
 		EventID:  ai.ScheduleID,
 		Attempt:  int64(ai.Attempt),
 		TaskList: ai.TaskList,
+	})
+	return nil
+}
+
+// GenerateAcquireSemaphoreTasks adds the transfer task that asks Matching for a token for the
+// acquire started by initiatedEventID.
+func (r *mutableStateTaskGeneratorImpl) GenerateAcquireSemaphoreTasks(
+	initiatedEventID int64,
+) error {
+
+	semaphoreInfo, ok := r.mutableState.GetSemaphoreInfo(initiatedEventID)
+	if !ok {
+		return &types.InternalServiceError{
+			Message: fmt.Sprintf("it could be a bug, cannot get pending semaphore hold: %v", initiatedEventID),
+		}
+	}
+
+	executionInfo := r.mutableState.GetExecutionInfo()
+	r.mutableState.AddTransferTasks(&persistence.AcquireSemaphoreTask{
+		WorkflowIdentifier: persistence.WorkflowIdentifier{
+			DomainID:   executionInfo.DomainID,
+			WorkflowID: executionInfo.WorkflowID,
+			RunID:      executionInfo.RunID,
+		},
+		TaskData: persistence.TaskData{
+			// TaskID and VisibilityTimestamp are set by shard context
+			Version: semaphoreInfo.Version,
+		},
+		InitiatedID: semaphoreInfo.InitiatedID,
+		TaskList:    executionInfo.TaskList,
+	})
+	return nil
+}
+
+// GenerateSemaphoreAcquireTimeoutTasks adds a timer that fires at the hold's deadline.
+// A hold with no deadline gets no timer.
+func (r *mutableStateTaskGeneratorImpl) GenerateSemaphoreAcquireTimeoutTasks(
+	initiatedEventID int64,
+) error {
+
+	semaphoreInfo, ok := r.mutableState.GetSemaphoreInfo(initiatedEventID)
+	if !ok {
+		return &types.InternalServiceError{
+			Message: fmt.Sprintf("it could be a bug, cannot get pending semaphore hold: %v", initiatedEventID),
+		}
+	}
+	if semaphoreInfo.AcquireDeadline.IsZero() {
+		return nil
+	}
+
+	executionInfo := r.mutableState.GetExecutionInfo()
+	r.mutableState.AddTimerTasks(&persistence.SemaphoreAcquireTimeoutTask{
+		WorkflowIdentifier: persistence.WorkflowIdentifier{
+			DomainID:   executionInfo.DomainID,
+			WorkflowID: executionInfo.WorkflowID,
+			RunID:      executionInfo.RunID,
+		},
+		TaskData: persistence.TaskData{
+			// TaskID is set by shard
+			VisibilityTimestamp: semaphoreInfo.AcquireDeadline,
+			Version:             semaphoreInfo.Version,
+		},
+		EventID:  semaphoreInfo.InitiatedID,
+		TaskList: executionInfo.TaskList,
+	})
+	return nil
+}
+
+// GenerateReleaseSemaphoreTasks adds the transfer task that frees the hold's token in Matching.
+// The task keeps the semaphore name, since an explicit release deletes the hold before the task runs.
+func (r *mutableStateTaskGeneratorImpl) GenerateReleaseSemaphoreTasks(
+	initiatedEventID int64,
+) error {
+
+	semaphoreInfo, ok := r.mutableState.GetSemaphoreInfo(initiatedEventID)
+	if !ok {
+		return &types.InternalServiceError{
+			Message: fmt.Sprintf("it could be a bug, cannot get pending semaphore hold: %v", initiatedEventID),
+		}
+	}
+
+	executionInfo := r.mutableState.GetExecutionInfo()
+	r.mutableState.AddTransferTasks(&persistence.ReleaseSemaphoreTask{
+		WorkflowIdentifier: persistence.WorkflowIdentifier{
+			DomainID:   executionInfo.DomainID,
+			WorkflowID: executionInfo.WorkflowID,
+			RunID:      executionInfo.RunID,
+		},
+		TaskData: persistence.TaskData{
+			// TaskID and VisibilityTimestamp are set by shard context
+			Version: semaphoreInfo.Version,
+		},
+		InitiatedID:   semaphoreInfo.InitiatedID,
+		SemaphoreName: semaphoreInfo.SemaphoreName,
+		TaskList:      executionInfo.TaskList,
 	})
 	return nil
 }

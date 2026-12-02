@@ -113,6 +113,14 @@ type (
 		AppendHistoryV2Events(ctx context.Context, request *persistence.AppendHistoryNodesRequest, domainID string, execution types.WorkflowExecution) (*persistence.AppendHistoryNodesResponse, error)
 
 		ReplicateFailoverMarkers(ctx context.Context, markers []*persistence.FailoverMarkerTask) error
+		// EnqueueAsyncWorkflowMessage allocates the message id and writes the queue row while holding a
+		// per-shard enqueue lock, so one owner's message ids reach the store in allocation order. The shard
+		// lock is held only for the allocation, not the write. The request carries the range id the id was
+		// minted under; the store rejects the write with ShardOwnershipLostError once the shard's range id
+		// differs. If this host renewed the range itself the enqueue is retried under the new one, otherwise
+		// another host owns the shard and it is closed. request.MessageID and request.RangeID are overwritten;
+		// the allocated id is returned.
+		EnqueueAsyncWorkflowMessage(ctx context.Context, request *persistence.EnqueueAsyncWorkflowMessageRequest) (int64, error)
 		ReinjectHistoryTasks(ctx context.Context, tasks []persistence.Task) error
 		AddingPendingFailoverMarker(*types.FailoverMarkerAttributes) error
 		ValidateAndUpdateFailoverMarkers() ([]*types.FailoverMarkerAttributes, error)
@@ -124,7 +132,7 @@ type (
 		shardItem                *historyShardsItem
 		shardID                  int
 		rangeID                  int64
-		executionManager         persistence.ExecutionManager
+		executionManager         *notifyingExecutionManager
 		activeClusterManager     activecluster.Manager
 		eventsCache              events.Cache
 		closeCallback            func(int, *historyShardsItem)
@@ -137,6 +145,11 @@ type (
 		replicationBudgetManager cache.Manager
 
 		sync.RWMutex
+		// asyncEnqueueMu serializes async workflow enqueues on this shard so message ids reach the store in
+		// allocation order. It is held across id allocation and the queue write; the shard lock is taken only
+		// for allocation, so a slow queue write does not block workflow updates. Lock order: asyncEnqueueMu
+		// before the shard lock, never the reverse.
+		asyncEnqueueMu               sync.Mutex
 		lastUpdated                  time.Time
 		shardInfo                    *persistence.ShardInfo
 		taskSequenceNumber           int64
@@ -199,8 +212,10 @@ func (s *contextImpl) GetService() resource.Resource {
 	return s.Resource
 }
 
+// GetExecutionManager returns the unwrapped manager. The shard's own writes go through the
+// notifying wrapper; external callers only read, complete and delete, none of which notify.
 func (s *contextImpl) GetExecutionManager() persistence.ExecutionManager {
-	return s.executionManager
+	return s.executionManager.wrapped
 }
 
 func (s *contextImpl) GetEngine() engine.Engine {
@@ -381,6 +396,12 @@ func (s *contextImpl) GetQueueState(category persistence.HistoryTaskCategory) (*
 		case persistence.HistoryTaskCategoryTimer:
 			queueState = &types.QueueState{
 				ExclusiveMaxReadLevel: &types.TaskKey{ScheduledTimeNano: s.shardInfo.TimerAckLevel.UnixNano()},
+			}
+		case persistence.HistoryTaskCategoryVisibility:
+			// visibility queue has no legacy ack level, and no visibility task exists
+			// before the queue state is first persisted, so start from the minimum key
+			queueState = &types.QueueState{
+				ExclusiveMaxReadLevel: &types.TaskKey{TaskID: persistence.MinimumHistoryTaskKey.GetTaskID()},
 			}
 		default:
 			return nil, fmt.Errorf("unknown history task category: %v", category)
@@ -667,9 +688,7 @@ func (s *contextImpl) CreateWorkflowExecution(
 	s.Lock()
 	defer s.Unlock()
 
-	resp, err := s.createWorkflowExecutionLocked(ctx, request, domainEntry)
-	s.notifyTasksFromCreateWorkflowExecution(request, err)
-	return resp, err
+	return s.createWorkflowExecutionLocked(ctx, request, domainEntry)
 }
 
 func (s *contextImpl) createWorkflowExecutionLocked(
@@ -774,9 +793,7 @@ func (s *contextImpl) UpdateWorkflowExecution(
 	s.Lock()
 	defer s.Unlock()
 
-	resp, err := s.updateWorkflowExecutionLocked(ctx, request, domainEntry)
-	s.notifyTasksFromUpdateWorkflowExecution(request, err)
-	return resp, err
+	return s.updateWorkflowExecutionLocked(ctx, request, domainEntry)
 }
 
 func (s *contextImpl) updateWorkflowExecutionLocked(
@@ -887,9 +904,7 @@ func (s *contextImpl) ConflictResolveWorkflowExecution(
 	s.Lock()
 	defer s.Unlock()
 
-	resp, err := s.conflictResolveWorkflowExecutionLocked(ctx, request, domainEntry)
-	s.notifyTasksFromConflictResolveWorkflowExecution(request, err)
-	return resp, err
+	return s.conflictResolveWorkflowExecutionLocked(ctx, request, domainEntry)
 }
 
 func (s *contextImpl) conflictResolveWorkflowExecutionLocked(
@@ -1428,6 +1443,7 @@ func (s *contextImpl) allocateTimerIDsLocked(
 					tag.WorkflowID(workflowID),
 					tag.Timestamp(ts),
 					tag.CursorTimestamp(readCursorTS),
+					tag.LagDuration(readCursorTS.Sub(ts)),
 					tag.ClusterName(cluster),
 					tag.ValueShardAllocateTimerBeforeRead)
 			}
@@ -1439,6 +1455,7 @@ func (s *contextImpl) allocateTimerIDsLocked(
 					tag.WorkflowDomainID(domainEntry.GetInfo().ID),
 					tag.WorkflowID(workflowID),
 					tag.Timestamp(ts),
+					tag.LagDuration(now.Sub(ts)),
 					tag.ValueShardAllocateTimerBeforeRead)
 			}
 			ts = now.Add(persistence.DBTimestampMinPrecision)
@@ -1546,6 +1563,69 @@ func (s *contextImpl) ReplicateFailoverMarkers(
 	return err
 }
 
+func (s *contextImpl) EnqueueAsyncWorkflowMessage(
+	ctx context.Context,
+	request *persistence.EnqueueAsyncWorkflowMessageRequest,
+) (int64, error) {
+	if err := s.closedError(); err != nil {
+		return 0, err
+	}
+
+	s.asyncEnqueueMu.Lock()
+	defer s.asyncEnqueueMu.Unlock()
+
+	for {
+		messageID, rangeID, err := s.allocateAsyncWorkflowMessageID()
+		if err != nil {
+			return 0, err
+		}
+		request.MessageID = messageID
+		request.RangeID = rangeID
+
+		err = s.GetService().GetPersistenceBean().GetAsyncWorkflowQueueManager().EnqueueAsyncWorkflowMessage(ctx, request)
+		if err == nil {
+			return messageID, nil
+		}
+		if !errors.As(err, new(*persistence.ShardOwnershipLostError)) || !s.renewedRangeSince(rangeID) {
+			return 0, err
+		}
+		// This host renewed its own range while the write was in flight, so the store compared against a
+		// range id this host no longer uses. Retry under the new range; the first row is a duplicate the
+		// consumer dedups by request id.
+	}
+}
+
+// allocateAsyncWorkflowMessageID takes the shard lock only long enough to allocate the id, confirm the
+// shard is still open and read the range id the id was minted under. Callers must hold asyncEnqueueMu so
+// the write that follows keeps allocation order.
+func (s *contextImpl) allocateAsyncWorkflowMessageID() (messageID int64, rangeID int64, err error) {
+	s.Lock()
+	defer s.Unlock()
+
+	messageID, err = s.generateTaskIDLocked()
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := s.closedError(); err != nil {
+		return 0, 0, err
+	}
+	return messageID, s.shardInfo.RangeID, nil
+}
+
+// renewedRangeSince reports whether this shard is still open and has renewed its range since rangeID was
+// read. If not, the store saw another owner's range id and the shard is closed. Called after the store
+// rejected an async enqueue with ShardOwnershipLostError.
+func (s *contextImpl) renewedRangeSince(rangeID int64) bool {
+	s.Lock()
+	defer s.Unlock()
+
+	if s.closedError() == nil && s.shardInfo.RangeID != rangeID {
+		return true
+	}
+	s.closeShard()
+	return false
+}
+
 // reinjectExecutionKey groups reinjected tasks by the execution they belong to, so
 // allocateTaskIDsLocked can allocate IDs on a per-execution basis.
 type reinjectExecutionKey struct {
@@ -1589,16 +1669,14 @@ func (s *contextImpl) ReinjectHistoryTasks(
 	s.Lock()
 	defer s.Unlock()
 
-	tasksByCategory, err := s.reinjectHistoryTasksLocked(ctx, tasksByExecution, domainEntries)
-	s.notifyTasksFromReinjectHistoryTasks(tasksByCategory, err)
-	return err
+	return s.reinjectHistoryTasksLocked(ctx, tasksByExecution, domainEntries)
 }
 
 func (s *contextImpl) reinjectHistoryTasksLocked(
 	ctx context.Context,
 	tasksByExecution map[reinjectExecutionKey]persistence.HistoryTasksByCategory,
 	domainEntries map[string]*cache.DomainCacheEntry,
-) (persistence.HistoryTasksByCategory, error) {
+) error {
 	immediateTaskMaxReadLevel := int64(0)
 	// tasksByCategory is built after allocation of taskIDs. It is used to build the persistence request.
 	tasksByCategory := make(persistence.HistoryTasksByCategory)
@@ -1609,7 +1687,7 @@ func (s *contextImpl) reinjectHistoryTasksLocked(
 			executionTasks,
 			&immediateTaskMaxReadLevel,
 		); err != nil {
-			return tasksByCategory, err
+			return err
 		}
 		for category, categoryTasks := range executionTasks {
 			tasksByCategory[category] = append(tasksByCategory[category], categoryTasks...)
@@ -1617,7 +1695,7 @@ func (s *contextImpl) reinjectHistoryTasksLocked(
 	}
 
 	if err := s.closedError(); err != nil {
-		return tasksByCategory, err
+		return err
 	}
 	err := s.executionManager.CreateHistoryTasks(
 		ctx,
@@ -1643,7 +1721,7 @@ func (s *contextImpl) reinjectHistoryTasksLocked(
 			tag.Error(err),
 		)
 	}
-	return tasksByCategory, err
+	return err
 }
 
 func (s *contextImpl) AddingPendingFailoverMarker(
@@ -1845,7 +1923,6 @@ func acquireShard(
 		Resource:                     shardItem.Resource,
 		shardItem:                    shardItem,
 		shardID:                      shardItem.shardID,
-		executionManager:             executionMgr,
 		activeClusterManager:         shardItem.GetActiveClusterManager(),
 		shardInfo:                    updatedShardInfo,
 		closeCallback:                closeCallback,
@@ -1862,6 +1939,12 @@ func acquireShard(
 		previousShardOwnerWasDifferent: ownershipChanged,
 		replicationBudgetManager:       shardItem.replicationBudgetManager,
 	}
+
+	// set after the literal: the notifier captures method values, so the context must exist first
+	context.executionManager = newNotifyingExecutionManager(executionMgr, newTaskNotifier(
+		context.shardID, context.config, context.logger,
+		context.GetEngine, context.fetchClusterCurrentTimesLocked,
+	))
 
 	// TODO remove once migrated to global event cache
 	context.eventsCache = events.NewCache(

@@ -95,12 +95,26 @@ var (
 		FailoverMarkerAttributes: &FailoverMarkerAttributes,
 		CreationTime:             &Timestamp1,
 	}
+	ReplicationTask_SemaphoreMetadata = types.ReplicationTask{
+		TaskType:                        types.ReplicationTaskTypeSemaphoreMetadata.Ptr(),
+		SourceTaskID:                    TaskID,
+		SemaphoreMetadataTaskAttributes: &SemaphoreMetadataTaskAttributes,
+		CreationTime:                    &Timestamp1,
+	}
+	ReplicationTask_WorkflowPreparingEnded = types.ReplicationTask{
+		TaskType:                             types.ReplicationTaskTypeWorkflowPreparingEnded.Ptr(),
+		SourceTaskID:                         TaskID,
+		WorkflowPreparingEndedTaskAttributes: &WorkflowPreparingEndedTaskAttributes,
+		CreationTime:                         &Timestamp1,
+	}
 	ReplicationTaskArray = []*types.ReplicationTask{
 		&ReplicationTask_Domain,
 		&ReplicationTask_SyncShard,
 		&ReplicationTask_SyncActivity,
 		&ReplicationTask_History,
 		&ReplicationTask_Failover,
+		&ReplicationTask_SemaphoreMetadata,
+		&ReplicationTask_WorkflowPreparingEnded,
 	}
 	DomainTaskAttributes = types.DomainTaskAttributes{
 		DomainOperation:         types.DomainOperationUpdate.Ptr(),
@@ -141,6 +155,18 @@ var (
 		VersionHistoryItems: VersionHistoryItemArray,
 		Events:              &DataBlob,
 		NewRunEvents:        &DataBlob,
+	}
+	SemaphoreMetadataTaskAttributes = types.SemaphoreMetadataTaskAttributes{
+		DomainID:       DomainID,
+		SemaphoreName:  SemaphoreName,
+		Capacity:       10,
+		BucketCapacity: 5,
+	}
+	WorkflowPreparingEndedTaskAttributes = types.WorkflowPreparingEndedTaskAttributes{
+		DomainID:       DomainID,
+		WorkflowID:     WorkflowID,
+		RunID:          RunID,
+		VersionHistory: &VersionHistory,
 	}
 	FailoverMarkerAttributes = types.FailoverMarkerAttributes{
 		DomainID:        DomainID,

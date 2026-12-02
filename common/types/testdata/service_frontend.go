@@ -83,11 +83,12 @@ var (
 		FailoverTimeoutInSeconds:               &Duration1,
 	}
 	FailoverDomainRequest = types.FailoverDomainRequest{
-		DomainName:               DomainName,
-		DomainActiveClusterName:  common.StringPtr(ClusterName1),
-		ActiveClusters:           &ActiveClusters,
-		Reason:                   common.StringPtr(Reason),
-		FailoverTimeoutInSeconds: &Duration1,
+		DomainName:                  DomainName,
+		DomainActiveClusterName:     common.StringPtr(ClusterName1),
+		ActiveClusters:              &ActiveClusters,
+		Reason:                      common.StringPtr(Reason),
+		FailoverTimeoutInSeconds:    &Duration1,
+		SkipDestinationClusterCheck: true,
 	}
 	FailoverDomainRequest_OnlyActiveClusters = types.FailoverDomainRequest{
 		DomainName: DomainName,
@@ -505,5 +506,19 @@ var (
 
 	DescribeDomainResponseArray = []*types.DescribeDomainResponse{
 		&DescribeDomainResponse,
+	}
+
+	ExportWorkflowExecutionRequest = types.ExportWorkflowExecutionRequest{
+		Domain:        DomainName,
+		Execution:     &WorkflowExecution,
+		PageSize:      int32(PageSize),
+		NextPageToken: NextPageToken,
+		LastEventID:   common.Int64Ptr(10),
+	}
+	ExportWorkflowExecutionResponse = types.ExportWorkflowExecutionResponse{
+		Execution:      &WorkflowExecution,
+		HistoryBatches: DataBlobArray,
+		NextPageToken:  NextPageToken,
+		Version:        1,
 	}
 )

@@ -143,8 +143,10 @@ func (m *mutableStateDecisionTaskManagerImpl) ReplicateDecisionTaskScheduledEven
 
 	// set workflow state to running, since decision is scheduled
 	// NOTE: for zombie workflow, should not change the state
+	// NOTE: for an import in progress, should not change the state, because a run never leaves
+	// Preparing and comes back
 	state, _ := m.msb.GetWorkflowStateCloseStatus()
-	if state != persistence.WorkflowStateZombie {
+	if state != persistence.WorkflowStateZombie && state != persistence.WorkflowStatePreparing {
 		if err := m.msb.UpdateWorkflowStateCloseStatus(
 			persistence.WorkflowStateRunning,
 			persistence.WorkflowCloseStatusNone,
@@ -415,7 +417,7 @@ func (m *mutableStateDecisionTaskManagerImpl) AddDecisionTaskScheduledEventAsHea
 
 	// Flush any buffered events before creating the decision, otherwise it will result in invalid IDs for transient
 	// decision and will cause in timeout processing to not work for transient decisions
-	if m.msb.HasBufferedEvents() {
+	if m.msb.HasBufferedEvents() || m.msb.hasBufferedEventsInDB {
 		// if creating a decision and in the mean time events are flushed from buffered events
 		// than this decision cannot be a transient decision
 		m.msb.executionInfo.DecisionAttempt = 0

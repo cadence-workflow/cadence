@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"go.uber.org/mock/gomock"
+	"go.uber.org/yarpc"
 
 	"github.com/uber/cadence/client/frontend"
 	"github.com/uber/cadence/common"
@@ -38,6 +39,7 @@ import (
 	"github.com/uber/cadence/common/domain"
 	"github.com/uber/cadence/common/dynamicconfig"
 	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
+	"github.com/uber/cadence/common/log"
 	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/resource"
@@ -77,6 +79,79 @@ func TestForwardingPolicyV2ContainsV1(t *testing.T) {
 	}
 }
 
+func TestForwardingPolicyV3ContainsV2(t *testing.T) {
+	require.NotEqual(t, selectedAPIsForwardingRedirectionPolicyAPIAllowlistV3, selectedAPIsForwardingRedirectionPolicyAPIAllowlistV2)
+	for k := range selectedAPIsForwardingRedirectionPolicyAPIAllowlistV2 {
+		_, ok := selectedAPIsForwardingRedirectionPolicyAPIAllowlistV3[k]
+		require.True(t, ok, "v3 does not contain a key that is in v2: %v", k)
+	}
+
+	diff := map[string]struct{}{}
+	for k := range selectedAPIsForwardingRedirectionPolicyAPIAllowlistV3 {
+		if _, ok := selectedAPIsForwardingRedirectionPolicyAPIAllowlistV2[k]; !ok {
+			diff[k] = struct{}{}
+		}
+	}
+	require.Equal(t, map[string]struct{}{
+		"StartWorkflowExecutionAsync":           {},
+		"SignalWithStartWorkflowExecutionAsync": {},
+	}, diff, "v3 minus v2 must be exactly the two async start APIs")
+}
+
+func TestExportWorkflowExecutionRedirect(t *testing.T) {
+	domainName := "some random domain name"
+	req := &types.ExportWorkflowExecutionRequest{
+		Domain:    domainName,
+		Execution: &types.WorkflowExecution{WorkflowID: "wf-1", RunID: "run-1"},
+	}
+	resp := &types.ExportWorkflowExecutionResponse{Version: 1}
+
+	tests := map[string]struct {
+		targetCluster string
+		setupMocks    func(ctx context.Context, frontendHandler *api.MockHandler, remoteClient *frontend.MockClient, callOptions []yarpc.CallOption)
+	}{
+		"current cluster serves the request": {
+			targetCluster: cluster.TestCurrentClusterName,
+			setupMocks: func(ctx context.Context, frontendHandler *api.MockHandler, _ *frontend.MockClient, _ []yarpc.CallOption) {
+				frontendHandler.EXPECT().ExportWorkflowExecution(ctx, req).Return(resp, nil)
+			},
+		},
+		"request is forwarded to the active cluster": {
+			targetCluster: cluster.TestAlternativeClusterName,
+			setupMocks: func(ctx context.Context, _ *api.MockHandler, remoteClient *frontend.MockClient, callOptions []yarpc.CallOption) {
+				remoteClient.EXPECT().ExportWorkflowExecution(ctx, req, callOptions).Return(resp, nil)
+			},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockResource := resource.NewTest(t, ctrl, metrics.Frontend)
+			defer mockResource.Finish(t)
+			domainCacheEntry := cache.NewDomainCacheEntryForTest(&persistence.DomainInfo{Name: domainName}, &persistence.DomainConfig{}, true, nil, 0, nil, 0, 0, 0)
+			mockResource.DomainCache.EXPECT().GetDomain(domainName).Return(domainCacheEntry, nil)
+
+			cfg := frontendcfg.NewConfig(dynamicconfig.NewCollection(dynamicconfig.NewNopClient(), mockResource.GetLogger()), 0, false, "hostname", mockResource.GetLogger())
+			frontendHandler := api.NewMockHandler(ctrl)
+			policy := NewMockClusterRedirectionPolicy(ctrl)
+			handler := NewAPIHandler(frontendHandler, mockResource, cfg, config.ClusterRedirectionPolicy{}).(*clusterRedirectionHandler)
+			handler.redirectionPolicy = policy
+
+			ctx := context.Background()
+			policy.EXPECT().Redirect(ctx, domainCacheEntry, req.Execution, nil, "ExportWorkflowExecution", types.QueryConsistencyLevelEventual, gomock.Any()).
+				DoAndReturn(func(_ context.Context, _ *cache.DomainCacheEntry, _ *types.WorkflowExecution, _ *types.ActiveClusterSelectionPolicy, _ string, _ types.QueryConsistencyLevel, callFn func(targetDC string) error) error {
+					return callFn(tc.targetCluster)
+				})
+			tc.setupMocks(ctx, frontendHandler, mockResource.RemoteFrontendClient, handler.callOptions)
+
+			got, err := handler.ExportWorkflowExecution(ctx, req)
+			require.NoError(t, err)
+			require.Equal(t, resp, got)
+		})
+	}
+}
+
 func TestClusterRedirectionHandlerSuite(t *testing.T) {
 	s := new(clusterRedirectionHandlerSuite)
 	suite.Run(t, s)
@@ -110,7 +185,7 @@ func (s *clusterRedirectionHandlerSuite) SetupTest() {
 		s.mockResource.GetLogger(),
 	)
 	dh := domain.NewMockHandler(s.controller)
-	frontendHandler := api.NewWorkflowHandler(s.mockResource, s.config, client.NewVersionChecker(), dh)
+	frontendHandler := api.NewWorkflowHandler(s.mockResource, s.config, client.NewVersionChecker(), api.NewPollTracker(log.NewNoop()), dh, nil)
 
 	s.mockFrontendHandler = api.NewMockHandler(s.controller)
 	s.handler = NewAPIHandler(frontendHandler, s.mockResource, s.config, config.ClusterRedirectionPolicy{}).(*clusterRedirectionHandler)
@@ -972,6 +1047,45 @@ func (s *clusterRedirectionHandlerSuite) TestSignalWithStartWorkflowExecutionWit
 	s.Equal(&types.StartWorkflowExecutionResponse{}, resp)
 }
 
+func (s *clusterRedirectionHandlerSuite) TestSignalWithStartWorkflowExecutionAsync() {
+	apiName := "SignalWithStartWorkflowExecutionAsync"
+
+	ctx := context.Background()
+	req := &types.SignalWithStartWorkflowExecutionAsyncRequest{
+		SignalWithStartWorkflowExecutionRequest: &types.SignalWithStartWorkflowExecutionRequest{
+			Domain: s.domainName,
+			ActiveClusterSelectionPolicy: &types.ActiveClusterSelectionPolicy{
+				ClusterAttribute: &types.ClusterAttribute{
+					Scope: "region",
+					Name:  "region-a",
+				},
+			},
+		},
+	}
+
+	s.mockClusterRedirectionPolicy.EXPECT().Redirect(ctx, s.domainCacheEntry, &types.WorkflowExecution{}, nil, apiName, types.QueryConsistencyLevelEventual, gomock.Any()).
+		DoAndReturn(func(ctx context.Context, domainCacheEntry *cache.DomainCacheEntry, wfExec *types.WorkflowExecution, selPlcy *types.ActiveClusterSelectionPolicy, apiName string, consistencyLevel types.QueryConsistencyLevel, callFn func(targetDC string) error) error {
+			// validate callFn logic
+			req2 := &types.SignalWithStartWorkflowExecutionAsyncRequest{
+				SignalWithStartWorkflowExecutionRequest: &types.SignalWithStartWorkflowExecutionRequest{
+					Domain: s.domainName,
+				},
+			}
+			s.mockFrontendHandler.EXPECT().SignalWithStartWorkflowExecutionAsync(ctx, req2).Return(&types.SignalWithStartWorkflowExecutionAsyncResponse{}, nil).Times(1)
+			err := callFn(s.currentClusterName)
+			s.Nil(err)
+			s.mockRemoteFrontendClient.EXPECT().SignalWithStartWorkflowExecutionAsync(ctx, req2, s.handler.callOptions).Return(&types.SignalWithStartWorkflowExecutionAsyncResponse{}, nil).Times(1)
+			err = callFn(s.alternativeClusterName)
+			s.Nil(err)
+			return nil
+		}).
+		Times(1)
+
+	resp, err := s.handler.SignalWithStartWorkflowExecutionAsync(ctx, req)
+	s.Nil(err)
+	s.Equal(&types.SignalWithStartWorkflowExecutionAsyncResponse{}, resp)
+}
+
 func (s *clusterRedirectionHandlerSuite) TestSignalWorkflowExecution() {
 	apiName := "SignalWorkflowExecution"
 
@@ -1067,6 +1181,45 @@ func (s *clusterRedirectionHandlerSuite) TestStartWorkflowExecutionWithActiveClu
 	resp, err := s.handler.StartWorkflowExecution(ctx, req)
 	s.Nil(err)
 	s.Equal(&types.StartWorkflowExecutionResponse{}, resp)
+}
+
+func (s *clusterRedirectionHandlerSuite) TestStartWorkflowExecutionAsync() {
+	apiName := "StartWorkflowExecutionAsync"
+
+	ctx := context.Background()
+	req := &types.StartWorkflowExecutionAsyncRequest{
+		StartWorkflowExecutionRequest: &types.StartWorkflowExecutionRequest{
+			Domain: s.domainName,
+			ActiveClusterSelectionPolicy: &types.ActiveClusterSelectionPolicy{
+				ClusterAttribute: &types.ClusterAttribute{
+					Scope: "region",
+					Name:  "region-b",
+				},
+			},
+		},
+	}
+
+	s.mockClusterRedirectionPolicy.EXPECT().Redirect(ctx, s.domainCacheEntry, nil, nil, apiName, types.QueryConsistencyLevelEventual, gomock.Any()).
+		DoAndReturn(func(ctx context.Context, domainCacheEntry *cache.DomainCacheEntry, wfExec *types.WorkflowExecution, selPlcy *types.ActiveClusterSelectionPolicy, apiName string, consistencyLevel types.QueryConsistencyLevel, callFn func(targetDC string) error) error {
+			// validate callFn logic
+			req2 := &types.StartWorkflowExecutionAsyncRequest{
+				StartWorkflowExecutionRequest: &types.StartWorkflowExecutionRequest{
+					Domain: s.domainName,
+				},
+			}
+			s.mockFrontendHandler.EXPECT().StartWorkflowExecutionAsync(ctx, req2).Return(&types.StartWorkflowExecutionAsyncResponse{}, nil).Times(1)
+			err := callFn(s.currentClusterName)
+			s.Nil(err)
+			s.mockRemoteFrontendClient.EXPECT().StartWorkflowExecutionAsync(ctx, req2, s.handler.callOptions).Return(&types.StartWorkflowExecutionAsyncResponse{}, nil).Times(1)
+			err = callFn(s.alternativeClusterName)
+			s.Nil(err)
+			return nil
+		}).
+		Times(1)
+
+	resp, err := s.handler.StartWorkflowExecutionAsync(ctx, req)
+	s.Nil(err)
+	s.Equal(&types.StartWorkflowExecutionAsyncResponse{}, resp)
 }
 
 func (s *clusterRedirectionHandlerSuite) TestTerminateWorkflowExecution() {

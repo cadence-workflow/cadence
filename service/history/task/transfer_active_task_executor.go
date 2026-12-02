@@ -40,6 +40,7 @@ import (
 	"github.com/uber/cadence/common/log/tag"
 	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/persistence"
+	commonsemaphore "github.com/uber/cadence/common/semaphore"
 	"github.com/uber/cadence/common/types"
 	"github.com/uber/cadence/service/history/config"
 	"github.com/uber/cadence/service/history/execution"
@@ -72,10 +73,11 @@ type (
 	transferActiveTaskExecutor struct {
 		*transferTaskExecutorBase
 
-		historyClient           history.Client
-		parentClosePolicyClient parentclosepolicy.Client
-		workflowResetter        reset.WorkflowResetter
-		wfIDCache               workflowcache.WFCache
+		historyClient            history.Client
+		parentClosePolicyClient  parentclosepolicy.Client
+		workflowResetter         reset.WorkflowResetter
+		wfIDCache                workflowcache.WFCache
+		semaphoreMetadataManager persistence.SemaphoreMetadataManager
 	}
 
 	generatorF = func(taskGenerator execution.MutableStateTaskGenerator) error
@@ -108,8 +110,9 @@ func NewTransferActiveTaskExecutor(
 			shard.GetService().GetSDKClient(),
 			config.NumParentClosePolicySystemWorkflows(),
 		),
-		workflowResetter: workflowResetter,
-		wfIDCache:        wfIDCache,
+		workflowResetter:         workflowResetter,
+		wfIDCache:                wfIDCache,
+		semaphoreMetadataManager: shard.GetService().GetSemaphoreMetadataManager(),
 	}
 }
 
@@ -158,6 +161,10 @@ func (t *transferActiveTaskExecutor) Execute(task Task) (ExecuteResponse, error)
 		return executeResponse, t.processResetWorkflow(ctx, transferTask)
 	case *persistence.UpsertWorkflowSearchAttributesTask:
 		return executeResponse, t.processUpsertWorkflowSearchAttributes(ctx, transferTask)
+	case *persistence.AcquireSemaphoreTask:
+		return executeResponse, t.processAcquireSemaphore(ctx, transferTask)
+	case *persistence.ReleaseSemaphoreTask:
+		return executeResponse, t.processReleaseSemaphore(ctx, transferTask)
 	default:
 		return executeResponse, errUnknownTransferTask
 	}
@@ -358,6 +365,60 @@ func (t *transferActiveTaskExecutor) processRecordWorkflowClosed(
 	return t.processCloseExecutionTaskHelper(ctx, task, true, false, false)
 }
 
+// getFirstRunStartVersion returns the start version of the first run of the chain of the closed child, so the parent
+// can drop a completion from an initiated event that can not be on its current branch. The first run has the lowest
+// start version of the chain, so the parent drops such a completion sooner. When the first run can not be used, it
+// returns the start version of the closed run.
+func (t *transferActiveTaskExecutor) getFirstRunStartVersion(
+	ctx context.Context,
+	task persistence.Task,
+	domainName string,
+	firstRunID string,
+	closedRunPolicy *types.ActiveClusterSelectionPolicy,
+	closedRunStartVersion int64,
+) (int64, error) {
+	if firstRunID == "" || firstRunID == task.GetRunID() {
+		// the closed run is the first run of its chain, or a run created before the first run ID was stored
+		return closedRunStartVersion, nil
+	}
+
+	// the start version of a run does not change, so the first run is read from the database without its lock
+	resp, err := t.shard.GetWorkflowExecution(ctx, &persistence.GetWorkflowExecutionRequest{
+		DomainID: task.GetDomainID(),
+		Execution: types.WorkflowExecution{
+			WorkflowID: task.GetWorkflowID(),
+			RunID:      firstRunID,
+		},
+		DomainName: domainName,
+	})
+	var notExistsErr *types.EntityNotExistsError
+	if errors.As(err, &notExistsErr) {
+		// for example the retention of the domain deleted the first run. The start version of the closed run is not
+		// lower than the one of the first run, so the parent still never drops a completion from its current branch.
+		return closedRunStartVersion, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	// the parent compares the versions only with the cluster attribute of the closed run, so the first run must have
+	// the same cluster attribute
+	if !resp.State.ExecutionInfo.ActiveClusterSelectionPolicy.Equals(closedRunPolicy) {
+		return closedRunStartVersion, nil
+	}
+	if resp.State.VersionHistories == nil {
+		return closedRunStartVersion, nil
+	}
+	firstRunBranch, err := resp.State.VersionHistories.GetCurrentVersionHistory()
+	if err != nil {
+		return 0, err
+	}
+	firstRunStartItem, err := firstRunBranch.GetFirstItem()
+	if err != nil {
+		return 0, err
+	}
+	return firstRunStartItem.Version, nil
+}
+
 func (t *transferActiveTaskExecutor) processRecordChildExecutionCompleted(
 	ctx context.Context,
 	task *persistence.RecordChildExecutionCompletedTask,
@@ -420,42 +481,28 @@ func (t *transferActiveTaskExecutor) processCloseExecutionTaskHelper(
 	if err != nil {
 		return err
 	}
-	wfCloseTime := completionEvent.GetTimestamp()
 
 	parentDomainID := executionInfo.ParentDomainID
 	parentWorkflowID := executionInfo.ParentWorkflowID
 	parentRunID := executionInfo.ParentRunID
 	initiatedID := executionInfo.InitiatedID
-
-	workflowTypeName := executionInfo.WorkflowTypeName
-	workflowCloseTimestamp := wfCloseTime
-	workflowCloseStatus := persistence.ToInternalWorkflowExecutionCloseStatus(executionInfo.CloseStatus)
-	workflowHistoryLength := mutableState.GetNextEventID() - 1
-	isCron := len(executionInfo.CronSchedule) > 0
-	cronSchedule := executionInfo.CronSchedule
-	numClusters := (int16)(len(domainEntry.GetReplicationConfig().Clusters))
-	updateTimestamp := t.shard.GetTimeSource().Now()
-
-	startEvent, err := mutableState.GetStartEvent(ctx)
-	if err != nil {
-		return err
+	firstExecutionRunID := executionInfo.FirstExecutionRunID
+	// versions of different domains can not be compared, so the parent gets the start version only in the same domain
+	var closedRunStartVersion *int64
+	if parentDomainID == task.GetDomainID() {
+		startVersion, err := mutableState.GetStartVersion()
+		if err != nil {
+			return err
+		}
+		closedRunStartVersion = common.Int64Ptr(startVersion)
 	}
-	workflowStartTimestamp := startEvent.GetTimestamp()
-	workflowExecutionTimestamp := getWorkflowExecutionTimestamp(mutableState, startEvent)
-	visibilityMemo := getWorkflowMemo(executionInfo.Memo)
-	searchAttr := executionInfo.SearchAttributes
-	headers := getWorkflowHeaders(startEvent)
+	closedRunPolicy := executionInfo.ActiveClusterSelectionPolicy
 	domainName := mutableState.GetDomainEntry().GetInfo().Name
 	children := mutableState.GetPendingChildExecutionInfos()
 
-	executionStatus := getWorkflowExecutionStatus(mutableState, completionEvent)
-
-	// Calculate ScheduledExecutionTime
-	scheduledExecutionTimestamp := startEvent.GetTimestamp()
-	if startEvent.WorkflowExecutionStartedEventAttributes != nil &&
-		startEvent.WorkflowExecutionStartedEventAttributes.GetFirstDecisionTaskBackoffSeconds() > 0 {
-		scheduledExecutionTimestamp = startEvent.GetTimestamp() +
-			int64(startEvent.WorkflowExecutionStartedEventAttributes.GetFirstDecisionTaskBackoffSeconds())*int64(time.Second)
+	record, err := t.newClosedVisibilityRecord(ctx, mutableState, domainEntry, completionEvent)
+	if err != nil {
+		return err
 	}
 
 	// we've gathered all necessary information from mutable state.
@@ -465,30 +512,7 @@ func (t *transferActiveTaskExecutor) processCloseExecutionTaskHelper(
 
 	// publish workflow closed visibility records
 	if recordWorkflowClosed {
-		if err := t.recordWorkflowClosed(
-			ctx,
-			task.GetDomainID(),
-			task.GetWorkflowID(),
-			task.GetRunID(),
-			workflowTypeName,
-			workflowStartTimestamp,
-			workflowExecutionTimestamp.UnixNano(),
-			workflowCloseTimestamp,
-			*workflowCloseStatus,
-			workflowHistoryLength,
-			task.GetTaskID(),
-			visibilityMemo,
-			executionInfo.TaskList,
-			isCron,
-			cronSchedule,
-			numClusters,
-			updateTimestamp.UnixNano(),
-			searchAttr,
-			headers,
-			executionInfo.ActiveClusterSelectionPolicy.GetClusterAttribute(),
-			executionStatus,
-			scheduledExecutionTimestamp,
-		); err != nil {
+		if err := t.recordWorkflowClosed(ctx, task, record); err != nil {
 			return err
 		}
 	}
@@ -497,6 +521,14 @@ func (t *transferActiveTaskExecutor) processCloseExecutionTaskHelper(
 	// and parent domain is in the same cluster
 	replyToParentWorkflow := replyToParentWorkflowIfApplicable && mutableState.HasParentExecution() && executionInfo.CloseStatus != persistence.WorkflowCloseStatusContinuedAsNew
 	if replyToParentWorkflow {
+		childStartVersion := closedRunStartVersion
+		if closedRunStartVersion != nil {
+			startVersion, err := t.getFirstRunStartVersion(ctx, task, domainName, firstExecutionRunID, closedRunPolicy, *closedRunStartVersion)
+			if err != nil {
+				return err
+			}
+			childStartVersion = common.Int64Ptr(startVersion)
+		}
 		recordChildCompletionCtx, cancel := context.WithTimeout(ctx, taskRPCCallTimeout)
 		defer cancel()
 		err := t.historyClient.RecordChildExecutionCompleted(recordChildCompletionCtx, &types.RecordChildExecutionCompletedRequest{
@@ -510,7 +542,9 @@ func (t *transferActiveTaskExecutor) processCloseExecutionTaskHelper(
 				WorkflowID: task.GetWorkflowID(),
 				RunID:      task.GetRunID(),
 			},
-			CompletionEvent: completionEvent,
+			CompletionEvent:     completionEvent,
+			FirstExecutionRunID: firstExecutionRunID,
+			ChildStartVersion:   childStartVersion,
 		})
 
 		// Check to see if the error is non-transient, in which case reset the error and continue with processing
@@ -874,6 +908,16 @@ func (t *transferActiveTaskExecutor) processStartChildExecution(
 		return err
 	}
 
+	// the child start uses the current branch of the parent to find out if an existing child run is from a stale branch
+	var parentVersionHistoryItems []*types.VersionHistoryItem
+	if versionHistories := mutableState.GetVersionHistories(); versionHistories != nil {
+		currentVersionHistory, err := versionHistories.GetCurrentVersionHistory()
+		if err != nil {
+			return err
+		}
+		parentVersionHistoryItems = currentVersionHistory.ToInternalType().Items
+	}
+
 	attributes := initiatedEvent.StartChildWorkflowExecutionInitiatedEventAttributes
 	childRunID, err := startWorkflowWithRetry(
 		ctx,
@@ -886,6 +930,7 @@ func (t *transferActiveTaskExecutor) processStartChildExecution(
 		attributes,
 		mutableState.GetExecutionInfo().PartitionConfig,
 		mutableState.GetExecutionInfo().ActiveClusterSelectionPolicy,
+		parentVersionHistoryItems,
 	)
 	if err != nil {
 
@@ -1010,31 +1055,10 @@ func (t *transferActiveTaskExecutor) processRecordWorkflowStartedOrUpsertHelper(
 		return err
 	}
 
-	executionInfo := mutableState.GetExecutionInfo()
-	workflowTimeout := executionInfo.WorkflowTimeout
-	wfTypeName := executionInfo.WorkflowTypeName
-	startEvent, err := mutableState.GetStartEvent(ctx)
+	record, err := t.newStartedVisibilityRecord(ctx, mutableState, domainEntry)
 	if err != nil {
 		return err
 	}
-	startTimestamp := startEvent.GetTimestamp()
-	executionTimestamp := getWorkflowExecutionTimestamp(mutableState, startEvent)
-	visibilityMemo := getWorkflowMemo(executionInfo.Memo)
-	searchAttr := copySearchAttributes(executionInfo.SearchAttributes)
-	headers := getWorkflowHeaders(startEvent)
-	isCron := len(executionInfo.CronSchedule) > 0
-	cronSchedule := ""
-	if isCron {
-		cronSchedule = executionInfo.CronSchedule
-	}
-	numClusters := (int16)(len(domainEntry.GetReplicationConfig().Clusters))
-	updateTimestamp := t.shard.GetTimeSource().Now()
-
-	isAdvancedVisibilityEnabled := common.IsAdvancedVisibilityWritingEnabled(
-		t.config.WriteVisibilityStoreName(),
-		t.config.IsAdvancedVisConfigExist,
-	)
-	executionStatus, scheduledExecutionTimestamp := determineExecutionStatusForVisibility(startEvent, mutableState, isAdvancedVisibilityEnabled)
 
 	// release the context lock since we no longer need mutable state builder and
 	// the rest of logic is making RPC call, which takes time.
@@ -1042,51 +1066,9 @@ func (t *transferActiveTaskExecutor) processRecordWorkflowStartedOrUpsertHelper(
 
 	if recordStart {
 		workflowStartedScope.IncCounter(metrics.WorkflowStartedCount)
-		return t.recordWorkflowStarted(
-			ctx,
-			task.GetDomainID(),
-			task.GetWorkflowID(),
-			task.GetRunID(),
-			wfTypeName,
-			startTimestamp,
-			executionTimestamp.UnixNano(),
-			workflowTimeout,
-			task.GetTaskID(),
-			executionInfo.TaskList,
-			isCron,
-			numClusters,
-			visibilityMemo,
-			updateTimestamp.UnixNano(),
-			searchAttr,
-			headers,
-			executionInfo.ActiveClusterSelectionPolicy.GetClusterAttribute(),
-			cronSchedule,
-			executionStatus,
-			scheduledExecutionTimestamp,
-		)
+		return t.recordWorkflowStarted(ctx, task, record)
 	}
-	return t.upsertWorkflowExecution(
-		ctx,
-		task.GetDomainID(),
-		task.GetWorkflowID(),
-		task.GetRunID(),
-		wfTypeName,
-		startTimestamp,
-		executionTimestamp.UnixNano(),
-		workflowTimeout,
-		task.GetTaskID(),
-		executionInfo.TaskList,
-		visibilityMemo,
-		isCron,
-		numClusters,
-		updateTimestamp.UnixNano(),
-		searchAttr,
-		headers,
-		executionInfo.ActiveClusterSelectionPolicy.GetClusterAttribute(),
-		cronSchedule,
-		executionStatus,
-		scheduledExecutionTimestamp,
-	)
+	return t.upsertWorkflowExecution(ctx, task, record)
 }
 
 func (t *transferActiveTaskExecutor) processResetWorkflow(
@@ -1219,6 +1201,123 @@ func (t *transferActiveTaskExecutor) processResetWorkflow(
 		currentMutableState,
 		logger,
 	)
+}
+
+func (t *transferActiveTaskExecutor) processAcquireSemaphore(
+	ctx context.Context,
+	task *persistence.AcquireSemaphoreTask,
+) (retError error) {
+
+	wfContext, release, err := t.executionCache.GetOrCreateWorkflowExecutionWithTimeout(
+		task.DomainID,
+		getWorkflowExecution(task),
+		taskGetExecutionContextTimeout,
+	)
+	if err != nil {
+		if err == context.DeadlineExceeded {
+			return errWorkflowBusy
+		}
+		return err
+	}
+	defer func() { release(retError) }()
+
+	mutableState, err := loadMutableState(ctx, wfContext, task, t.metricsClient.Scope(metrics.TransferQueueProcessorScope), t.logger, task.InitiatedID)
+	if err != nil {
+		return err
+	}
+	if mutableState == nil || !mutableState.IsWorkflowExecutionRunning() {
+		return nil
+	}
+
+	semaphoreInfo, ok := mutableState.GetSemaphoreInfo(task.InitiatedID)
+	if !ok {
+		// The hold was released, timed out, or already failed, so there is nothing to acquire.
+		return nil
+	}
+	ok, err = verifyTaskVersion(t.shard, t.logger, task.DomainID, semaphoreInfo.Version, task.Version, task)
+	if err != nil || !ok {
+		return err
+	}
+	if semaphoreInfo.HasToken() {
+		// The grant is already recorded, for example by an earlier attempt of this task.
+		return nil
+	}
+
+	bucket, err := t.getOwnerBucket(ctx, task.DomainID, semaphoreInfo.SemaphoreName, semaphoreInfo.OwnerID)
+	if errors.As(err, new(*types.EntityNotExistsError)) {
+		// The semaphore doesn't exist: end the acquire with SemaphoreAcquireFailed (NOT_FOUND), so the
+		// workflow's acquire returns an error.
+		return recordSemaphoreAcquireFailed(ctx, t.logger, wfContext, task.InitiatedID,
+			types.SemaphoreAcquireFailedCauseNotFound, t.shard.GetTimeSource().Now())
+	}
+	if err != nil {
+		return err
+	}
+
+	// A zero deadline means the hold has none, so it is sent as nil.
+	var acquireDeadline *time.Time
+	if !semaphoreInfo.AcquireDeadline.IsZero() {
+		acquireDeadline = common.TimePtr(semaphoreInfo.AcquireDeadline)
+	}
+	// Keep the workflow lock through the call so nothing changes the hold before the grant is recorded.
+	tokenID, err := t.acquireSemaphoreToken(ctx, &types.AcquireSemaphoreRequest{
+		DomainUUID:      task.DomainID,
+		SemaphoreName:   semaphoreInfo.SemaphoreName,
+		Bucket:          int32(bucket),
+		OwnerID:         semaphoreInfo.OwnerID,
+		AcquireDeadline: acquireDeadline,
+	})
+	if err != nil {
+		return err
+	}
+	if tokenID == constants.NoSemaphoreTokenID {
+		// Queued: Matching sends the token through RecordSemaphoreAcquired, so this task is done.
+		return nil
+	}
+
+	return recordSemaphoreGranted(ctx, t.logger, wfContext, task.InitiatedID, tokenID, t.shard.GetTimeSource().Now())
+}
+
+func (t *transferActiveTaskExecutor) processReleaseSemaphore(
+	ctx context.Context,
+	task *persistence.ReleaseSemaphoreTask,
+) error {
+
+	// Must match the owner_id acquire stored.
+	ownerID := commonsemaphore.Owner{
+		WorkflowID: task.WorkflowID,
+		RunID:      task.RunID,
+		HoldID:     task.InitiatedID,
+	}.String()
+
+	bucket, err := t.getOwnerBucket(ctx, task.DomainID, task.SemaphoreName, ownerID)
+	if errors.As(err, new(*types.EntityNotExistsError)) {
+		// No metadata means no bucket to send the release to, so a retry can't help. Only a manual
+		// change to the metadata gets here. Logged, since the token can no longer be freed.
+		t.logger.Warn("Semaphore not found, completing the release task without freeing a token",
+			tag.WorkflowDomainID(task.DomainID),
+			tag.WorkflowID(task.WorkflowID),
+			tag.WorkflowRunID(task.RunID),
+			tag.WorkflowInitiatedID(task.InitiatedID),
+			tag.SemaphoreName(task.SemaphoreName),
+		)
+		return nil
+	}
+	if err != nil {
+		// Retried: a failed read may pass next time, and invalid metadata stays visible in the
+		// task's error logs rather than dropping the release.
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, taskRPCCallTimeout)
+	defer cancel()
+	_, err = t.matchingClient.ReleaseSemaphore(ctx, &types.ReleaseSemaphoreRequest{
+		DomainUUID:    task.DomainID,
+		SemaphoreName: task.SemaphoreName,
+		Bucket:        int32(bucket),
+		OwnerID:       ownerID,
+	})
+	return err
 }
 
 func recordChildExecutionStarted(
@@ -1675,6 +1774,7 @@ func startWorkflowWithRetry(
 	attributes *types.StartChildWorkflowExecutionInitiatedEventAttributes,
 	partitionConfig map[string]string,
 	activeClusterSelectionPolicy *types.ActiveClusterSelectionPolicy,
+	parentVersionHistoryItems []*types.VersionHistoryItem,
 ) (string, error) {
 
 	// Get parent domain name
@@ -1723,6 +1823,7 @@ func startWorkflowWithRetry(
 		},
 		InitiatedID: task.InitiatedID,
 	}
+	historyStartReq.ParentVersionHistoryItems = parentVersionHistoryItems
 
 	startWorkflowCtx, cancel := context.WithTimeout(ctx, taskRPCCallTimeout)
 	defer cancel()
@@ -2042,4 +2143,142 @@ func getWorkflowExecutionStatus(mutableState execution.MutableState, closeEvent 
 	default:
 		return types.WorkflowExecutionStatusCompleted
 	}
+}
+
+// getOwnerBucket returns the bucket of semaphoreName that serves ownerID.
+func (t *transferActiveTaskExecutor) getOwnerBucket(
+	ctx context.Context,
+	domainID string,
+	semaphoreName string,
+	ownerID string,
+) (int, error) {
+
+	resp, err := t.semaphoreMetadataManager.GetSemaphore(ctx, &persistence.GetSemaphoreRequest{
+		DomainID:      domainID,
+		SemaphoreName: semaphoreName,
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	numBuckets, err := commonsemaphore.NumBuckets(resp.Semaphore.Size, resp.Semaphore.BucketSize)
+	if err != nil {
+		return 0, invalidSemaphoreMetadataError(domainID, semaphoreName, err)
+	}
+	bucket, err := commonsemaphore.OwnerIDToBucket(ownerID, numBuckets)
+	if err != nil {
+		return 0, invalidSemaphoreMetadataError(domainID, semaphoreName, err)
+	}
+	return bucket, nil
+}
+
+// invalidSemaphoreMetadataError reports a metadata row that can't be split into buckets.
+// CreateSemaphore never stores such values, so only a manual change to the row gets here.
+// It's an internal error, so the task retries rather than dropping the hold's token.
+func invalidSemaphoreMetadataError(domainID, semaphoreName string, err error) error {
+	return &types.InternalServiceError{
+		Message: fmt.Sprintf("semaphore metadata for domain %v, semaphore %v is invalid: %v", domainID, semaphoreName, err),
+	}
+}
+
+// acquireSemaphoreToken asks the bucket's Matching host for a token and returns it
+func (t *transferActiveTaskExecutor) acquireSemaphoreToken(
+	ctx context.Context,
+	request *types.AcquireSemaphoreRequest,
+) (int32, error) {
+
+	ctx, cancel := context.WithTimeout(ctx, taskRPCCallTimeout)
+	defer cancel()
+
+	resp, err := t.matchingClient.AcquireSemaphore(ctx, request)
+	if err != nil {
+		// Errors are retried. ErrSemaphoreDisabled means the flag was turned off while this hold waits:
+		// the task retries until it is turned back on, or until the acquire timeout ends the hold.
+		return 0, err
+	}
+	switch {
+	case resp.Outcome == types.SemaphoreAcquireOutcomeAcquired && resp.TokenID > 0:
+		return resp.TokenID, nil
+	case resp.Outcome == types.SemaphoreAcquireOutcomeQueued:
+		// The acquire waits in Matching, which sends the token through RecordSemaphoreAcquired.
+		return constants.NoSemaphoreTokenID, nil
+	default:
+		return 0, &types.InternalServiceError{
+			Message: fmt.Sprintf("unexpected semaphore acquire response: outcome %v, token %v", resp.Outcome, resp.TokenID),
+		}
+	}
+}
+
+// recordSemaphoreGranted records the token on the hold and schedules a decision so the workflow
+// sees it. A closed run, a missing hold, or a token already recorded is treated as done.
+func recordSemaphoreGranted(
+	ctx context.Context,
+	logger log.Logger,
+	wfContext execution.Context,
+	initiatedEventID int64,
+	tokenID int32,
+	now time.Time,
+) error {
+
+	return updateWorkflowExecution(ctx, logger, wfContext, true,
+		func(ctx context.Context, mutableState execution.MutableState) error {
+			if !mutableState.IsWorkflowExecutionRunning() {
+				return &types.WorkflowExecutionAlreadyCompletedError{Message: "Workflow execution already completed."}
+			}
+
+			semaphoreInfo, ok := mutableState.GetSemaphoreInfo(initiatedEventID)
+			if !ok {
+				return &types.EntityNotExistsError{Message: "Semaphore hold not found or already has a token."}
+			}
+			if semaphoreInfo.HasToken() {
+				if semaphoreInfo.TokenID != int(tokenID) {
+					// Matching gives one token per owner, so a different token is a bug.
+					executionInfo := mutableState.GetExecutionInfo()
+					logger.Warn("Semaphore hold already has a different token than the one granted",
+						tag.WorkflowDomainID(executionInfo.DomainID),
+						tag.WorkflowID(executionInfo.WorkflowID),
+						tag.WorkflowRunID(executionInfo.RunID),
+						tag.WorkflowInitiatedID(initiatedEventID),
+						tag.SemaphoreName(semaphoreInfo.SemaphoreName),
+						tag.SemaphoreTokenID(semaphoreInfo.TokenID),
+						tag.SemaphoreGrantedTokenID(int(tokenID)),
+					)
+				}
+				return &types.EntityNotExistsError{Message: "Semaphore hold not found or already has a token."}
+			}
+
+			_, err := mutableState.AddSemaphoreAcquiredEvent(initiatedEventID, tokenID)
+			return err
+		},
+		now,
+	)
+}
+
+// recordSemaphoreAcquireFailed deletes the hold and schedules a decision so the workflow sees
+// the failure. A closed run, a missing hold, or a hold with a token is treated as done.
+func recordSemaphoreAcquireFailed(
+	ctx context.Context,
+	logger log.Logger,
+	wfContext execution.Context,
+	initiatedEventID int64,
+	cause types.SemaphoreAcquireFailedCause,
+	now time.Time,
+) error {
+
+	return updateWorkflowExecution(ctx, logger, wfContext, true,
+		func(ctx context.Context, mutableState execution.MutableState) error {
+			if !mutableState.IsWorkflowExecutionRunning() {
+				return &types.WorkflowExecutionAlreadyCompletedError{Message: "Workflow execution already completed."}
+			}
+
+			semaphoreInfo, ok := mutableState.GetSemaphoreInfo(initiatedEventID)
+			if !ok || semaphoreInfo.HasToken() {
+				return &types.EntityNotExistsError{Message: "Semaphore hold not found or already has a token."}
+			}
+
+			_, err := mutableState.AddSemaphoreAcquireFailedEvent(initiatedEventID, cause)
+			return err
+		},
+		now,
+	)
 }

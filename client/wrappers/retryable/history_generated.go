@@ -93,6 +93,17 @@ func (c *historyClient) DescribeWorkflowExecution(ctx context.Context, hp1 *type
 	return resp, err
 }
 
+func (c *historyClient) EnqueueAsyncWorkflowMessage(ctx context.Context, ep1 *types.EnqueueAsyncWorkflowMessageRequest, p1 ...yarpc.CallOption) (ep2 *types.EnqueueAsyncWorkflowMessageResponse, err error) {
+	var resp *types.EnqueueAsyncWorkflowMessageResponse
+	op := func(ctx context.Context) error {
+		var err error
+		resp, err = c.client.EnqueueAsyncWorkflowMessage(ctx, ep1, p1...)
+		return err
+	}
+	err = c.throttleRetry.Do(ctx, op)
+	return resp, err
+}
+
 func (c *historyClient) GetCrossClusterTasks(ctx context.Context, gp1 *types.GetCrossClusterTasksRequest, p1 ...yarpc.CallOption) (gp2 *types.GetCrossClusterTasksResponse, err error) {
 	var resp *types.GetCrossClusterTasksResponse
 	op := func(ctx context.Context) error {
@@ -264,6 +275,17 @@ func (c *historyClient) RecordDecisionTaskStarted(ctx context.Context, rp1 *type
 	return resp, err
 }
 
+func (c *historyClient) RecordSemaphoreAcquired(ctx context.Context, rp1 *types.RecordSemaphoreAcquiredRequest, p1 ...yarpc.CallOption) (rp2 *types.RecordSemaphoreAcquiredResponse, err error) {
+	var resp *types.RecordSemaphoreAcquiredResponse
+	op := func(ctx context.Context) error {
+		var err error
+		resp, err = c.client.RecordSemaphoreAcquired(ctx, rp1, p1...)
+		return err
+	}
+	err = c.throttleRetry.Do(ctx, op)
+	return resp, err
+}
+
 func (c *historyClient) RefreshWorkflowTasks(ctx context.Context, hp1 *types.HistoryRefreshWorkflowTasksRequest, p1 ...yarpc.CallOption) (err error) {
 	op := func(ctx context.Context) error {
 		return c.client.RefreshWorkflowTasks(ctx, hp1, p1...)
@@ -288,6 +310,13 @@ func (c *historyClient) RemoveTask(ctx context.Context, rp1 *types.RemoveTaskReq
 func (c *historyClient) ReplicateEventsV2(ctx context.Context, rp1 *types.ReplicateEventsV2Request, p1 ...yarpc.CallOption) (err error) {
 	op := func(ctx context.Context) error {
 		return c.client.ReplicateEventsV2(ctx, rp1, p1...)
+	}
+	return c.throttleRetry.Do(ctx, op)
+}
+
+func (c *historyClient) ReplicateWorkflowPreparingEnded(ctx context.Context, rp1 *types.ReplicateWorkflowPreparingEndedRequest, p1 ...yarpc.CallOption) (err error) {
+	op := func(ctx context.Context) error {
+		return c.client.ReplicateWorkflowPreparingEnded(ctx, rp1, p1...)
 	}
 	return c.throttleRetry.Do(ctx, op)
 }

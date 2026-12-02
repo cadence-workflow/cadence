@@ -43,7 +43,7 @@ const (
 	defaultAbortReason                      = "Failover aborted through admin CLI"
 	defaultBatchFailoverSize                = 20
 	defaultBatchFailoverWaitTimeInSeconds   = 30
-	defaultFailoverWorkflowTimeoutInSeconds = 1200
+	defaultFailoverWorkflowTimeoutInSeconds = 3600
 )
 
 var (
@@ -76,6 +76,9 @@ func AdminFailoverStart(c *cli.Context) error {
 	}
 	if c.Bool(FlagFailoverV2) {
 		return failoverStartV2(c, sc, tc)
+	}
+	if c.Bool(FlagSkipDestinationCheck) {
+		return commoncli.Problem("Invalid input parameters", fmt.Errorf("--%s only applies with --%s; the V1 failover workflow does not use the FailoverDomain RPC", FlagSkipDestinationCheck, FlagFailoverV2))
 	}
 	params := &startParams{
 		targetCluster:                  tc,
@@ -428,11 +431,12 @@ func failoverStartV2(c *cli.Context, sourceCluster, targetCluster string) error 
 	}
 
 	foParams := failovermanager.FailoverV2Params{
-		SourceClusters:          []string{sourceCluster},
-		TargetCluster:           targetCluster,
-		BatchSize:               c.Int(FlagFailoverBatchSize),
-		WaitBetweenBatchSeconds: c.Int(FlagFailoverWaitTime),
-		Domains:                 c.StringSlice(FlagFailoverDomains),
+		SourceClusters:              []string{sourceCluster},
+		TargetCluster:               targetCluster,
+		BatchSize:                   c.Int(FlagFailoverBatchSize),
+		WaitBetweenBatchSeconds:     c.Int(FlagFailoverWaitTime),
+		Domains:                     c.StringSlice(FlagFailoverDomains),
+		SkipDestinationClusterCheck: c.Bool(FlagSkipDestinationCheck),
 	}
 	if raw := c.String(FlagClusterAttributesJSON); raw != "" {
 		attrs, parseErr := parseClusterAttributesJSON(raw)
@@ -453,7 +457,7 @@ func failoverStartV2(c *cli.Context, sourceCluster, targetCluster string) error 
 		WorkflowID:                          workflowID,
 		WorkflowIDReusePolicy:               types.WorkflowIDReusePolicyAllowDuplicate.Ptr(),
 		TaskList:                            &types.TaskList{Name: failovermanager.TaskListName},
-		ExecutionStartToCloseTimeoutSeconds: common.Int32Ptr(int32(c.Int(FlagExecutionTimeout))),
+		ExecutionStartToCloseTimeoutSeconds: common.Int32Ptr(getFailoverWorkflowTimeout(c)),
 		TaskStartToCloseTimeoutSeconds:      common.Int32Ptr(defaultDecisionTimeoutInSeconds),
 		Memo:                                memo,
 		WorkflowType:                        &types.WorkflowType{Name: failovermanager.FailoverWorkflowV2TypeName},
@@ -467,6 +471,15 @@ func failoverStartV2(c *cli.Context, sourceCluster, targetCluster string) error 
 	fmt.Println("wid: " + workflowID)
 	fmt.Println("rid: " + wf.GetRunID())
 	return nil
+}
+
+// getFailoverWorkflowTimeout returns the execution timeout in seconds for the failover and rebalance
+// workflows, falling back to the default when the flag is not positive.
+func getFailoverWorkflowTimeout(c *cli.Context) int32 {
+	if timeout := c.Int(FlagExecutionTimeout); timeout > 0 {
+		return int32(timeout)
+	}
+	return defaultFailoverWorkflowTimeoutInSeconds
 }
 
 func getFailoverWorkflowID(c *cli.Context) string {

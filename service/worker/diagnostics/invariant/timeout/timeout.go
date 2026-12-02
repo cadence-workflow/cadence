@@ -1,25 +1,3 @@
-// The MIT License (MIT)
-
-// Copyright (c) 2017-2020 Uber Technologies Inc.
-
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-// copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all
-// copies or substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-// SOFTWARE.
-
 package timeout
 
 import (
@@ -31,6 +9,7 @@ import (
 	"go.uber.org/cadence/.gen/go/cadence/workflowserviceclient"
 	"go.uber.org/cadence/.gen/go/shared"
 
+	"github.com/uber/cadence/common/constants"
 	"github.com/uber/cadence/common/types"
 	"github.com/uber/cadence/service/worker/diagnostics/invariant"
 )
@@ -56,18 +35,21 @@ func (t *timeout) Check(ctx context.Context, params invariant.InvariantCheckInpu
 	events := params.WorkflowExecutionHistory.GetHistory().GetEvents()
 	issueID := 0
 	for _, event := range events {
-		if event.WorkflowExecutionTimedOutEventAttributes != nil {
+		if timeoutType, ok := executionTimeoutType(event); ok {
 			timeoutLimit := getWorkflowExecutionConfiguredTimeout(events)
-			data := ExecutionTimeoutMetadata{
-				ExecutionTime:     getExecutionTime(1, event.ID, events),
+			data := TimeoutIssuesMetadata{
+				EventID:           event.ID,
 				ConfiguredTimeout: time.Duration(timeoutLimit) * time.Second,
-				LastOngoingEvent:  events[len(events)-2],
-				Tasklist:          getWorkflowExecutionTasklist(events),
+				ExecutionTimeout: &ExecutionTimeoutMetadata{
+					ExecutionTime:    getExecutionTime(1, event.ID, events),
+					LastOngoingEvent: events[len(events)-2],
+					Tasklist:         getWorkflowExecutionTasklist(events),
+				},
 			}
 			result = append(result, invariant.InvariantCheckResult{
 				IssueID:       issueID,
 				InvariantType: TimeoutTypeExecution.String(),
-				Reason:        event.GetWorkflowExecutionTimedOutEventAttributes().GetTimeoutType().String(),
+				Reason:        timeoutType.String(),
 				Metadata:      invariant.MarshalData(data),
 			})
 			issueID++
@@ -97,10 +79,13 @@ func (t *timeout) Check(ctx context.Context, params invariant.InvariantCheckInpu
 		}
 		if event.ChildWorkflowExecutionTimedOutEventAttributes != nil {
 			timeoutLimit := getChildWorkflowExecutionConfiguredTimeout(event, events)
-			data := ChildWfTimeoutMetadata{
-				ExecutionTime:     getExecutionTime(event.GetChildWorkflowExecutionTimedOutEventAttributes().StartedEventID, event.ID, events),
+			data := TimeoutIssuesMetadata{
+				EventID:           event.ID,
 				ConfiguredTimeout: time.Duration(timeoutLimit) * time.Second,
-				Execution:         event.GetChildWorkflowExecutionTimedOutEventAttributes().WorkflowExecution,
+				ChildWfTimeout: &ChildWfTimeoutMetadata{
+					ExecutionTime: getExecutionTime(event.GetChildWorkflowExecutionTimedOutEventAttributes().StartedEventID, event.ID, events),
+					Execution:     event.GetChildWorkflowExecutionTimedOutEventAttributes().WorkflowExecution,
+				},
 			}
 			result = append(result, invariant.InvariantCheckResult{
 				IssueID:       issueID,
@@ -114,18 +99,41 @@ func (t *timeout) Check(ctx context.Context, params invariant.InvariantCheckInpu
 	return result, nil
 }
 
+// executionTimeoutType reports whether the event closed the run on its execution timeout.
+// A retry or cron run closes with ContinuedAsNew instead, which the server writes without a decision task.
+func executionTimeoutType(event *types.HistoryEvent) (types.TimeoutType, bool) {
+	if attr := event.WorkflowExecutionTimedOutEventAttributes; attr != nil {
+		return attr.GetTimeoutType(), true
+	}
+	if attr := event.GetWorkflowExecutionContinuedAsNewEventAttributes(); attr != nil && attr.FailureReason != nil &&
+		attr.DecisionTaskCompletedEventID == constants.EmptyEventID {
+		// ContinuedAsNew has no timeout type, and execution timeouts are always START_TO_CLOSE.
+		return types.TimeoutTypeStartToClose, true
+	}
+	return 0, false
+}
+
 func (t *timeout) RootCause(ctx context.Context, params invariant.InvariantRootCauseInput) ([]invariant.InvariantRootCauseResult, error) {
 	result := make([]invariant.InvariantRootCauseResult, 0)
 	for _, issue := range params.Issues {
-		if issue.InvariantType == TimeoutTypeActivity.String() || issue.InvariantType == TimeoutTypeExecution.String() {
+		isExecutionTimeout := issue.InvariantType == TimeoutTypeExecution.String()
+		isActivityTimeout := issue.InvariantType == TimeoutTypeActivity.String()
+		isScheduleToClose := issue.Reason == types.TimeoutTypeScheduleToClose.String()
+		isActivityPollerTimeout := isActivityTimeout &&
+			(issue.Reason == types.TimeoutTypeScheduleToStart.String() || isScheduleToClose)
+
+		if isExecutionTimeout || isActivityPollerTimeout {
 			pollerStatus, err := t.checkTasklist(ctx, issue, params.Domain)
 			if err != nil {
 				return nil, err
 			}
+			if isScheduleToClose && pollerStatus.RootCause == invariant.RootCauseTypePollersStatus {
+				pollerStatus.RootCause = invariant.RootCauseTypeScheduleToCloseTimeoutPollersStatus
+			}
 			result = append(result, pollerStatus)
 		}
 
-		if issue.InvariantType == TimeoutTypeActivity.String() {
+		if isActivityTimeout {
 			heartbeatStatus, err := checkHeartbeatStatus(issue)
 			if err != nil {
 				return nil, err
@@ -139,23 +147,22 @@ func (t *timeout) RootCause(ctx context.Context, params invariant.InvariantRootC
 func (t *timeout) checkTasklist(ctx context.Context, issue invariant.InvariantCheckResult, domain string) (invariant.InvariantRootCauseResult, error) {
 	var taskList *types.TaskList
 	var tasklistType *shared.TaskListType
+	var metadata TimeoutIssuesMetadata
+	err := json.Unmarshal(issue.Metadata, &metadata)
+	if err != nil {
+		return invariant.InvariantRootCauseResult{}, err
+	}
 	switch issue.InvariantType {
 	case TimeoutTypeExecution.String():
-		var metadata ExecutionTimeoutMetadata
-		err := json.Unmarshal(issue.Metadata, &metadata)
-		if err != nil {
-			return invariant.InvariantRootCauseResult{}, err
-		}
-		taskList = metadata.Tasklist
 		tasklistType = shared.TaskListTypeDecision.Ptr()
-	case TimeoutTypeActivity.String():
-		var metadata ActivityTimeoutMetadata
-		err := json.Unmarshal(issue.Metadata, &metadata)
-		if err != nil {
-			return invariant.InvariantRootCauseResult{}, err
+		if metadata.ExecutionTimeout != nil {
+			taskList = metadata.ExecutionTimeout.Tasklist
 		}
-		taskList = metadata.Tasklist
+	case TimeoutTypeActivity.String():
 		tasklistType = shared.TaskListTypeActivity.Ptr()
+		if metadata.ActivityTimeout != nil {
+			taskList = metadata.ActivityTimeout.Tasklist
+		}
 	}
 	if taskList == nil {
 		return invariant.InvariantRootCauseResult{}, fmt.Errorf("tasklist not set")
@@ -175,8 +182,8 @@ func (t *timeout) checkTasklist(ctx context.Context, issue invariant.InvariantCh
 
 	tasklistBacklog := resp.GetTaskListStatus().GetBacklogCountHint()
 	polllersMetadataInBytes := invariant.MarshalData(PollersMetadata{
-		TaskListName:    taskList.Name,
-		TaskListBacklog: tasklistBacklog,
+		TaskListName:           taskList.Name,
+		CurrentTaskListBacklog: tasklistBacklog,
 	})
 	if len(resp.GetPollers()) == 0 {
 		return invariant.InvariantRootCauseResult{
@@ -202,16 +209,20 @@ func taskListKind(kind types.TaskListKind) *shared.TaskListKind {
 }
 
 func checkHeartbeatStatus(issue invariant.InvariantCheckResult) ([]invariant.InvariantRootCauseResult, error) {
-	var metadata ActivityTimeoutMetadata
+	var metadata TimeoutIssuesMetadata
 	err := json.Unmarshal(issue.Metadata, &metadata)
 	if err != nil {
 		return nil, err
 	}
+	if metadata.ActivityTimeout == nil {
+		return nil, fmt.Errorf("activity timeout metadata not set")
+	}
+	act := metadata.ActivityTimeout
 
-	heartbeatingMetadataInBytes := invariant.MarshalData(HeartbeatingMetadata{TimeElapsed: metadata.TimeElapsed, RetryPolicy: metadata.RetryPolicy})
+	heartbeatingMetadataInBytes := invariant.MarshalData(HeartbeatingMetadata{TimeElapsed: act.TimeElapsed, RetryPolicy: act.RetryPolicy})
 
-	if metadata.HeartBeatTimeout == 0 && activityStarted(metadata) {
-		if metadata.RetryPolicy != nil {
+	if act.HeartBeatTimeout == 0 && activityStarted(*act) {
+		if act.RetryPolicy != nil {
 			return []invariant.InvariantRootCauseResult{
 				{
 					IssueID:   issue.IssueID,
@@ -229,8 +240,8 @@ func checkHeartbeatStatus(issue invariant.InvariantCheckResult) ([]invariant.Inv
 		}, nil
 	}
 
-	if metadata.HeartBeatTimeout > 0 && metadata.TimeoutType.String() == types.TimeoutTypeHeartbeat.String() {
-		if metadata.RetryPolicy == nil {
+	if act.HeartBeatTimeout > 0 && act.TimeoutType.String() == types.TimeoutTypeHeartbeat.String() {
+		if act.RetryPolicy == nil {
 			return []invariant.InvariantRootCauseResult{
 				{
 					IssueID:   issue.IssueID,

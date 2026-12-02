@@ -92,18 +92,18 @@ func (mr *MockProcessorMockRecorder) FailoverPartitions(partitions any) *gomock.
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FailoverPartitions", reflect.TypeOf((*MockProcessor)(nil).FailoverPartitions), partitions)
 }
 
-// ProcessPartition mocks base method.
-func (m *MockProcessor) ProcessPartition(ctx context.Context, domainID, clusterAttributeScope, clusterAttributeName string) error {
+// ProcessPartitions mocks base method.
+func (m *MockProcessor) ProcessPartitions(ctx context.Context, partitions []Partition) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ProcessPartition", ctx, domainID, clusterAttributeScope, clusterAttributeName)
+	ret := m.ctrl.Call(m, "ProcessPartitions", ctx, partitions)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// ProcessPartition indicates an expected call of ProcessPartition.
-func (mr *MockProcessorMockRecorder) ProcessPartition(ctx, domainID, clusterAttributeScope, clusterAttributeName any) *gomock.Call {
+// ProcessPartitions indicates an expected call of ProcessPartitions.
+func (mr *MockProcessorMockRecorder) ProcessPartitions(ctx, partitions any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ProcessPartition", reflect.TypeOf((*MockProcessor)(nil).ProcessPartition), ctx, domainID, clusterAttributeScope, clusterAttributeName)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ProcessPartitions", reflect.TypeOf((*MockProcessor)(nil).ProcessPartitions), ctx, partitions)
 }
 
 // ProcessShard mocks base method.
@@ -121,25 +121,29 @@ func (mr *MockProcessorMockRecorder) ProcessShard(ctx any) *gomock.Call {
 }
 
 // Start mocks base method.
-func (m *MockProcessor) Start() {
+func (m *MockProcessor) Start(arg0 context.Context) error {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "Start")
+	ret := m.ctrl.Call(m, "Start", arg0)
+	ret0, _ := ret[0].(error)
+	return ret0
 }
 
 // Start indicates an expected call of Start.
-func (mr *MockProcessorMockRecorder) Start() *gomock.Call {
+func (mr *MockProcessorMockRecorder) Start(arg0 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Start", reflect.TypeOf((*MockProcessor)(nil).Start))
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Start", reflect.TypeOf((*MockProcessor)(nil).Start), arg0)
 }
 
 // Stop mocks base method.
-func (m *MockProcessor) Stop() {
+func (m *MockProcessor) Stop(arg0 context.Context) error {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "Stop")
+	ret := m.ctrl.Call(m, "Stop", arg0)
+	ret0, _ := ret[0].(error)
+	return ret0
 }
 
 // Stop indicates an expected call of Stop.
-func (mr *MockProcessorMockRecorder) Stop() *gomock.Call {
+func (mr *MockProcessorMockRecorder) Stop(arg0 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Stop", reflect.TypeOf((*MockProcessor)(nil).Stop))
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Stop", reflect.TypeOf((*MockProcessor)(nil).Stop), arg0)
 }

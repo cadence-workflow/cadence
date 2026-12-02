@@ -50,6 +50,11 @@ func (g GRPCHandler) DescribeWorkflowExecution(ctx context.Context, request *his
 	return proto.FromHistoryDescribeWorkflowExecutionResponse(response), proto.FromError(err)
 }
 
+func (g GRPCHandler) EnqueueAsyncWorkflowMessage(ctx context.Context, request *historyv1.EnqueueAsyncWorkflowMessageRequest) (*historyv1.EnqueueAsyncWorkflowMessageResponse, error) {
+	response, err := g.h.EnqueueAsyncWorkflowMessage(ctx, proto.ToHistoryEnqueueAsyncWorkflowMessageRequest(request))
+	return proto.FromHistoryEnqueueAsyncWorkflowMessageResponse(response), proto.FromError(err)
+}
+
 func (g GRPCHandler) GetCrossClusterTasks(ctx context.Context, request *historyv1.GetCrossClusterTasksRequest) (*historyv1.GetCrossClusterTasksResponse, error) {
 	response, err := g.h.GetCrossClusterTasks(ctx, proto.ToHistoryGetCrossClusterTasksRequest(request))
 	return proto.FromHistoryGetCrossClusterTasksResponse(response), proto.FromError(err)
@@ -135,6 +140,11 @@ func (g GRPCHandler) RecordDecisionTaskStarted(ctx context.Context, request *his
 	return proto.FromHistoryRecordDecisionTaskStartedResponse(response), proto.FromError(err)
 }
 
+func (g GRPCHandler) RecordSemaphoreAcquired(ctx context.Context, request *historyv1.RecordSemaphoreAcquiredRequest) (*historyv1.RecordSemaphoreAcquiredResponse, error) {
+	response, err := g.h.RecordSemaphoreAcquired(ctx, proto.ToHistoryRecordSemaphoreAcquiredRequest(request))
+	return proto.FromHistoryRecordSemaphoreAcquiredResponse(response), proto.FromError(err)
+}
+
 func (g GRPCHandler) RefreshWorkflowTasks(ctx context.Context, request *historyv1.RefreshWorkflowTasksRequest) (*historyv1.RefreshWorkflowTasksResponse, error) {
 	err := g.h.RefreshWorkflowTasks(ctx, proto.ToHistoryRefreshWorkflowTasksRequest(request))
 	return &historyv1.RefreshWorkflowTasksResponse{}, proto.FromError(err)
@@ -153,6 +163,11 @@ func (g GRPCHandler) RemoveTask(ctx context.Context, request *historyv1.RemoveTa
 func (g GRPCHandler) ReplicateEventsV2(ctx context.Context, request *historyv1.ReplicateEventsV2Request) (*historyv1.ReplicateEventsV2Response, error) {
 	err := g.h.ReplicateEventsV2(ctx, proto.ToHistoryReplicateEventsV2Request(request))
 	return &historyv1.ReplicateEventsV2Response{}, proto.FromError(err)
+}
+
+func (g GRPCHandler) ReplicateWorkflowPreparingEnded(ctx context.Context, request *historyv1.ReplicateWorkflowPreparingEndedRequest) (*historyv1.ReplicateWorkflowPreparingEndedResponse, error) {
+	err := g.h.ReplicateWorkflowPreparingEnded(ctx, proto.ToHistoryReplicateWorkflowPreparingEndedRequest(request))
+	return &historyv1.ReplicateWorkflowPreparingEndedResponse{}, proto.FromError(err)
 }
 
 func (g GRPCHandler) RequestCancelWorkflowExecution(ctx context.Context, request *historyv1.RequestCancelWorkflowExecutionRequest) (*historyv1.RequestCancelWorkflowExecutionResponse, error) {

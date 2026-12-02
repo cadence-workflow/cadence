@@ -266,6 +266,120 @@ func (v *FailoverMarkerAttributes) ByteSize() uint64 {
 	return size
 }
 
+type SemaphoreMetadataTaskAttributes struct {
+	DomainID       string `json:"domainID,omitempty"`
+	SemaphoreName  string `json:"semaphoreName,omitempty"`
+	Capacity       int32  `json:"capacity,omitempty"`
+	BucketCapacity int32  `json:"bucketCapacity,omitempty"`
+}
+
+// GetDomainID is an internal getter
+func (v *SemaphoreMetadataTaskAttributes) GetDomainID() (o string) {
+	if v != nil {
+		return v.DomainID
+	}
+	return
+}
+
+// GetSemaphoreName is an internal getter
+func (v *SemaphoreMetadataTaskAttributes) GetSemaphoreName() (o string) {
+	if v != nil {
+		return v.SemaphoreName
+	}
+	return
+}
+
+// GetCapacity is an internal getter
+func (v *SemaphoreMetadataTaskAttributes) GetCapacity() (o int32) {
+	if v != nil {
+		return v.Capacity
+	}
+	return
+}
+
+// GetBucketCapacity is an internal getter
+func (v *SemaphoreMetadataTaskAttributes) GetBucketCapacity() (o int32) {
+	if v != nil {
+		return v.BucketCapacity
+	}
+	return
+}
+
+// ByteSize returns the approximate memory used in bytes
+func (v *SemaphoreMetadataTaskAttributes) ByteSize() uint64 {
+	if v == nil {
+		return 0
+	}
+
+	size := uint64(unsafe.Sizeof(*v))
+	size += uint64(len(v.DomainID))
+	size += uint64(len(v.SemaphoreName))
+
+	return size
+}
+
+// WorkflowPreparingEndedTaskAttributes tells the standby clusters that the preparing phase of a
+// run ended, for example when a workflow import ends. While a run is preparing, it does not run
+// and it accepts no change. Its events replicate to the standby clusters like other events, but
+// no event marks the end of the preparing phase, so this task carries it.
+// The receiver takes the run out of the preparing phase and gets the state of the run from its
+// own history. The version history is the current branch of the run when the preparing phase
+// ended. The receiver uses it to make sure that its own history has the same events before it
+// changes the state.
+type WorkflowPreparingEndedTaskAttributes struct {
+	DomainID       string          `json:"domainId,omitempty"`
+	WorkflowID     string          `json:"workflowId,omitempty"`
+	RunID          string          `json:"runId,omitempty"`
+	VersionHistory *VersionHistory `json:"versionHistory,omitempty"`
+}
+
+// GetDomainID is an internal getter
+func (v *WorkflowPreparingEndedTaskAttributes) GetDomainID() (o string) {
+	if v != nil {
+		return v.DomainID
+	}
+	return
+}
+
+// GetWorkflowID is an internal getter
+func (v *WorkflowPreparingEndedTaskAttributes) GetWorkflowID() (o string) {
+	if v != nil {
+		return v.WorkflowID
+	}
+	return
+}
+
+// GetRunID is an internal getter
+func (v *WorkflowPreparingEndedTaskAttributes) GetRunID() (o string) {
+	if v != nil {
+		return v.RunID
+	}
+	return
+}
+
+// GetVersionHistory is an internal getter
+func (v *WorkflowPreparingEndedTaskAttributes) GetVersionHistory() (o *VersionHistory) {
+	if v != nil && v.VersionHistory != nil {
+		return v.VersionHistory
+	}
+	return
+}
+
+// ByteSize returns the approximate memory used in bytes
+func (v *WorkflowPreparingEndedTaskAttributes) ByteSize() uint64 {
+	if v == nil {
+		return 0
+	}
+
+	size := uint64(unsafe.Sizeof(*v))
+	size += uint64(len(v.DomainID))
+	size += uint64(len(v.WorkflowID))
+	size += uint64(len(v.RunID))
+	size += v.VersionHistory.ByteSize()
+
+	return size
+}
+
 // FailoverMarkers is an internal type (TBD...)
 type FailoverMarkers struct {
 	FailoverMarkers []*FailoverMarkerAttributes `json:"failoverMarkers,omitempty"`
@@ -734,6 +848,10 @@ type ReplicationTask struct {
 	HistoryTaskV2Attributes       *HistoryTaskV2Attributes       `json:"historyTaskV2Attributes,omitempty"`
 	FailoverMarkerAttributes      *FailoverMarkerAttributes      `json:"failoverMarkerAttributes,omitempty"`
 	CreationTime                  *int64                         `json:"creationTime,omitempty"`
+	// SemaphoreMetadataTaskAttributes is set when TaskType is ReplicationTaskTypeSemaphoreMetadata.
+	SemaphoreMetadataTaskAttributes *SemaphoreMetadataTaskAttributes `json:"semaphoreMetadataTaskAttributes,omitempty"`
+	// WorkflowPreparingEndedTaskAttributes is set when TaskType is ReplicationTaskTypeWorkflowPreparingEnded.
+	WorkflowPreparingEndedTaskAttributes *WorkflowPreparingEndedTaskAttributes `json:"workflowPreparingEndedTaskAttributes,omitempty"`
 }
 
 // GetTaskType is an internal getter (TBD...)
@@ -789,6 +907,22 @@ func (v *ReplicationTask) GetFailoverMarkerAttributes() (o *FailoverMarkerAttrib
 	return
 }
 
+// GetSemaphoreMetadataTaskAttributes is an internal getter
+func (v *ReplicationTask) GetSemaphoreMetadataTaskAttributes() (o *SemaphoreMetadataTaskAttributes) {
+	if v != nil && v.SemaphoreMetadataTaskAttributes != nil {
+		return v.SemaphoreMetadataTaskAttributes
+	}
+	return
+}
+
+// GetWorkflowPreparingEndedTaskAttributes is an internal getter
+func (v *ReplicationTask) GetWorkflowPreparingEndedTaskAttributes() (o *WorkflowPreparingEndedTaskAttributes) {
+	if v != nil && v.WorkflowPreparingEndedTaskAttributes != nil {
+		return v.WorkflowPreparingEndedTaskAttributes
+	}
+	return
+}
+
 // GetCreationTime is an internal getter (TBD...)
 func (v *ReplicationTask) GetCreationTime() (o int64) {
 	if v != nil && v.CreationTime != nil {
@@ -813,6 +947,8 @@ func (v *ReplicationTask) ByteSize() uint64 {
 	if v.CreationTime != nil {
 		size += uint64(unsafe.Sizeof(*v.CreationTime))
 	}
+	size += v.SemaphoreMetadataTaskAttributes.ByteSize()
+	size += v.WorkflowPreparingEndedTaskAttributes.ByteSize()
 
 	return size
 }
@@ -928,6 +1064,10 @@ func (e ReplicationTaskType) String() string {
 		return "HistoryV2"
 	case 6:
 		return "FailoverMarker"
+	case 7:
+		return "SemaphoreMetadata"
+	case 8:
+		return "WorkflowPreparingEnded"
 	}
 	return fmt.Sprintf("ReplicationTaskType(%d)", w)
 }
@@ -955,6 +1095,12 @@ func (e *ReplicationTaskType) UnmarshalText(value []byte) error {
 		return nil
 	case "FAILOVERMARKER":
 		*e = ReplicationTaskTypeFailoverMarker
+		return nil
+	case "SEMAPHOREMETADATA":
+		*e = ReplicationTaskTypeSemaphoreMetadata
+		return nil
+	case "WORKFLOWPREPARINGENDED":
+		*e = ReplicationTaskTypeWorkflowPreparingEnded
 		return nil
 	default:
 		val, err := strconv.ParseInt(s, 10, 32)
@@ -986,6 +1132,10 @@ const (
 	ReplicationTaskTypeHistoryV2
 	// ReplicationTaskTypeFailoverMarker is an option for ReplicationTaskType
 	ReplicationTaskTypeFailoverMarker
+	// ReplicationTaskTypeSemaphoreMetadata is an option for ReplicationTaskType
+	ReplicationTaskTypeSemaphoreMetadata
+	// ReplicationTaskTypeWorkflowPreparingEnded is an option for ReplicationTaskType
+	ReplicationTaskTypeWorkflowPreparingEnded
 )
 
 // ByteSize returns the approximate memory used in bytes

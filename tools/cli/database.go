@@ -60,7 +60,7 @@ func getDBFlags() []cli.Flag {
 			Name:    FlagServiceZone,
 			Aliases: []string{"sz"},
 			Usage:   "service zone for loading service configuration",
-			EnvVars: []string{config.EnvKeyAvailabilityZone},
+			EnvVars: []string{config.EnvKeyAvailabilityZone, config.EnvKeyAvailabilityZoneLegacy},
 		},
 		&cli.StringFlag{
 			Name:  FlagDBType,
@@ -369,7 +369,9 @@ func overrideSQLDataStore(c *cli.Context, cfg *config.SQL) {
 }
 
 func overrideTLS(c *cli.Context, tls *config.TLS) {
-	tls.Enabled = c.Bool(FlagEnableTLS)
+	if c.IsSet(FlagEnableTLS) {
+		tls.Enabled = c.Bool(FlagEnableTLS)
+	}
 
 	if c.IsSet(FlagTLSCertPath) {
 		tls.CertFile = c.String(FlagTLSCertPath)

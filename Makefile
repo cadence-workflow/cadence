@@ -416,7 +416,7 @@ $(BUILD)/code-lint: $(LINT_SRC) $(BIN)/revive $(BIN)/nilaway | $(BUILD)
 		  exit 1; \
 		fi
 	$Q echo "nilaway check..."
-	$Q GOTOOLCHAIN=go1.25.12 $(BIN)/nilaway -test=false github.com/uber/cadence/common/types/mapper/...
+	$Q GOTOOLCHAIN=go1.26.10 $(BIN)/nilaway -test=false github.com/uber/cadence/common/types/mapper/...
 	$Q touch $@
 
 $(BUILD)/goversion-lint: go.work Dockerfile docker/github_actions/Dockerfile${DOCKERFILE_SUFFIX}
@@ -524,11 +524,6 @@ BINS += cadence-canary
 cadence-canary: $(BINS_DEPEND_ON)
 	$Q echo "compiling cadence-canary with OS: $(GOOS), ARCH: $(GOARCH)"
 	$Q ./scripts/build-with-ldflags.sh -o $@ cmd/canary/main.go
-
-BINS += sharddistributor-canary
-sharddistributor-canary: $(BINS_DEPEND_ON)
-	$Q echo "compiling sharddistributor-canary with OS: $(GOOS), ARCH: $(GOARCH)"
-	$Q ./scripts/build-with-ldflags.sh -o $@ cmd/sharddistributor-canary/main.go
 
 BINS += cadence-bench
 cadence-bench: $(BINS_DEPEND_ON)
@@ -826,9 +821,6 @@ start-xdc-cluster2: cadence-server
 
 start-canary: cadence-canary
 	./cadence-canary start
-
-start-sharddistributor-canary: sharddistributor-canary
-	./sharddistributor-canary start
 
 start-bench: cadence-bench
 	./cadence-bench start

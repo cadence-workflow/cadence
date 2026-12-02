@@ -32,7 +32,7 @@ func WithCommonEnumFuzzers() FuzzOption {
 			*e = types.PendingDecisionState(c.Intn(2)) // 0-1
 		},
 		func(e *types.QueryTaskCompletedType, c fuzz.Continue) {
-			*e = types.QueryTaskCompletedType(c.Intn(3)) // 0-2
+			*e = types.QueryTaskCompletedType(c.Intn(2)) // 0-1: Completed, Failed
 		},
 		func(e *types.QueryResultType, c fuzz.Continue) {
 			*e = types.QueryResultType(c.Intn(2)) // 0-1: Answered, Failed
@@ -44,7 +44,7 @@ func WithCommonEnumFuzzers() FuzzOption {
 			*e = types.CronOverlapPolicy(c.Intn(2)) // 0-1: Skipped, BufferOne
 		},
 		func(e *types.WorkflowExecutionStatus, c fuzz.Continue) {
-			*e = types.WorkflowExecutionStatus(c.Intn(8)) // 0-7: Pending, Started, Completed, Failed, Canceled, Terminated, ContinuedAsNew, TimedOut
+			*e = types.WorkflowExecutionStatus(c.Intn(9)) // 0-8: Pending, Started, Completed, Failed, Canceled, Terminated, ContinuedAsNew, TimedOut, Preparing
 		},
 	)
 }
@@ -70,7 +70,7 @@ func DomainOperationFuzzer(e *types.DomainOperation, c fuzz.Continue) {
 }
 
 func ReplicationTaskTypeFuzzer(e *types.ReplicationTaskType, c fuzz.Continue) {
-	*e = types.ReplicationTaskType(c.Intn(7)) // 0-6: Domain, History, SyncShardStatus, SyncActivity, HistoryMetadata, HistoryV2, FailoverMarker
+	*e = types.ReplicationTaskType(c.Intn(9)) // 0-8: Domain, History, SyncShardStatus, SyncActivity, HistoryMetadata, HistoryV2, FailoverMarker, SemaphoreMetadata, WorkflowPreparingEnded
 }
 
 func WorkflowStateFuzzer(e *int32, c fuzz.Continue) {

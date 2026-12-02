@@ -109,6 +109,7 @@ func Test_parseWorkflowExecutionInfo(t *testing.T) {
 					"has_retry_policy":                         true,
 					"init_interval":                            10,
 					"backoff_coefficient":                      1.5,
+					"jitter_coefficient":                       0.2,
 					"max_interval":                             20,
 					"max_attempts":                             13,
 					"expiration_time":                          timeNow,
@@ -125,6 +126,10 @@ func Test_parseWorkflowExecutionInfo(t *testing.T) {
 					"auto_reset_points_encoding":               "Proto3",
 					"active_cluster_selection_policy":          activeClusterSelectionPolicyData,
 					"active_cluster_selection_policy_encoding": "Proto3",
+					"import_source_workflow_id":                "import_source_workflow_id",
+					"import_source_run_id":                     newMockUUID("import_source_run_id"),
+					"import_timestamp":                         timeNow,
+					"import_in_progress":                       true,
 				},
 				"next_event_id": int64(5),
 			},
@@ -173,6 +178,7 @@ func Test_parseWorkflowExecutionInfo(t *testing.T) {
 				HasRetryPolicy:                     true,
 				InitialInterval:                    common.SecondsToDuration(int64(10)),
 				BackoffCoefficient:                 1.5,
+				JitterCoefficient:                  0.2,
 				MaximumInterval:                    common.SecondsToDuration(int64(20)),
 				MaximumAttempts:                    int32(13),
 				ExpirationTime:                     timeNow,
@@ -180,7 +186,23 @@ func Test_parseWorkflowExecutionInfo(t *testing.T) {
 				Memo:                               memo,
 				PartitionConfig:                    partitionConfig,
 				ActiveClusterSelectionPolicy:       persistence.NewDataBlob(activeClusterSelectionPolicyData, "Proto3"),
+				ImportSourceExecution: &types.WorkflowExecution{
+					WorkflowID: "import_source_workflow_id",
+					RunID:      "import_source_run_id",
+				},
+				ImportTimestamp:  timeNow,
+				ImportInProgress: true,
 			},
+		},
+		{
+			name: "null import source fields",
+			args: map[string]interface{}{
+				"execution": map[string]interface{}{
+					"import_source_workflow_id": "",
+					"import_source_run_id":      newMockUUID(cql.UUID{}.String()),
+				},
+			},
+			want: &persistence.InternalWorkflowExecutionInfo{},
 		},
 		{
 			name: "uuid fields",
@@ -284,6 +306,9 @@ func Test_parseWorkflowExecutionInfo(t *testing.T) {
 			assert.Equal(t, result.DecisionAttempt, tt.want.DecisionAttempt)
 			assert.Equal(t, result.ParentDomainID, tt.want.ParentDomainID)
 			assert.Equal(t, result.ActiveClusterSelectionPolicy, tt.want.ActiveClusterSelectionPolicy)
+			assert.Equal(t, tt.want.ImportSourceExecution, result.ImportSourceExecution)
+			assert.Equal(t, tt.want.ImportTimestamp, result.ImportTimestamp)
+			assert.Equal(t, tt.want.ImportInProgress, result.ImportInProgress)
 		})
 	}
 }
@@ -414,6 +439,7 @@ func Test_parseActivityInfo(t *testing.T) {
 		"has_retry_policy":            true,
 		"init_interval":               11,
 		"backoff_coefficient":         1.5,
+		"jitter_coefficient":          0.2,
 		"max_interval":                12,
 		"max_attempts":                13,
 		"expiration_time":             timeNow,
@@ -453,6 +479,7 @@ func Test_parseActivityInfo(t *testing.T) {
 		HasRetryPolicy:           true,
 		InitialInterval:          common.SecondsToDuration(int64(11)),
 		BackoffCoefficient:       1.5,
+		JitterCoefficient:        0.2,
 		MaximumInterval:          common.SecondsToDuration(int64(12)),
 		MaximumAttempts:          int32(13),
 		ExpirationTime:           timeNow,
@@ -648,6 +675,7 @@ func Test_parseTransferTaskInfo(t *testing.T) {
 		"version":                    int64(4),
 		"original_task_list":         "original_task_list",
 		"original_task_list_kind":    2,
+		"semaphore_name":             "semaphore_name",
 	}
 	expected := &persistence.TransferTaskInfo{
 		DomainID:                "domain_id",
@@ -667,6 +695,7 @@ func Test_parseTransferTaskInfo(t *testing.T) {
 		Version:                 int64(4),
 		OriginalTaskList:        "original_task_list",
 		OriginalTaskListKind:    types.TaskListKindEphemeral,
+		SemaphoreName:           "semaphore_name",
 	}
 	assert.Equal(t, expected, parseTransferTaskInfo(testInput))
 

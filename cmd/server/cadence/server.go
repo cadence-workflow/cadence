@@ -1,39 +1,11 @@
-// Copyright (c) 2017 Uber Technologies, Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-// copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in
-// all copies or substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-// THE SOFTWARE.
-
 package cadence
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"time"
 
 	sharddistributorv1 "github.com/cadence-workflow/shard-manager/.gen/proto/sharddistributor/v1"
-	"github.com/cadence-workflow/shard-manager/client/sharddistributor"
-	smgrpc "github.com/cadence-workflow/shard-manager/client/wrappers/grpc"
-	smmetered "github.com/cadence-workflow/shard-manager/client/wrappers/metered"
-	smretryable "github.com/cadence-workflow/shard-manager/client/wrappers/retryable"
-	smtimeoutwrapper "github.com/cadence-workflow/shard-manager/client/wrappers/timeout"
-	smcommon "github.com/cadence-workflow/shard-manager/common"
-	smmetrics "github.com/cadence-workflow/shard-manager/common/metrics"
 	"github.com/cadence-workflow/shard-manager/service/sharddistributor/client/spectatorclient"
 	"github.com/startreedata/pinot-client-go/pinot"
 	"github.com/uber-go/tally"
@@ -42,6 +14,7 @@ import (
 	"go.uber.org/cadence/compatibility"
 	"go.uber.org/zap"
 
+	matchingClient "github.com/uber/cadence/client/matching"
 	"github.com/uber/cadence/common"
 	"github.com/uber/cadence/common/archiver"
 	"github.com/uber/cadence/common/archiver/provider"
@@ -61,7 +34,6 @@ import (
 	"github.com/uber/cadence/common/membership"
 	"github.com/uber/cadence/common/messaging/kafka"
 	"github.com/uber/cadence/common/metrics"
-	"github.com/uber/cadence/common/peerprovider/ringpopprovider"
 	pnt "github.com/uber/cadence/common/pinot"
 	"github.com/uber/cadence/common/resource"
 	"github.com/uber/cadence/common/rpc"
@@ -71,6 +43,7 @@ import (
 	"github.com/uber/cadence/service/matching"
 	"github.com/uber/cadence/service/worker"
 	diagnosticsInvariant "github.com/uber/cadence/service/worker/diagnostics/invariant"
+	"github.com/uber/cadence/service/worker/diagnostics/invariant/antipatterns"
 	"github.com/uber/cadence/service/worker/diagnostics/invariant/failure"
 	"github.com/uber/cadence/service/worker/diagnostics/invariant/retry"
 	"github.com/uber/cadence/service/worker/diagnostics/invariant/timeout"
@@ -92,6 +65,7 @@ type (
 		scope                    tally.Scope
 		metricsClient            metrics.Client
 		rpcFactory               rpc.Factory
+		peerProvider             membership.PeerProvider
 		archivalMetadata         archiver.ArchivalMetadata
 		archiverProvider         provider.ArchiverProvider
 	}
@@ -99,7 +73,7 @@ type (
 
 // newServer returns a new instance of a daemon
 // that represents a cadence service
-func newServer(service string, cfg config.Config, logger log.Logger, zapLogger *zap.Logger, dynamicCfgClient dynamicconfig.Client, dynamicCollection *dynamicconfig.Collection, operationalConfigStore configstore.Client, operationalDynamicConfig *dynamicconfig.Collection, scope tally.Scope, metricsClient metrics.Client, rpcFactory rpc.Factory, archivalMetadata archiver.ArchivalMetadata, archiverProvider provider.ArchiverProvider) common.Daemon {
+func newServer(service string, cfg config.Config, logger log.Logger, zapLogger *zap.Logger, dynamicCfgClient dynamicconfig.Client, dynamicCollection *dynamicconfig.Collection, operationalConfigStore configstore.Client, operationalDynamicConfig *dynamicconfig.Collection, scope tally.Scope, metricsClient metrics.Client, rpcFactory rpc.Factory, peerProvider membership.PeerProvider, archivalMetadata archiver.ArchivalMetadata, archiverProvider provider.ArchiverProvider) common.Daemon {
 	return &server{
 		cfg:                      cfg,
 		name:                     service,
@@ -113,6 +87,7 @@ func newServer(service string, cfg config.Config, logger log.Logger, zapLogger *
 		scope:                    scope,
 		metricsClient:            metricsClient,
 		rpcFactory:               rpcFactory,
+		peerProvider:             peerProvider,
 		archivalMetadata:         archivalMetadata,
 		archiverProvider:         archiverProvider,
 	}
@@ -171,27 +146,19 @@ func (s *server) startService() common.Daemon {
 
 	params.OperationalConfigStore = s.operationalConfigStore
 	params.OperationalDynamicConfig = s.operationalDynamicConfig
-	params.PercentageOnboarded = membership.NewPercentageOnboarded(
+	params.TaskListDifferentiator = matchingClient.NewTaskListDifferentiator(
 		params.MetricsClient,
+		s.operationalDynamicConfig.GetBoolProperty(dynamicproperties.MatchingExcludeShortLivedTaskListsFromShardManager),
+		s.operationalDynamicConfig.GetBoolProperty(dynamicproperties.MatchingShardTaskListsByHashForShardManager),
+		s.operationalDynamicConfig.GetBoolProperty(dynamicproperties.MatchingHashDomainIDForShardManager),
 		s.operationalDynamicConfig.GetIntProperty(dynamicproperties.MatchingPercentageOnboardedToShardManager),
+		s.cfg.NumMatchingShards,
 	)
 
 	params.RPCFactory = s.rpcFactory
 
-	peerProvider, err := ringpopprovider.New(
-		params.Name,
-		&s.cfg.Ringpop,
-		s.rpcFactory.GetTChannel(),
-		membership.PortMap{
-			membership.PortGRPC:     svcCfg.RPC.GRPCPort,
-			membership.PortTchannel: svcCfg.RPC.Port,
-		},
-		params.Logger,
-	)
-
-	if err != nil {
-		s.logger.Fatal("ringpop provider failed", tag.Error(err))
-	}
+	// PeerProvider is now injected via Fx (ringpopfx.Module) instead of manual initialization
+	peerProvider := s.peerProvider
 
 	shardDistributorClient := s.createShardDistributorClient(params)
 	var spectator spectatorclient.Spectator
@@ -199,17 +166,15 @@ func (s *server) startService() common.Daemon {
 		if len(s.cfg.ShardDistributorMatchingConfig.Namespaces) > 1 {
 			s.logger.Fatal("spectator does not support multiple namespaces", tag.Value(s.cfg.ShardDistributorMatchingConfig.Namespaces))
 		}
-		matchingPercentageOnboarded := params.PercentageOnboarded
-
+		hedgeShare := s.operationalDynamicConfig.GetFloat64Property(dynamicproperties.ShardDistributorClientHedgeShare)
 		spectatorParams := spectatorclient.Params{
-			Client:       shardDistributorClient,
+			YarpcClient:  shardDistributorClient,
 			MetricsScope: params.MetricScope,
 			Logger:       params.ZapLogger,
 			Config:       s.cfg.ShardDistributorMatchingConfig,
 			TimeSource:   clock.NewSMTimeSourceAdapter(clock.NewRealTimeSource()),
-			Enabled: func() bool {
-				return matchingPercentageOnboarded.Value() > 0
-			},
+			Enabled:      params.TaskListDifferentiator.ShardDistributorEnabled,
+			HedgeShare:   func() float64 { return hedgeShare() },
 		}
 		namespace := s.cfg.ShardDistributorMatchingConfig.Namespaces[0].Namespace
 		spectator, err = spectatorclient.NewSpectatorWithNamespace(
@@ -219,11 +184,7 @@ func (s *server) startService() common.Daemon {
 		if err != nil {
 			s.logger.Fatal("error creating spectator", tag.Error(err))
 		}
-
-		// Start the spectator to begin watching namespace state
-		if err := spectator.Start(context.Background()); err != nil {
-			s.logger.Fatal("error starting spectator", tag.Error(err))
-		}
+		params.Spectator = spectator
 	} else {
 		s.logger.Warn("Shard distributor client not configured, spectator will not be started")
 	}
@@ -233,20 +194,11 @@ func (s *server) startService() common.Daemon {
 		params.HashRings[s] = membership.NewHashring(s, peerProvider, clock.NewRealTimeSource(), params.Logger, params.MetricsClient.Scope(metrics.HashringScope))
 	}
 
-	wrappedRings := s.wrapHashRingsWithShardDistributor(
-		params.HashRings,
-		spectator,
-		s.operationalDynamicConfig,
-		params.PercentageOnboarded,
-		params.Logger,
-		params.MetricsClient.Scope(metrics.ShardDistributorResolverScope),
-	)
-
 	params.MembershipResolver, err = membership.NewResolver(
 		peerProvider,
 		params.MetricsClient,
 		params.Logger,
-		wrappedRings,
+		params.HashRings,
 	)
 
 	if err != nil {
@@ -309,7 +261,7 @@ func (s *server) startService() common.Daemon {
 	}
 
 	params.KafkaConfig = s.cfg.Kafka
-	params.DiagnosticsInvariants = []diagnosticsInvariant.Invariant{timeout.NewInvariant(timeout.Params{Client: params.PublicClient}), failure.NewInvariant(), retry.NewInvariant(), timeoutrisk.NewInvariant()}
+	params.DiagnosticsInvariants = []diagnosticsInvariant.Invariant{timeout.NewInvariant(timeout.Params{Client: params.PublicClient}), failure.NewInvariant(), retry.NewInvariant(), timeoutrisk.NewInvariant(), antipatterns.NewInvariant()}
 	params.ShardDistributorMatchingConfig = s.cfg.ShardDistributorMatchingConfig
 
 	params.Logger.Info("Starting service " + s.name)
@@ -337,30 +289,9 @@ func (s *server) startService() common.Daemon {
 	return daemon
 }
 
-func (*server) wrapHashRingsWithShardDistributor(
-	hashRings map[string]membership.SingleProvider,
-	spectator spectatorclient.Spectator,
-	operationalDC *dynamicconfig.Collection,
-	percentageOnboarded membership.PercentageOnboarded,
-	logger log.Logger,
-	metricsScope metrics.Scope,
-) map[string]membership.SingleProvider {
-	if _, ok := hashRings[service.Matching]; ok {
-		hashRings[service.Matching] = membership.NewShardDistributorResolver(
-			spectator,
-			operationalDC.GetBoolProperty(dynamicproperties.MatchingExcludeShortLivedTaskListsFromShardManager),
-			percentageOnboarded,
-			hashRings[service.Matching],
-			logger,
-			metricsScope,
-		)
-	}
-	return hashRings
-}
-
 func (*server) createShardDistributorClient(
 	params resource.Params,
-) sharddistributor.Client {
+) sharddistributorv1.ShardDistributorAPIYARPCClient {
 	shardDistributorClientConfig, ok := params.RPCFactory.GetDispatcher().OutboundConfig(service.ShardDistributor)
 
 	if !ok {
@@ -374,21 +305,7 @@ func (*server) createShardDistributorClient(
 		params.Logger.Error("shard distributor client does not support stream outbound will fail back to hashring")
 		return nil
 	}
-
-	shardDistributorClient := smgrpc.NewShardDistributorClient(
-		sharddistributorv1.NewShardDistributorAPIYARPCClient(shardDistributorClientConfig),
-	)
-	shardDistributorClient = smtimeoutwrapper.NewShardDistributorClient(shardDistributorClient, smtimeoutwrapper.ShardDistributorDefaultTimeout)
-	shardDistributorClient = smretryable.NewShardDistributorClient(
-		shardDistributorClient,
-		smcommon.CreateShardDistributorServiceRetryPolicy(),
-		smcommon.IsServiceTransientError,
-	)
-	if params.MetricScope != nil {
-		metricsClient := smmetrics.NewClient(params.MetricScope, smmetrics.ShardDistributor, smmetrics.MigrationConfig{})
-		shardDistributorClient = smmetered.NewShardDistributorClient(shardDistributorClient, metricsClient)
-	}
-	return shardDistributorClient
+	return sharddistributorv1.NewShardDistributorAPIYARPCClient(shardDistributorClientConfig)
 }
 
 // execute runs the daemon in a separate go routine

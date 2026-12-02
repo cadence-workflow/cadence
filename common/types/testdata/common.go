@@ -167,6 +167,7 @@ var (
 		MaximumAttempts:             3,
 		NonRetriableErrorReasons:    []string{"a", "b"},
 		ExpirationIntervalInSeconds: 4,
+		JitterCoefficient:           0.1,
 	}
 	Header = types.Header{
 		Fields: map[string][]byte{
@@ -207,6 +208,7 @@ var (
 	DataBlob = types.DataBlob{
 		EncodingType: &EncodingType,
 		Data:         []byte{7, 7, 7},
+		Checksum:     []byte{1, 2, 3, 4},
 	}
 	DataBlobArray = []*types.DataBlob{
 		&DataBlob,

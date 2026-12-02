@@ -63,6 +63,7 @@ type Handler interface {
 	RecordActivityTaskHeartbeat(context.Context, *types.HistoryRecordActivityTaskHeartbeatRequest) (*types.RecordActivityTaskHeartbeatResponse, error)
 	RecordActivityTaskStarted(context.Context, *types.RecordActivityTaskStartedRequest) (*types.RecordActivityTaskStartedResponse, error)
 	RecordChildExecutionCompleted(context.Context, *types.RecordChildExecutionCompletedRequest) error
+	RecordSemaphoreAcquired(context.Context, *types.RecordSemaphoreAcquiredRequest) (*types.RecordSemaphoreAcquiredResponse, error)
 	RecordDecisionTaskStarted(context.Context, *types.RecordDecisionTaskStartedRequest) (*types.RecordDecisionTaskStartedResponse, error)
 	RefreshWorkflowTasks(context.Context, *types.HistoryRefreshWorkflowTasksRequest) error
 	RemoveSignalMutableState(context.Context, *types.RemoveSignalMutableStateRequest) error
@@ -83,8 +84,10 @@ type Handler interface {
 	SignalWorkflowExecution(context.Context, *types.HistorySignalWorkflowExecutionRequest) error
 	StartWorkflowExecution(context.Context, *types.HistoryStartWorkflowExecutionRequest) (*types.StartWorkflowExecutionResponse, error)
 	SyncActivity(context.Context, *types.SyncActivityRequest) error
+	ReplicateWorkflowPreparingEnded(context.Context, *types.ReplicateWorkflowPreparingEndedRequest) error
 	SyncShardStatus(context.Context, *types.SyncShardStatusRequest) error
 	TerminateWorkflowExecution(context.Context, *types.HistoryTerminateWorkflowExecutionRequest) error
 	GetFailoverInfo(context.Context, *types.GetFailoverInfoRequest) (*types.GetFailoverInfoResponse, error)
 	RatelimitUpdate(context.Context, *types.RatelimitUpdateRequest) (*types.RatelimitUpdateResponse, error)
+	EnqueueAsyncWorkflowMessage(context.Context, *types.EnqueueAsyncWorkflowMessageRequest) (*types.EnqueueAsyncWorkflowMessageResponse, error)
 }

@@ -132,6 +132,21 @@ func (mr *MockHandlerMockRecorder) DescribeWorkflowExecution(arg0, arg1 any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DescribeWorkflowExecution", reflect.TypeOf((*MockHandler)(nil).DescribeWorkflowExecution), arg0, arg1)
 }
 
+// EnqueueAsyncWorkflowMessage mocks base method.
+func (m *MockHandler) EnqueueAsyncWorkflowMessage(arg0 context.Context, arg1 *types.EnqueueAsyncWorkflowMessageRequest) (*types.EnqueueAsyncWorkflowMessageResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "EnqueueAsyncWorkflowMessage", arg0, arg1)
+	ret0, _ := ret[0].(*types.EnqueueAsyncWorkflowMessageResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// EnqueueAsyncWorkflowMessage indicates an expected call of EnqueueAsyncWorkflowMessage.
+func (mr *MockHandlerMockRecorder) EnqueueAsyncWorkflowMessage(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EnqueueAsyncWorkflowMessage", reflect.TypeOf((*MockHandler)(nil).EnqueueAsyncWorkflowMessage), arg0, arg1)
+}
+
 // GetCrossClusterTasks mocks base method.
 func (m *MockHandler) GetCrossClusterTasks(arg0 context.Context, arg1 *types.GetCrossClusterTasksRequest) (*types.GetCrossClusterTasksResponse, error) {
 	m.ctrl.T.Helper()
@@ -412,6 +427,21 @@ func (mr *MockHandlerMockRecorder) RecordDecisionTaskStarted(arg0, arg1 any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordDecisionTaskStarted", reflect.TypeOf((*MockHandler)(nil).RecordDecisionTaskStarted), arg0, arg1)
 }
 
+// RecordSemaphoreAcquired mocks base method.
+func (m *MockHandler) RecordSemaphoreAcquired(arg0 context.Context, arg1 *types.RecordSemaphoreAcquiredRequest) (*types.RecordSemaphoreAcquiredResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RecordSemaphoreAcquired", arg0, arg1)
+	ret0, _ := ret[0].(*types.RecordSemaphoreAcquiredResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RecordSemaphoreAcquired indicates an expected call of RecordSemaphoreAcquired.
+func (mr *MockHandlerMockRecorder) RecordSemaphoreAcquired(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordSemaphoreAcquired", reflect.TypeOf((*MockHandler)(nil).RecordSemaphoreAcquired), arg0, arg1)
+}
+
 // RefreshWorkflowTasks mocks base method.
 func (m *MockHandler) RefreshWorkflowTasks(arg0 context.Context, arg1 *types.HistoryRefreshWorkflowTasksRequest) error {
 	m.ctrl.T.Helper()
@@ -466,6 +496,20 @@ func (m *MockHandler) ReplicateEventsV2(arg0 context.Context, arg1 *types.Replic
 func (mr *MockHandlerMockRecorder) ReplicateEventsV2(arg0, arg1 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReplicateEventsV2", reflect.TypeOf((*MockHandler)(nil).ReplicateEventsV2), arg0, arg1)
+}
+
+// ReplicateWorkflowPreparingEnded mocks base method.
+func (m *MockHandler) ReplicateWorkflowPreparingEnded(arg0 context.Context, arg1 *types.ReplicateWorkflowPreparingEndedRequest) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReplicateWorkflowPreparingEnded", arg0, arg1)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ReplicateWorkflowPreparingEnded indicates an expected call of ReplicateWorkflowPreparingEnded.
+func (mr *MockHandlerMockRecorder) ReplicateWorkflowPreparingEnded(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReplicateWorkflowPreparingEnded", reflect.TypeOf((*MockHandler)(nil).ReplicateWorkflowPreparingEnded), arg0, arg1)
 }
 
 // RequestCancelWorkflowExecution mocks base method.

@@ -31,6 +31,7 @@ import (
 	"github.com/uber/cadence/common/backoff"
 	"github.com/uber/cadence/common/cache"
 	"github.com/uber/cadence/common/constants"
+	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
 	"github.com/uber/cadence/common/elasticsearch/validator"
 	"github.com/uber/cadence/common/log"
 	"github.com/uber/cadence/common/log/tag"
@@ -181,7 +182,7 @@ func (c *workflowSizeChecker) failWorkflowSizeExceedsLimit() (bool, error) {
 		)
 
 		attributes := &types.FailWorkflowExecutionDecisionAttributes{
-			Reason:  common.StringPtr(common.FailureReasonSizeExceedsLimit),
+			Reason:  common.StringPtr(common.FailureReasonHistorySizeExceedsLimit),
 			Details: []byte("Workflow history size / count exceeds limit."),
 		}
 
@@ -654,6 +655,70 @@ func (v *attrValidator) validateUpsertWorkflowSearchAttributes(
 	return v.searchAttributesValidator.ValidateSearchAttributes(attributes.GetSearchAttributes(), domainName)
 }
 
+func (v *attrValidator) validateAcquireSemaphoreAttributes(
+	attributes *types.AcquireSemaphoreDecisionAttributes,
+	metricsScope metrics.ScopeIdx,
+	domain string,
+) error {
+
+	if attributes == nil {
+		return &types.BadRequestError{Message: "AcquireSemaphoreDecisionAttributes is not set on decision."}
+	}
+	if attributes.GetSemaphoreName() == "" {
+		return &types.BadRequestError{Message: "SemaphoreName is not set on decision."}
+	}
+	if !common.IsValidIDLength(
+		attributes.GetSemaphoreName(),
+		v.metricsClient.Scope(metricsScope),
+		v.config.MaxIDLengthWarnLimit(),
+		v.config.SemaphoreNameMaxLength(domain),
+		metrics.CadenceErrSemaphoreNameExceededWarnLimit,
+		domain,
+		v.logger,
+		tag.IDTypeSemaphoreName) {
+		return &types.BadRequestError{Message: "SemaphoreName exceeds length limit."}
+	}
+	if attributes.GetWaitTimeoutSeconds() < 0 {
+		return &types.BadRequestError{
+			Message: fmt.Sprintf("Invalid WaitTimeoutSeconds: %v", attributes.GetWaitTimeoutSeconds()),
+		}
+	}
+
+	// Use the domain default if the wait timeout is not set, capped at the domain max. Config values
+	// under one second would time out every acquire at once, so the built-in values are used instead.
+	timeout := time.Duration(attributes.GetWaitTimeoutSeconds()) * time.Second
+	if timeout == 0 {
+		timeout = v.config.SemaphoreAcquireDefaultWaitTimeout(domain)
+		if timeout < time.Second {
+			timeout = dynamicproperties.SemaphoreAcquireDefaultWaitTimeout.DefaultDuration()
+		}
+	}
+	maxTimeout := v.config.SemaphoreAcquireMaxWaitTimeout(domain)
+	if maxTimeout < time.Second {
+		maxTimeout = dynamicproperties.SemaphoreAcquireMaxWaitTimeout.DefaultDuration()
+	}
+	if timeout > maxTimeout {
+		timeout = maxTimeout
+	}
+	attributes.WaitTimeoutSeconds = common.Int32Ptr(int32(timeout.Seconds()))
+	return nil
+}
+
+func (v *attrValidator) validateReleaseSemaphoreAttributes(
+	attributes *types.ReleaseSemaphoreDecisionAttributes,
+) error {
+
+	if attributes == nil {
+		return &types.BadRequestError{Message: "ReleaseSemaphoreDecisionAttributes is not set on decision."}
+	}
+	if attributes.GetInitiatedEventID() <= 0 {
+		return &types.BadRequestError{
+			Message: fmt.Sprintf("Invalid InitiatedEventID: %v", attributes.GetInitiatedEventID()),
+		}
+	}
+	return nil
+}
+
 func (v *attrValidator) validateContinueAsNewWorkflowExecutionAttributes(
 	attributes *types.ContinueAsNewWorkflowExecutionDecisionAttributes,
 	executionInfo *persistence.WorkflowExecutionInfo,
@@ -697,6 +762,12 @@ func (v *attrValidator) validateContinueAsNewWorkflowExecutionAttributes(
 	// Inherit decision task timeout from previous execution if not provided on decision
 	if attributes.GetTaskStartToCloseTimeoutSeconds() <= 0 {
 		attributes.TaskStartToCloseTimeoutSeconds = common.Int32Ptr(executionInfo.DecisionStartToCloseTimeout)
+	}
+
+	// Inherit active cluster selection policy from previous execution if not provided on decision,
+	// otherwise the new run would be resolved against the domain-level default cluster
+	if attributes.ActiveClusterSelectionPolicy == nil {
+		attributes.ActiveClusterSelectionPolicy = executionInfo.ActiveClusterSelectionPolicy
 	}
 
 	// Check next run decision task delay

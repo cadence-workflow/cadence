@@ -206,30 +206,6 @@ func TestGetDomainsForRebalanceV2Activity_WhenListingDomainsItReturnsOnlyManaged
 		},
 	}
 	mockResource.FrontendClient.EXPECT().ListDomains(gomock.Any(), gomock.Any()).Return(domains, nil)
-	expectPollersPresent(mockResource)
-
-	val, err := env.ExecuteActivity(GetDomainsForRebalanceV2Activity)
-	require.NoError(t, err)
-	var prefs []DomainFailoverPreferences
-	require.NoError(t, val.Get(&prefs))
-	require.Len(t, prefs, 1)
-	assert.Equal(t, "needs-move", prefs[0].DomainName)
-	assert.Equal(t, "cluster1", prefs[0].TargetCluster)
-}
-
-// TestGetDomainsForRebalanceV2Activity_WhenDestinationHasNoPollersItStillIncludesTheDomain verifies
-// the V2 poller check is advisory for rebalance too: a preferred cluster with zero pollers produces a
-// warning but the domain is still collected for rebalance.
-func TestGetDomainsForRebalanceV2Activity_WhenDestinationHasNoPollersItStillIncludesTheDomain(t *testing.T) {
-	env, mockResource := newFailoverV2ActivityEnv(t)
-
-	domains := &types.ListDomainsResponse{
-		Domains: []*types.DescribeDomainResponse{
-			createDomainResponse(createDomainResponseParams{name: "needs-move", activeClusterName: "cluster0", isManaged: true, isGlobal: true, data: map[string]string{constants.DomainDataKeyForPreferredCluster: "cluster1"}}),
-		},
-	}
-	mockResource.FrontendClient.EXPECT().ListDomains(gomock.Any(), gomock.Any()).Return(domains, nil)
-	expectDestinationMissingPollers(mockResource)
 
 	val, err := env.ExecuteActivity(GetDomainsForRebalanceV2Activity)
 	require.NoError(t, err)
@@ -310,4 +286,26 @@ func TestRebalanceWorkflowV2_QueryReportsTotalDomains(t *testing.T) {
 	var qr QueryResult
 	require.NoError(t, val.Get(&qr))
 	assert.Equal(t, len(prefs), qr.TotalDomains)
+}
+
+func TestRebalanceWorkflowV2_AlwaysSkipsTheDestinationClusterCheck(t *testing.T) {
+	ts := &testsuite.WorkflowTestSuite{}
+	env := ts.NewTestWorkflowEnvironment()
+	env.RegisterWorkflowWithOptions(RebalanceWorkflowV2, workflow.RegisterOptions{Name: RebalanceWorkflowV2TypeName})
+	env.RegisterActivityWithOptions(FailoverActivityV2, activity.RegisterOptions{Name: failoverActivityV2Name})
+	env.RegisterActivityWithOptions(GetDomainsForRebalanceV2Activity, activity.RegisterOptions{Name: getDomainsForRebalanceV2ActivityName})
+
+	prefs := []DomainFailoverPreferences{{DomainName: "d1", TargetCluster: "cluster1"}}
+	env.OnActivity(getDomainsForRebalanceV2ActivityName, mock.Anything).Return(prefs, nil)
+	var gotParams FailoverActivityV2Params
+	env.OnActivity(failoverActivityV2Name, mock.Anything, mock.Anything).
+		Run(func(args mock.Arguments) {
+			gotParams = *args.Get(1).(*FailoverActivityV2Params)
+		}).
+		Return(&FailoverActivityV2Result{SuccessDomains: []DomainFailoverSuccess{{DomainName: "d1"}}}, nil)
+
+	env.ExecuteWorkflow(RebalanceWorkflowV2TypeName, &RebalanceV2Params{})
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+	assert.True(t, gotParams.SkipDestinationClusterCheck)
 }

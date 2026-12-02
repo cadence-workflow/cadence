@@ -58,6 +58,8 @@ func (s *taskSerializerImpl) SerializeTask(category persistence.HistoryTaskCateg
 		return s.serializeTimerTask(task)
 	case persistence.HistoryTaskCategoryIDReplication:
 		return s.serializeReplicationTask(task)
+	case persistence.HistoryTaskCategoryIDVisibility:
+		return s.serializeVisibilityTask(task)
 	default:
 		return persistence.DataBlob{}, fmt.Errorf("unknown category ID: %v", category.ID())
 	}
@@ -71,6 +73,8 @@ func (s *taskSerializerImpl) DeserializeTask(category persistence.HistoryTaskCat
 		return s.deserializeTimerTask(blob)
 	case persistence.HistoryTaskCategoryIDReplication:
 		return s.deserializeReplicationTask(blob)
+	case persistence.HistoryTaskCategoryIDVisibility:
+		return s.deserializeVisibilityTask(blob)
 	default:
 		return nil, fmt.Errorf("unknown category ID: %v", category.ID())
 	}
@@ -166,6 +170,19 @@ func (s *taskSerializerImpl) serializeTransferTask(task persistence.Task) (persi
 		info.DomainID = MustParseUUID(t.DomainID)
 		info.WorkflowID = t.WorkflowID
 		info.RunID = MustParseUUID(t.RunID)
+		info.TaskList = t.TaskList
+	case *persistence.AcquireSemaphoreTask:
+		info.DomainID = MustParseUUID(t.DomainID)
+		info.WorkflowID = t.WorkflowID
+		info.RunID = MustParseUUID(t.RunID)
+		info.ScheduleID = t.InitiatedID
+		info.TaskList = t.TaskList
+	case *persistence.ReleaseSemaphoreTask:
+		info.DomainID = MustParseUUID(t.DomainID)
+		info.WorkflowID = t.WorkflowID
+		info.RunID = MustParseUUID(t.RunID)
+		info.ScheduleID = t.InitiatedID
+		info.SemaphoreName = t.SemaphoreName
 		info.TaskList = t.TaskList
 	default:
 		return persistence.DataBlob{}, &types.InternalServiceError{
@@ -279,10 +296,57 @@ func (s *taskSerializerImpl) deserializeTransferTask(blob *persistence.DataBlob)
 			TargetRunID:        info.TargetRunID.String(),
 			TaskList:           info.GetTaskList(),
 		}
+	case persistence.TransferTaskTypeAcquireSemaphore:
+		task = &persistence.AcquireSemaphoreTask{
+			WorkflowIdentifier: workflowIdentifier,
+			TaskData:           taskData,
+			InitiatedID:        info.GetScheduleID(),
+			TaskList:           info.GetTaskList(),
+		}
+	case persistence.TransferTaskTypeReleaseSemaphore:
+		task = &persistence.ReleaseSemaphoreTask{
+			WorkflowIdentifier: workflowIdentifier,
+			TaskData:           taskData,
+			InitiatedID:        info.GetScheduleID(),
+			SemaphoreName:      info.GetSemaphoreName(),
+			TaskList:           info.GetTaskList(),
+		}
 	default:
 		return nil, fmt.Errorf("unknown transfer task type: %v", info.GetTaskType())
 	}
 	return task, nil
+}
+
+// Visibility tasks reuse the transfer task blob format, restricted to the visibility task types.
+func (s *taskSerializerImpl) serializeVisibilityTask(task persistence.Task) (persistence.DataBlob, error) {
+	if !isVisibilityTaskType(task.GetTaskType()) {
+		return persistence.DataBlob{}, &types.InternalServiceError{
+			Message: fmt.Sprintf("Unknown visibility type: %v", task.GetTaskType()),
+		}
+	}
+	return s.serializeTransferTask(task)
+}
+
+func (s *taskSerializerImpl) deserializeVisibilityTask(blob *persistence.DataBlob) (persistence.Task, error) {
+	task, err := s.deserializeTransferTask(blob)
+	if err != nil {
+		return nil, err
+	}
+	if !isVisibilityTaskType(task.GetTaskType()) {
+		return nil, fmt.Errorf("unknown visibility task type: %v", task.GetTaskType())
+	}
+	return task, nil
+}
+
+func isVisibilityTaskType(taskType int) bool {
+	switch taskType {
+	case persistence.TransferTaskTypeRecordWorkflowStarted,
+		persistence.TransferTaskTypeUpsertWorkflowSearchAttributes,
+		persistence.TransferTaskTypeRecordWorkflowClosed:
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *taskSerializerImpl) serializeTimerTask(task persistence.Task) (persistence.DataBlob, error) {
@@ -326,6 +390,12 @@ func (s *taskSerializerImpl) serializeTimerTask(task persistence.Task) (persiste
 		info.WorkflowID = t.WorkflowID
 		info.RunID = MustParseUUID(t.RunID)
 		info.TimeoutType = common.Int16Ptr(int16(t.TimeoutType))
+		info.TaskList = t.TaskList
+	case *persistence.SemaphoreAcquireTimeoutTask:
+		info.DomainID = MustParseUUID(t.DomainID)
+		info.WorkflowID = t.WorkflowID
+		info.RunID = MustParseUUID(t.RunID)
+		info.EventID = t.EventID
 		info.TaskList = t.TaskList
 	case *persistence.WorkflowTimeoutTask:
 		info.DomainID = MustParseUUID(t.DomainID)
@@ -410,6 +480,13 @@ func (s *taskSerializerImpl) deserializeTimerTask(blob *persistence.DataBlob) (p
 			WorkflowIdentifier: workflowIdentifier,
 			TaskData:           taskData,
 			TimeoutType:        int(info.GetTimeoutType()),
+			TaskList:           info.GetTaskList(),
+		}
+	case persistence.TaskTypeSemaphoreAcquireTimeout:
+		task = &persistence.SemaphoreAcquireTimeoutTask{
+			WorkflowIdentifier: workflowIdentifier,
+			TaskData:           taskData,
+			EventID:            info.GetEventID(),
 			TaskList:           info.GetTaskList(),
 		}
 	default:

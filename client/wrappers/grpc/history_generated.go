@@ -43,6 +43,11 @@ func (g historyClient) DescribeWorkflowExecution(ctx context.Context, hp1 *types
 	return proto.ToHistoryDescribeWorkflowExecutionResponse(response), proto.ToError(err)
 }
 
+func (g historyClient) EnqueueAsyncWorkflowMessage(ctx context.Context, ep1 *types.EnqueueAsyncWorkflowMessageRequest, p1 ...yarpc.CallOption) (ep2 *types.EnqueueAsyncWorkflowMessageResponse, err error) {
+	response, err := g.c.EnqueueAsyncWorkflowMessage(ctx, proto.FromHistoryEnqueueAsyncWorkflowMessageRequest(ep1), p1...)
+	return proto.ToHistoryEnqueueAsyncWorkflowMessageResponse(response), proto.ToError(err)
+}
+
 func (g historyClient) GetCrossClusterTasks(ctx context.Context, gp1 *types.GetCrossClusterTasksRequest, p1 ...yarpc.CallOption) (gp2 *types.GetCrossClusterTasksResponse, err error) {
 	response, err := g.c.GetCrossClusterTasks(ctx, proto.FromHistoryGetCrossClusterTasksRequest(gp1), p1...)
 	return proto.ToHistoryGetCrossClusterTasksResponse(response), proto.ToError(err)
@@ -128,6 +133,11 @@ func (g historyClient) RecordDecisionTaskStarted(ctx context.Context, rp1 *types
 	return proto.ToHistoryRecordDecisionTaskStartedResponse(response), proto.ToError(err)
 }
 
+func (g historyClient) RecordSemaphoreAcquired(ctx context.Context, rp1 *types.RecordSemaphoreAcquiredRequest, p1 ...yarpc.CallOption) (rp2 *types.RecordSemaphoreAcquiredResponse, err error) {
+	response, err := g.c.RecordSemaphoreAcquired(ctx, proto.FromHistoryRecordSemaphoreAcquiredRequest(rp1), p1...)
+	return proto.ToHistoryRecordSemaphoreAcquiredResponse(response), proto.ToError(err)
+}
+
 func (g historyClient) RefreshWorkflowTasks(ctx context.Context, hp1 *types.HistoryRefreshWorkflowTasksRequest, p1 ...yarpc.CallOption) (err error) {
 	_, err = g.c.RefreshWorkflowTasks(ctx, proto.FromHistoryRefreshWorkflowTasksRequest(hp1), p1...)
 	return proto.ToError(err)
@@ -145,6 +155,11 @@ func (g historyClient) RemoveTask(ctx context.Context, rp1 *types.RemoveTaskRequ
 
 func (g historyClient) ReplicateEventsV2(ctx context.Context, rp1 *types.ReplicateEventsV2Request, p1 ...yarpc.CallOption) (err error) {
 	_, err = g.c.ReplicateEventsV2(ctx, proto.FromHistoryReplicateEventsV2Request(rp1), p1...)
+	return proto.ToError(err)
+}
+
+func (g historyClient) ReplicateWorkflowPreparingEnded(ctx context.Context, rp1 *types.ReplicateWorkflowPreparingEndedRequest, p1 ...yarpc.CallOption) (err error) {
+	_, err = g.c.ReplicateWorkflowPreparingEnded(ctx, proto.FromHistoryReplicateWorkflowPreparingEndedRequest(rp1), p1...)
 	return proto.ToError(err)
 }
 

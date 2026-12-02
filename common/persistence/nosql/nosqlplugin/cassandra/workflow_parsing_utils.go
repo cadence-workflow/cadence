@@ -50,6 +50,8 @@ func parseWorkflowExecutionInfo(result map[string]interface{}) (*persistence.Int
 	var autoResetPointsEncoding constants.EncodingType
 	var activeClusterSelectionPolicy []byte
 	var activeClusterSelectionPolicyEncoding constants.EncodingType
+	var importSourceWorkflowID string
+	var importSourceRunID string
 
 	for k, v := range executionBlob {
 		switch k {
@@ -163,6 +165,8 @@ func parseWorkflowExecutionInfo(result map[string]interface{}) (*persistence.Int
 			info.InitialInterval = common.SecondsToDuration(int64(v.(int)))
 		case "backoff_coefficient":
 			info.BackoffCoefficient = v.(float64)
+		case "jitter_coefficient":
+			info.JitterCoefficient = v.(float64)
 		case "max_interval":
 			info.MaximumInterval = common.SecondsToDuration(int64(v.(int)))
 		case "max_attempts":
@@ -189,9 +193,24 @@ func parseWorkflowExecutionInfo(result map[string]interface{}) (*persistence.Int
 			activeClusterSelectionPolicyEncoding = constants.EncodingType(v.(string))
 		case "cron_overlap_policy":
 			info.CronOverlapPolicy = types.CronOverlapPolicy(int32(v.(int)))
+		case "import_source_workflow_id":
+			importSourceWorkflowID = v.(string)
+		case "import_source_run_id":
+			importSourceRunID = v.(gocql.UUID).String()
+		case "import_timestamp":
+			info.ImportTimestamp = v.(time.Time)
+		case "import_in_progress":
+			info.ImportInProgress = v.(bool)
 		}
 	}
 	info.CompletionEvent = persistence.NewDataBlob(completionEventData, completionEventEncoding)
+	// A run that is not imported has null import source fields.
+	if importSourceRunID != "" && importSourceRunID != _emptyUUID.String() {
+		info.ImportSourceExecution = &types.WorkflowExecution{
+			WorkflowID: importSourceWorkflowID,
+			RunID:      importSourceRunID,
+		}
+	}
 	info.AutoResetPoints = persistence.NewDataBlob(autoResetPoints, autoResetPointsEncoding)
 	info.ActiveClusterSelectionPolicy = persistence.NewDataBlob(activeClusterSelectionPolicy, activeClusterSelectionPolicyEncoding)
 
@@ -313,6 +332,8 @@ func parseActivityInfo(
 			info.InitialInterval = common.SecondsToDuration(int64(v.(int)))
 		case "backoff_coefficient":
 			info.BackoffCoefficient = v.(float64)
+		case "jitter_coefficient":
+			info.JitterCoefficient = v.(float64)
 		case "max_interval":
 			info.MaximumInterval = common.SecondsToDuration(int64(v.(int)))
 		case "max_attempts":
@@ -431,6 +452,31 @@ func parseRequestCancelInfo(
 			info.InitiatedEventBatchID = v.(int64)
 		case "cancel_request_id":
 			info.CancelRequestID = v.(string)
+		}
+	}
+
+	return info
+}
+
+func parseSemaphoreInfo(
+	result map[string]interface{},
+) *persistence.SemaphoreInfo {
+
+	info := &persistence.SemaphoreInfo{}
+	for k, v := range result {
+		switch k {
+		case "version":
+			info.Version = v.(int64)
+		case "initiated_id":
+			info.InitiatedID = v.(int64)
+		case "semaphore_name":
+			info.SemaphoreName = v.(string)
+		case "owner_id":
+			info.OwnerID = v.(string)
+		case "token_id":
+			info.TokenID = v.(int)
+		case "acquire_deadline":
+			info.AcquireDeadline = v.(time.Time)
 		}
 	}
 
@@ -565,6 +611,8 @@ func parseTransferTaskInfo(
 			info.OriginalTaskList = v.(string)
 		case "original_task_list_kind":
 			info.OriginalTaskListKind = types.TaskListKind(int32(v.(int)))
+		case "semaphore_name":
+			info.SemaphoreName = v.(string)
 		}
 	}
 
