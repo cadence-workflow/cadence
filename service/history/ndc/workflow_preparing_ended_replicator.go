@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	resendPreparingEndedMissingEventMessage  = "Resend missed events of workflow preparing ended"
-	resendPreparingEndedHigherVersionMessage = "Resend events of workflow preparing ended due to a higher version received"
+	resendPreparingEndedMissingEventMessage  = "Resend missed events for the workflow preparing ended task"
+	resendPreparingEndedHigherVersionMessage = "Resend events for the workflow preparing ended task due to a higher version received"
 )
 
 var errPreparingEndedMissingVersionHistory = &types.BadRequestError{Message: "workflow preparing ended task has no version history"}
@@ -103,7 +103,7 @@ func (r *workflowPreparingEndedReplicatorImpl) ReplicateWorkflowPreparingEnded(
 		)
 	}
 
-	// The run is not an import in progress when this task applied before
+	// The flag is already clear. This task was applied before, or the run is not an import. Ignore the task.
 	if !mutableState.GetExecutionInfo().ImportInProgress {
 		return nil
 	}
@@ -119,8 +119,9 @@ func (r *workflowPreparingEndedReplicatorImpl) ReplicateWorkflowPreparingEnded(
 		return err
 	}
 
-	// a zombie is not the current run, also when it becomes completed
 	updateMode := persistence.UpdateWorkflowModeUpdateCurrent
+	// UpdateCurrent also writes the current run row, and BypassCurrent does not write it.
+	// A zombie is not the current run, so the write must not update the current run row.
 	if state, _ := mutableState.GetWorkflowStateCloseStatus(); state == persistence.WorkflowStateZombie {
 		updateMode = persistence.UpdateWorkflowModeBypassCurrent
 	}
@@ -162,7 +163,7 @@ func (r *workflowPreparingEndedReplicatorImpl) shouldApply(
 ) (bool, error) {
 
 	if mutableState.GetVersionHistories() == nil {
-		return false, &types.InternalServiceError{Message: "The workflow version histories is corrupted."}
+		return false, ErrCorruptedVersionHistories
 	}
 	incomingVersionHistory := persistence.NewVersionHistoryFromInternalType(incomingRawVersionHistory)
 	if incomingVersionHistory == nil {
@@ -181,6 +182,8 @@ func (r *workflowPreparingEndedReplicatorImpl) shouldApply(
 	if err != nil {
 		return false, err
 	}
+	// The LCA item is the last item that the local and the incoming version histories share. The two histories
+	// have the same events up to the LCA item. The LCA event ID is never after the last event ID of either history.
 	lcaItem, err := currentVersionHistory.FindLCAItem(incomingVersionHistory)
 	if err != nil {
 		return false, err
@@ -193,7 +196,12 @@ func (r *workflowPreparingEndedReplicatorImpl) shouldApply(
 	// case 2: the local and the incoming version histories diverged
 	// case 2-1: the local version history has the higher version, the incoming branch lost, discard the task
 	// case 2-2: the incoming version history has the higher version, resend the incoming events
+	//
+	// When the LCA item is the last item of one of the histories, that history has no events after the LCA.
+	// Thus one history is a prefix of the other, and they did not diverge.
 	if currentVersionHistory.IsLCAAppendable(lcaItem) || incomingVersionHistory.IsLCAAppendable(lcaItem) {
+		// The incoming history has events after the LCA, so the LCA is the last item of the local history.
+		// The local history is missing the incoming events after the LCA.
 		if lastIncomingItem.EventID > lcaItem.EventID {
 			// case 1-2
 			return false, newNDCRetryTaskErrorWithHint(
@@ -208,6 +216,8 @@ func (r *workflowPreparingEndedReplicatorImpl) shouldApply(
 			)
 		}
 		// case 1-1
+		// The incoming history ends at the LCA, so it is a prefix of the local history. The local history has
+		// all the incoming events, and it can have more events after them.
 		return true, nil
 	}
 
@@ -229,8 +239,8 @@ func (r *workflowPreparingEndedReplicatorImpl) shouldApply(
 }
 
 // endPreparing clears the import in progress flag and sets the state from the history of the run.
-// An import in progress keeps its state when it gets the close event, so the close status tells
-// if the history has the close event.
+// When an import in progress gets the close event, it keeps the Preparing or Zombie state and only
+// sets the close status. Thus a close status that is not None shows that the history has the close event.
 func endPreparing(mutableState execution.MutableState) error {
 	executionInfo := mutableState.GetExecutionInfo()
 	executionInfo.ImportInProgress = false

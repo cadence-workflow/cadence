@@ -636,6 +636,26 @@ func (p *taskProcessorImpl) generateDLQRequest(
 			DomainName: domainName,
 			ShardID:    common.Ptr(p.shard.GetShardID()),
 		}, nil
+
+	case types.ReplicationTaskTypeWorkflowPreparingEnded:
+		taskAttributes := replicationTask.GetWorkflowPreparingEndedTaskAttributes()
+		domainName, err := p.shard.GetDomainCache().GetDomainName(taskAttributes.GetDomainID())
+		if err != nil {
+			return nil, err
+		}
+		return &persistence.PutReplicationTaskToDLQRequest{
+			SourceClusterName: p.sourceCluster,
+			TaskInfo: &persistence.ReplicationTaskInfo{
+				DomainID:   taskAttributes.GetDomainID(),
+				WorkflowID: taskAttributes.GetWorkflowID(),
+				RunID:      taskAttributes.GetRunID(),
+				TaskID:     replicationTask.GetSourceTaskID(),
+				TaskType:   persistence.ReplicationTaskTypeWorkflowPreparingEnded,
+			},
+			Task:       replicationTask,
+			DomainName: domainName,
+			ShardID:    common.Ptr(p.shard.GetShardID()),
+		}, nil
 	default:
 		return nil, fmt.Errorf("unknown replication task type")
 	}

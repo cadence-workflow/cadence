@@ -45,7 +45,7 @@ func TestReplicateWorkflowPreparingEnded(t *testing.T) {
 		wantCloseStatus     int
 	}{
 		{
-			name:                "Valid: preparing run with a decision becomes running",
+			name:                "Valid: preparing run without the close event and with a decision becomes running",
 			state:               persistence.WorkflowStatePreparing,
 			closeStatus:         persistence.WorkflowCloseStatusNone,
 			importInProgress:    true,
@@ -57,7 +57,7 @@ func TestReplicateWorkflowPreparingEnded(t *testing.T) {
 			wantCloseStatus:     persistence.WorkflowCloseStatusNone,
 		},
 		{
-			name:                "Valid: preparing run without a decision becomes created",
+			name:                "Valid: preparing run without the close event and without a decision becomes created",
 			state:               persistence.WorkflowStatePreparing,
 			closeStatus:         persistence.WorkflowCloseStatusNone,
 			importInProgress:    true,

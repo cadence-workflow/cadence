@@ -322,6 +322,7 @@ const (
 	ReplicationTaskTypeHistory = iota
 	ReplicationTaskTypeSyncActivity
 	ReplicationTaskTypeFailoverMarker
+	ReplicationTaskTypeWorkflowPreparingEnded
 )
 
 // Types of timers
