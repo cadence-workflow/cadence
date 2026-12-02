@@ -469,6 +469,7 @@ var (
 	HistoryClientOperationReplicateEventsV2                 = clientOperation("history-replicate-events-v2")
 	HistoryClientOperationSyncShardStatus                   = clientOperation("history-sync-shard-status")
 	HistoryClientOperationSyncActivity                      = clientOperation("history-sync-activity")
+	HistoryClientOperationReplicateWorkflowPreparingEnded   = clientOperation("history-replicate-workflow-preparing-ended")
 	HistoryClientOperationGetReplicationMessages            = clientOperation("history-get-replication-messages")
 	HistoryClientOperationGetDLQReplicationMessages         = clientOperation("history-get-dlq-replication-messages")
 	HistoryClientOperationQueryWorkflow                     = clientOperation("history-query-wf")

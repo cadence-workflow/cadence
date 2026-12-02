@@ -180,6 +180,9 @@ service HistoryAPI {
   // SyncActivity sync the activity status.
   rpc SyncActivity(SyncActivityRequest) returns (SyncActivityResponse);
 
+  // ReplicateWorkflowPreparingEnded applies the end of the preparing phase of a run from another cluster.
+  rpc ReplicateWorkflowPreparingEnded(ReplicateWorkflowPreparingEndedRequest) returns (ReplicateWorkflowPreparingEndedResponse);
+
   // DescribeMutableState returns information about the internal states of workflow mutable state.
   rpc DescribeMutableState(DescribeMutableStateRequest) returns (DescribeMutableStateResponse);
 
@@ -602,6 +605,15 @@ message SyncActivityRequest {
 }
 
 message SyncActivityResponse {
+}
+
+message ReplicateWorkflowPreparingEndedRequest {
+  string domain_id = 1;
+  api.v1.WorkflowExecution workflow_execution = 2;
+  admin.v1.VersionHistory version_history = 3;
+}
+
+message ReplicateWorkflowPreparingEndedResponse {
 }
 
 message DescribeMutableStateRequest {

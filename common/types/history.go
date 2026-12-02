@@ -1258,6 +1258,47 @@ func (v *SyncActivityRequest) GetVersionHistory() (o *VersionHistory) {
 	return
 }
 
+// ReplicateWorkflowPreparingEndedRequest applies the end of the preparing phase of a run from
+// another cluster
+type ReplicateWorkflowPreparingEndedRequest struct {
+	DomainID       string          `json:"domainId,omitempty"`
+	WorkflowID     string          `json:"workflowId,omitempty"`
+	RunID          string          `json:"runId,omitempty"`
+	VersionHistory *VersionHistory `json:"versionHistory,omitempty"`
+}
+
+// GetDomainID is an internal getter
+func (v *ReplicateWorkflowPreparingEndedRequest) GetDomainID() (o string) {
+	if v != nil {
+		return v.DomainID
+	}
+	return
+}
+
+// GetWorkflowID is an internal getter
+func (v *ReplicateWorkflowPreparingEndedRequest) GetWorkflowID() (o string) {
+	if v != nil {
+		return v.WorkflowID
+	}
+	return
+}
+
+// GetRunID is an internal getter
+func (v *ReplicateWorkflowPreparingEndedRequest) GetRunID() (o string) {
+	if v != nil {
+		return v.RunID
+	}
+	return
+}
+
+// GetVersionHistory is an internal getter
+func (v *ReplicateWorkflowPreparingEndedRequest) GetVersionHistory() (o *VersionHistory) {
+	if v != nil && v.VersionHistory != nil {
+		return v.VersionHistory
+	}
+	return
+}
+
 // SyncShardStatusRequest is an internal type (TBD...)
 type SyncShardStatusRequest struct {
 	SourceCluster string `json:"sourceCluster,omitempty"`
