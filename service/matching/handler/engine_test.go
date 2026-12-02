@@ -2220,7 +2220,6 @@ func TestAcquireSemaphore(t *testing.T) {
 				expectBucketLoad(m, []*persistence.SemaphoreOwnership{
 					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 1},
 					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 2, Holder: "owner-2"},
-					{RowType: persistence.SemaphoreRowTypeOwner, OwnerID: "owner-2", HeldToken: 2},
 				}...)
 				m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Times(1).Return(
 					&persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantApplied}, nil)
@@ -2238,9 +2237,7 @@ func TestAcquireSemaphore(t *testing.T) {
 				// Bucket 0 owns tokens 1 and 2, and other owners hold both.
 				expectBucketLoad(m, []*persistence.SemaphoreOwnership{
 					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 1, Holder: "owner-1"},
-					{RowType: persistence.SemaphoreRowTypeOwner, OwnerID: "owner-1", HeldToken: 1},
 					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 2, Holder: "owner-2"},
-					{RowType: persistence.SemaphoreRowTypeOwner, OwnerID: "owner-2", HeldToken: 2},
 				}...)
 			},
 			tasksSetup: func(t *testing.T, tasks *persistence.MockSemaphoreTaskManager) {
@@ -2419,7 +2416,6 @@ func TestGetSemaphoreTokenByOwner(t *testing.T) {
 				rows := []*persistence.SemaphoreOwnership{
 					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 1},
 					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 2, Holder: testSemaphoreOwnerID},
-					{RowType: persistence.SemaphoreRowTypeOwner, OwnerID: testSemaphoreOwnerID, HeldToken: 2},
 				}
 				expectBucketLoad(m, rows...)
 			},

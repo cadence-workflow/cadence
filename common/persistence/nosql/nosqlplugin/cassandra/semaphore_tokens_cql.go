@@ -64,12 +64,10 @@ const (
 		`FROM semaphore_tokens ` +
 		`WHERE domain_id = ? AND semaphore_name = ? AND bucket = ? AND type = ? AND token_id = ? AND owner_id = ?`
 
-	// Full-partition read: no type predicate, so this deliberately returns BOTH row
-	// types - token rows first, then owner rows, per the type clustering order.
-	// It rebuilds a bucket's forward and reverse indexes in one pass, for cache
-	// warm-up on host start and on ownership transfer
-	templateSelectSemaphoreOwnershipsByBucketQuery = `SELECT ` +
+	// Bucket read: token rows only. A release deletes its owner row, so the owner rows' part of the
+	// partition fills with tombstones; restricting type keeps the read out of that part.
+	templateSelectSemaphoreTokenRowsByBucketQuery = `SELECT ` +
 		`domain_id, semaphore_name, bucket, type, token_id, owner_id, holder, held_token, updated_time ` +
 		`FROM semaphore_tokens ` +
-		`WHERE domain_id = ? AND semaphore_name = ? AND bucket = ?`
+		`WHERE domain_id = ? AND semaphore_name = ? AND bucket = ? AND type = ?`
 )

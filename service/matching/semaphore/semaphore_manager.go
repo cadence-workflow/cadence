@@ -547,8 +547,8 @@ func (m *semaphoreManagerImpl) syncHeldTokenLocked(ctx context.Context, cache *b
 		m.signalGrantLoop()
 		return constants.NoSemaphoreTokenID, nil
 	default:
-		// Another owner holds tokenID. Owners are recorded only from owner rows, as at load.
-		cache.markTokenUnavailable(tokenID)
+		// Another owner holds tokenID.
+		cache.markTokenHeld(tokenID, row.Holder)
 		return constants.NoSemaphoreTokenID, nil
 	}
 }
