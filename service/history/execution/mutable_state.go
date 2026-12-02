@@ -90,7 +90,7 @@ type (
 		AddRequestCancelActivityTaskFailedEvent(int64, string, string) (*types.HistoryEvent, error)
 		AddRequestCancelExternalWorkflowExecutionFailedEvent(int64, int64, string, string, string, types.CancelExternalWorkflowExecutionFailedCause) (*types.HistoryEvent, error)
 		AddRequestCancelExternalWorkflowExecutionInitiatedEvent(int64, string, *types.RequestCancelExternalWorkflowExecutionDecisionAttributes) (*types.HistoryEvent, *persistence.RequestCancelInfo, error)
-		AddSemaphoreAcquireInitiatedEvent(int64, string, int32) (*types.HistoryEvent, *persistence.SemaphoreInfo, error)
+		AddSemaphoreAcquireInitiatedEvent(int64, *types.AcquireSemaphoreDecisionAttributes) (*types.HistoryEvent, *persistence.SemaphoreInfo, error)
 		AddSemaphoreAcquiredEvent(int64, int32) (*types.HistoryEvent, error)
 		AddSemaphoreAcquireFailedEvent(int64, types.SemaphoreAcquireFailedCause) (*types.HistoryEvent, error)
 		AddSemaphoreReleasedEvent(int64, int64) (*types.HistoryEvent, error)
