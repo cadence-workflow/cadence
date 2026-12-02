@@ -140,7 +140,7 @@ func (e *matchingEngineImpl) getNonOwnedTasklistsLocked() ([]tasklist.Manager, e
 
 		// A ring change doesn't move an onboarded task list. When the shard distributor moves its
 		// shard, the executor stops it.
-		_, onboardedToShardDistributor := e.taskListDifferentiator.TaskListShard(taskListID.GetDomainID(), taskListID.GetName()).ShardID()
+		_, onboardedToShardDistributor := e.taskListDifferentiator.TaskListShard(taskListID.TaskListKey()).ShardID()
 		if onboardedToShardDistributor {
 			continue
 		}

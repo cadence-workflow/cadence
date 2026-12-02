@@ -37,8 +37,8 @@ type taskListRegistryImpl struct {
 	// to quickly get all task lists for a domain, a task list name or a shard
 	// they are always in sync with the taskLists map
 	//
-	// A task list is in two shards of taskListsByShard: the one it hashes to by name alone, and the one it
-	// hashes to by domain ID and name. matching.hashDomainIDForShardManager decides which of them
+	// A task list is in two shards of taskListsByShard: the one it hashes to by domain ID and name, and the one
+	// it hashes to by domain ID, name and task type. matching.hashTaskTypeForShardManager decides which of them
 	// owns it, and it can change while the task list is loaded, so filing it under both keeps the index right
 	// either way. Callers of ManagersByShard must check that a task list's current shard is the one they asked for.
 	taskListsByDomainID     map[string]map[Identifier]Manager
@@ -172,12 +172,12 @@ func (r *taskListRegistryImpl) ManagersByShard(shardID string) []Manager {
 	return res
 }
 
-// shardIDs returns the shard the task list hashes to by name alone and the one it hashes to by domain ID
-// and name. They can be the same shard.
+// shardIDs returns the shard the task list hashes to by domain ID and name and the one it hashes to by
+// domain ID, name and task type. They can be the same shard.
 func (r *taskListRegistryImpl) shardIDs(id Identifier) []string {
-	nameShardID := matching.TaskListNameToShard(id.GetName(), r.shardCount)
 	domainShardID := matching.TaskListToShard(id.GetDomainID(), id.GetName(), r.shardCount)
-	return []string{nameShardID, domainShardID}
+	typeShardID := matching.TaskListWithTypeToShard(id.GetDomainID(), id.GetName(), id.GetType(), r.shardCount)
+	return []string{domainShardID, typeShardID}
 }
 
 func (r *taskListRegistryImpl) updateMetricsLocked() {

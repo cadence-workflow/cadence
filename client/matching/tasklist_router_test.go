@@ -14,6 +14,7 @@ import (
 	"github.com/uber/cadence/common/log"
 	"github.com/uber/cadence/common/membership"
 	"github.com/uber/cadence/common/metrics"
+	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/service"
 )
 
@@ -21,6 +22,7 @@ func TestTaskListRouter_FromTaskList(t *testing.T) {
 	tests := []struct {
 		name                 string
 		shardTaskListsByHash bool
+		hashTaskType         bool
 		wantShardID          string
 	}{
 		{
@@ -33,6 +35,12 @@ func TestTaskListRouter_FromTaskList(t *testing.T) {
 			shardTaskListsByHash: true,
 			wantShardID:          "182", // farm.Fingerprint64([]byte(testDomainID+"/test-key"))%8192
 		},
+		{
+			name:                 "shard by hash with the task type uses the shard of the domain, name and type",
+			shardTaskListsByHash: true,
+			hashTaskType:         true,
+			wantShardID:          "3492", // farm.Fingerprint64([]byte(testDomainID+"/test-key/1"))%8192
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -41,7 +49,7 @@ func TestTaskListRouter_FromTaskList(t *testing.T) {
 				metrics.NewNoopMetricsClient(),
 				dynamicproperties.GetBoolPropertyFn(false),
 				dynamicproperties.GetBoolPropertyFn(tt.shardTaskListsByHash),
-				dynamicproperties.GetBoolPropertyFn(true),
+				dynamicproperties.GetBoolPropertyFn(tt.hashTaskType),
 				dynamicproperties.GetIntPropertyFn(100),
 				config.DefaultNumMatchingShards,
 			)
@@ -56,7 +64,8 @@ func TestTaskListRouter_FromTaskList(t *testing.T) {
 					},
 				}, nil)
 
-			host, err := router.FromTaskList(testDomainID, "test-key")
+			taskList := TaskListKey{DomainID: testDomainID, Name: "test-key", Type: persistence.TaskListTypeActivity}
+			host, err := router.FromTaskList(taskList)
 			require.NoError(t, err)
 			assert.Equal(t, "127.0.0.1:7933", host.GetAddress())
 		})
@@ -135,7 +144,8 @@ func TestTaskListRouter_FromTaskList_RecordsRoutingPath(t *testing.T) {
 				metricsClient.Scope(metrics.ShardDistributorResolverScope),
 			)
 
-			host, err := router.FromTaskList(testDomainID, "test-key")
+			taskList := TaskListKey{DomainID: testDomainID, Name: "test-key", Type: persistence.TaskListTypeDecision}
+			host, err := router.FromTaskList(taskList)
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantAddress, host.GetAddress())
 

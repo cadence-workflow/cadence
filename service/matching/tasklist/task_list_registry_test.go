@@ -60,8 +60,8 @@ func TestTaskListRegistry_RegisterLookupAndUnregister(t *testing.T) {
 	assert.Equal(t, updatedMgr, got)
 	domainShardID := matching.TaskListToShard(id.GetDomainID(), id.GetName(), shardCount)
 	assert.ElementsMatch(t, []Manager{updatedMgr}, registry.ManagersByShard(domainShardID))
-	nameShardID := matching.TaskListNameToShard(id.GetName(), shardCount)
-	assert.ElementsMatch(t, []Manager{updatedMgr}, registry.ManagersByShard(nameShardID))
+	typeShardID := matching.TaskListWithTypeToShard(id.GetDomainID(), id.GetName(), id.GetType(), shardCount)
+	assert.ElementsMatch(t, []Manager{updatedMgr}, registry.ManagersByShard(typeShardID))
 
 	// Unregistering the current manager should remove the entry.
 	metricsScope.On("UpdateGauge", metrics.TaskListManagersGauge, float64(0)).Once()
@@ -127,13 +127,29 @@ func TestTaskListRegistry_Filters(t *testing.T) {
 		assert.ElementsMatch(t, []Manager{mgrA2}, registry.ManagersByShard(domainAOtherNameShardID))
 		assert.ElementsMatch(t, []Manager{mgrB1}, registry.ManagersByShard(domainBSharedNameShardID))
 	})
+}
 
-	t.Run("managers by shard of the name alone", func(t *testing.T) {
-		sharedNameShardID := matching.TaskListNameToShard("shared-name", shardCount)
-		otherNameShardID := matching.TaskListNameToShard("other-name", shardCount)
-		require.NotEqual(t, sharedNameShardID, otherNameShardID)
+func TestTaskListRegistry_ManagersByShardWithTheTaskType(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	shardCount := 1000
+	registry := NewTaskListRegistry(metrics.NewNoopMetricsClient(), shardCount)
 
-		assert.ElementsMatch(t, []Manager{mgrA1, mgrB1}, registry.ManagersByShard(sharedNameShardID), "the same name in two domains should be in one shard by name")
-		assert.ElementsMatch(t, []Manager{mgrA2}, registry.ManagersByShard(otherNameShardID))
-	})
+	decisionTaskListID := NewTestTaskListID(t, "domain-a", "orders", persistence.TaskListTypeDecision)
+	decisionTaskList := newMockManagerWithID(t, ctrl, decisionTaskListID)
+	registry.Register(*decisionTaskListID, decisionTaskList)
+
+	activityTaskListID := NewTestTaskListID(t, "domain-a", "orders", persistence.TaskListTypeActivity)
+	activityTaskList := newMockManagerWithID(t, ctrl, activityTaskListID)
+	registry.Register(*activityTaskListID, activityTaskList)
+
+	domainShardID := matching.TaskListToShard("domain-a", "orders", shardCount)
+	decisionShardID := matching.TaskListWithTypeToShard("domain-a", "orders", persistence.TaskListTypeDecision, shardCount)
+	activityShardID := matching.TaskListWithTypeToShard("domain-a", "orders", persistence.TaskListTypeActivity, shardCount)
+	require.NotEqual(t, domainShardID, decisionShardID)
+	require.NotEqual(t, domainShardID, activityShardID)
+	require.NotEqual(t, decisionShardID, activityShardID)
+
+	assert.ElementsMatch(t, []Manager{decisionTaskList, activityTaskList}, registry.ManagersByShard(domainShardID), "both task types should be in the shard of the domain and name")
+	assert.ElementsMatch(t, []Manager{decisionTaskList}, registry.ManagersByShard(decisionShardID), "only the decision task list should be in the shard with its type")
+	assert.ElementsMatch(t, []Manager{activityTaskList}, registry.ManagersByShard(activityShardID), "only the activity task list should be in the shard with its type")
 }

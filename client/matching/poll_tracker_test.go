@@ -89,7 +89,10 @@ func TestPollIsTrackedWithItsPartition(t *testing.T) {
 
 func newTestClient(ctrl *gomock.Controller, rawClient matching.Client, tracker matching.PollTracker) matching.Client {
 	peerResolver := matching.NewMockPeerResolver(ctrl)
-	peerResolver.EXPECT().FromTaskList(testDomainID, testPartition).Return("peer", nil).AnyTimes()
+	for _, taskListType := range []int{persistence.TaskListTypeDecision, persistence.TaskListTypeActivity} {
+		partition := matching.TaskListKey{DomainID: testDomainID, Name: testPartition, Type: taskListType}
+		peerResolver.EXPECT().FromTaskList(partition).Return("peer", nil).AnyTimes()
+	}
 	loadBalancer := matching.NewMockLoadBalancer(ctrl)
 	loadBalancer.EXPECT().PickReadPartition(gomock.Any(), gomock.Any(), gomock.Any()).Return(testPartition).AnyTimes()
 	loadBalancer.EXPECT().UpdateWeight(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()

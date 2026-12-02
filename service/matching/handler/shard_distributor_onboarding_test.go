@@ -215,12 +215,12 @@ func newOnboardingTestData(
 	shardCount := len(shardOwners)
 	percentageOnboarded := func(...dynamicproperties.FilterOption) int { return td.percentageOnboarded }
 	shardTaskListsByHash := true
-	hashDomainID := true
+	hashTaskType := false
 	td.taskListDifferentiator = matching.NewTaskListDifferentiator(
 		metrics.NewNoopMetricsClient(),
 		dynamicproperties.GetBoolPropertyFn(true), // short-lived task lists stay on the hash ring
 		dynamicproperties.GetBoolPropertyFn(shardTaskListsByHash),
-		dynamicproperties.GetBoolPropertyFn(hashDomainID),
+		dynamicproperties.GetBoolPropertyFn(hashTaskType),
 		percentageOnboarded,
 		shardCount,
 	)
@@ -491,7 +491,8 @@ func (td *onboardingTestData) stopOnOtherHosts(owner *onboardingHost, taskListNa
 func (td *onboardingTestData) routeOf(t *testing.T, taskListName string) route {
 	t.Helper()
 	td.routedBy = ""
-	owner, err := td.taskListRouter.FromTaskList(onboardingDomainID, taskListName)
+	taskList := matching.TaskListKey{DomainID: onboardingDomainID, Name: taskListName, Type: persistence.TaskListTypeDecision}
+	owner, err := td.taskListRouter.FromTaskList(taskList)
 	require.NoError(t, err, "routing task list %q", taskListName)
 	return route{routedBy: td.routedBy, owner: td.hostNameOf(t, owner.Identity())}
 }
@@ -566,7 +567,7 @@ func (h *onboardingHost) removeShard(shardID string) {
 
 // owns runs the ownership check matching runs before it starts a task list.
 func (h *onboardingHost) owns(t *testing.T, taskListID *tasklist.Identifier) bool {
-	shard := h.engine.taskListDifferentiator.TaskListShard(taskListID.GetDomainID(), taskListID.GetName())
+	shard := h.engine.taskListDifferentiator.TaskListShard(taskListID.TaskListKey())
 	err := h.engine.errIfShardOwnershipLost(context.Background(), taskListID, shard)
 	if err == nil {
 		return true
