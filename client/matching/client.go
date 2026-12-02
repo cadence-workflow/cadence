@@ -350,14 +350,11 @@ func (c *clientImpl) ListTaskListPartitions(
 	request *types.MatchingListTaskListPartitionsRequest,
 	opts ...yarpc.CallOption,
 ) (*types.ListTaskListPartitionsResponse, error) {
-	// The request has no domain ID or task type, only the domain name, so route without a domain ID and
-	// as a decision task list. The receiving host doesn't need to own the task list: it resolves the
-	// domain ID from its domain cache and looks up each partition's owner through the router, so any
+	// The request has no domain ID or task type, only the domain name, so route without them, and the
+	// task type defaults to decision. The receiving host doesn't need to own the task list: it resolves
+	// the domain ID from its domain cache and looks up each partition's owner through the router, so any
 	// matching host returns the same answer.
-	peer, err := c.peerResolver.FromTaskList(TaskListKey{
-		Name: request.TaskList.GetName(),
-		Type: persistence.TaskListTypeDecision,
-	})
+	peer, err := c.peerResolver.FromTaskList(TaskListKey{Name: request.TaskList.GetName()})
 	if err != nil {
 		return nil, err
 	}

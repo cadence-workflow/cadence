@@ -447,7 +447,7 @@ func TestClient_withResponse(t *testing.T) {
 				return c.ListTaskListPartitions(context.Background(), testMatchingListTaskListPartitionsRequest())
 			},
 			mock: func(p *MockPeerResolver, balancer *MockLoadBalancer, c *MockClient, mp *MockPartitionConfigProvider) {
-				p.EXPECT().FromTaskList(TaskListKey{Name: _testTaskList, Type: persistence.TaskListTypeDecision}).Return("peer0", nil)
+				p.EXPECT().FromTaskList(TaskListKey{Name: _testTaskList}).Return("peer0", nil)
 				c.EXPECT().ListTaskListPartitions(gomock.Any(), gomock.Any(), []yarpc.CallOption{yarpc.WithShardKey("peer0")}).Return(&types.ListTaskListPartitionsResponse{}, nil)
 			},
 			want: &types.ListTaskListPartitionsResponse{},
@@ -458,7 +458,7 @@ func TestClient_withResponse(t *testing.T) {
 				return c.ListTaskListPartitions(context.Background(), testMatchingListTaskListPartitionsRequest())
 			},
 			mock: func(p *MockPeerResolver, balancer *MockLoadBalancer, c *MockClient, mp *MockPartitionConfigProvider) {
-				p.EXPECT().FromTaskList(TaskListKey{Name: _testTaskList, Type: persistence.TaskListTypeDecision}).Return("peer0", assert.AnError)
+				p.EXPECT().FromTaskList(TaskListKey{Name: _testTaskList}).Return("peer0", assert.AnError)
 			},
 			want:      nil,
 			wantError: true,
@@ -469,7 +469,7 @@ func TestClient_withResponse(t *testing.T) {
 				return c.ListTaskListPartitions(context.Background(), testMatchingListTaskListPartitionsRequest())
 			},
 			mock: func(p *MockPeerResolver, balancer *MockLoadBalancer, c *MockClient, mp *MockPartitionConfigProvider) {
-				p.EXPECT().FromTaskList(TaskListKey{Name: _testTaskList, Type: persistence.TaskListTypeDecision}).Return("peer0", nil)
+				p.EXPECT().FromTaskList(TaskListKey{Name: _testTaskList}).Return("peer0", nil)
 				c.EXPECT().ListTaskListPartitions(gomock.Any(), gomock.Any(), []yarpc.CallOption{yarpc.WithShardKey("peer0")}).Return(nil, assert.AnError)
 			},
 			want:      nil,
