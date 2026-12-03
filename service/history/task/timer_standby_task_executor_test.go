@@ -1066,7 +1066,7 @@ func (s *timerStandbyTaskExecutorSuite) TestProcessSemaphoreAcquireTimeout_Pendi
 
 	workflowExecution, mutableState, decisionCompletionID, err := test.SetupWorkflowWithCompletedDecision(s.T(), s.mockShard, s.domainID)
 	s.NoError(err)
-	event, semaphoreInfo, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, "my-semaphore", 30)
+	event, semaphoreInfo, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)})
 	s.NoError(err)
 	nextEventID := event.ID
 
@@ -1120,7 +1120,7 @@ func (s *timerStandbyTaskExecutorSuite) TestProcessSemaphoreAcquireTimeout_Pendi
 
 	workflowExecution, mutableState, decisionCompletionID, err := test.SetupWorkflowWithCompletedDecision(s.T(), s.mockShard, domainID)
 	s.NoError(err)
-	event, _, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, "my-semaphore", 30)
+	event, _, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)})
 	s.NoError(err)
 	nextEventID := event.ID
 
@@ -1171,7 +1171,7 @@ func (s *timerStandbyTaskExecutorSuite) TestProcessSemaphoreAcquireTimeout_Succe
 
 	workflowExecution, mutableState, decisionCompletionID, err := test.SetupWorkflowWithCompletedDecision(s.T(), s.mockShard, s.domainID)
 	s.NoError(err)
-	initiatedEvent, _, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, "my-semaphore", 30)
+	initiatedEvent, _, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)})
 	s.NoError(err)
 
 	timerTask := s.newTimerTaskFromInfo(&persistence.SemaphoreAcquireTimeoutTask{
@@ -1189,6 +1189,42 @@ func (s *timerStandbyTaskExecutorSuite) TestProcessSemaphoreAcquireTimeout_Succe
 	})
 
 	event, err := mutableState.AddSemaphoreAcquireFailedEvent(initiatedEvent.ID, types.SemaphoreAcquireFailedCauseTimedOut)
+	s.NoError(err)
+	mutableState.FlushBufferedEvents()
+
+	persistenceMutableState, err := test.CreatePersistenceMutableState(s.T(), mutableState, event.ID, event.Version)
+	s.NoError(err)
+	s.mockExecutionMgr.On("GetWorkflowExecution", mock.Anything, mock.Anything).Return(&persistence.GetWorkflowExecutionResponse{State: persistenceMutableState}, nil).Once()
+
+	s.mockShard.SetCurrentTime(s.clusterName, s.timeSource.Now())
+	_, err = s.timerStandbyTaskExecutor.Execute(timerTask)
+	s.Nil(err)
+}
+
+func (s *timerStandbyTaskExecutorSuite) TestProcessSemaphoreAcquireTimeout_TokenLost() {
+
+	workflowExecution, mutableState, decisionCompletionID, err := test.SetupWorkflowWithCompletedDecision(s.T(), s.mockShard, s.domainID)
+	s.NoError(err)
+	initiatedEvent, _, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)})
+	s.NoError(err)
+
+	timerTask := s.newTimerTaskFromInfo(&persistence.SemaphoreAcquireTimeoutTask{
+		WorkflowIdentifier: persistence.WorkflowIdentifier{
+			DomainID:   s.domainID,
+			WorkflowID: workflowExecution.GetWorkflowID(),
+			RunID:      workflowExecution.GetRunID(),
+		},
+		TaskData: persistence.TaskData{
+			Version:             s.version,
+			TaskID:              int64(100),
+			VisibilityTimestamp: s.timeSource.Now(),
+		},
+		EventID: initiatedEvent.ID,
+	})
+
+	_, err = mutableState.AddSemaphoreAcquiredEvent(initiatedEvent.ID, 3)
+	s.NoError(err)
+	event, err := mutableState.AddSemaphoreTokenLostEvent(initiatedEvent.ID, types.SemaphoreTokenLostCauseNotHeld)
 	s.NoError(err)
 	mutableState.FlushBufferedEvents()
 

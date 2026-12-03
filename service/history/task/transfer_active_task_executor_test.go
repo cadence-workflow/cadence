@@ -2232,10 +2232,17 @@ func (s *transferActiveTaskExecutorSuite) TestProcessAcquireSemaphore_Success() 
 	}, nil)
 }
 
-func (s *transferActiveTaskExecutorSuite) TestProcessAcquireSemaphore_NoSlot() {
+func (s *transferActiveTaskExecutorSuite) TestProcessAcquireSemaphore_Queued() {
 	s.testProcessAcquireSemaphore(func(_ execution.MutableState, semaphoreInfo *persistence.SemaphoreInfo) {
-		s.expectAcquireSemaphoreRequest(semaphoreInfo, &types.AcquireSemaphoreResponse{Outcome: types.SemaphoreAcquireOutcomeNoSlot}, nil)
-	}, errSemaphoreNoSlot)
+		s.expectAcquireSemaphoreRequest(semaphoreInfo, &types.AcquireSemaphoreResponse{Outcome: types.SemaphoreAcquireOutcomeQueued}, nil)
+	}, nil)
+}
+
+func (s *transferActiveTaskExecutorSuite) TestProcessAcquireSemaphore_NoDeadline() {
+	s.testProcessAcquireSemaphore(func(_ execution.MutableState, semaphoreInfo *persistence.SemaphoreInfo) {
+		semaphoreInfo.AcquireDeadline = time.Time{}
+		s.expectAcquireSemaphoreRequest(semaphoreInfo, &types.AcquireSemaphoreResponse{Outcome: types.SemaphoreAcquireOutcomeQueued}, nil)
+	}, nil)
 }
 
 func (s *transferActiveTaskExecutorSuite) TestProcessAcquireSemaphore_MatchingError() {
@@ -2308,7 +2315,7 @@ func (s *transferActiveTaskExecutorSuite) testProcessAcquireSemaphore(
 ) {
 	workflowExecution, mutableState, decisionCompletionID, err := test.SetupWorkflowWithCompletedDecision(s.T(), s.mockShard, s.domainID)
 	s.NoError(err)
-	event, semaphoreInfo, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, testSemaphoreName, 30)
+	event, semaphoreInfo, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: testSemaphoreName, WaitTimeoutSeconds: common.Int32Ptr(30)})
 	s.NoError(err)
 
 	setupFn(mutableState, semaphoreInfo)
@@ -2368,11 +2375,16 @@ func (s *transferActiveTaskExecutorSuite) expectAcquireSemaphoreRequest(
 	}).Return(&persistence.GetSemaphoreResponse{Semaphore: &persistence.SemaphoreMetadata{Size: 4, BucketSize: 2}}, nil)
 	bucket, bucketErr := commonsemaphore.OwnerIDToBucket(semaphoreInfo.OwnerID, 2)
 	s.NoError(bucketErr)
+	var acquireDeadline *time.Time
+	if !semaphoreInfo.AcquireDeadline.IsZero() {
+		acquireDeadline = common.TimePtr(semaphoreInfo.AcquireDeadline)
+	}
 	s.mockMatchingClient.EXPECT().AcquireSemaphore(gomock.Any(), &types.AcquireSemaphoreRequest{
-		DomainUUID:    s.domainID,
-		SemaphoreName: testSemaphoreName,
-		Bucket:        int32(bucket),
-		OwnerID:       semaphoreInfo.OwnerID,
+		DomainUUID:      s.domainID,
+		SemaphoreName:   testSemaphoreName,
+		Bucket:          int32(bucket),
+		OwnerID:         semaphoreInfo.OwnerID,
+		AcquireDeadline: acquireDeadline,
 	}).Return(resp, err)
 }
 
@@ -2390,7 +2402,7 @@ func TestRecordSemaphoreAcquire(t *testing.T) {
 		wfContext.EXPECT().UpdateWorkflowExecutionAsActive(gomock.Any(), testTime).Return(nil)
 	}
 	errCompleted := &types.WorkflowExecutionAlreadyCompletedError{Message: "Workflow execution already completed."}
-	errHoldNotFound := &types.EntityNotExistsError{Message: "Pending semaphore hold not found."}
+	errHoldNotFound := &types.EntityNotExistsError{Message: "Semaphore hold not found or already has a token."}
 
 	testCases := []struct {
 		name      string

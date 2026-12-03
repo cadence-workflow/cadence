@@ -90,6 +90,7 @@ var (
 	WorkflowActionSemaphoreAcquired         = workflowAction("add-semaphore-acquired-event")
 	WorkflowActionSemaphoreAcquireFailed    = workflowAction("add-semaphore-acquire-failed-event")
 	WorkflowActionSemaphoreReleased         = workflowAction("add-semaphore-released-event")
+	WorkflowActionSemaphoreTokenLost        = workflowAction("add-semaphore-token-lost-event")
 
 	WorkflowActionUnknown = workflowAction("add-unknown-event")
 )
@@ -429,6 +430,13 @@ var (
 	FrontendClientOperationUnpauseSchedule                       = clientOperation("frontend-unpause-schedule")
 	FrontendClientOperationBackfillSchedule                      = clientOperation("frontend-backfill-schedule")
 	FrontendClientOperationListSchedules                         = clientOperation("frontend-list-schedules")
+	FrontendClientOperationExportWorkflowExecution               = clientOperation("frontend-export-workflow-execution")
+	FrontendClientOperationStartBatchOperation                   = clientOperation("frontend-start-batch-operation")
+	FrontendClientOperationStopBatchOperation                    = clientOperation("frontend-stop-batch-operation")
+	FrontendClientOperationDescribeBatchOperation                = clientOperation("frontend-describe-batch-operation")
+	FrontendClientOperationListBatchOperations                   = clientOperation("frontend-list-batch-operations")
+	FrontendClientOperationUpdateBatchOperation                  = clientOperation("frontend-update-batch-operation")
+	FrontendClientOperationCreateSemaphore                       = clientOperation("frontend-create-semaphore")
 
 	HistoryClientOperationStartWorkflowExecution            = clientOperation("history-start-wf-execution")
 	HistoryClientOperationDescribeHistoryHost               = clientOperation("history-describe-history-host")
@@ -457,9 +465,11 @@ var (
 	HistoryClientOperationResetWorkflowExecution            = clientOperation("history-reset-wf-execution")
 	HistoryClientOperationScheduleDecisionTask              = clientOperation("history-schedule-decision-task")
 	HistoryClientOperationRecordChildExecutionCompleted     = clientOperation("history-record-child-execution-completed")
+	HistoryClientOperationRecordSemaphoreAcquired           = clientOperation("history-record-semaphore-acquired")
 	HistoryClientOperationReplicateEventsV2                 = clientOperation("history-replicate-events-v2")
 	HistoryClientOperationSyncShardStatus                   = clientOperation("history-sync-shard-status")
 	HistoryClientOperationSyncActivity                      = clientOperation("history-sync-activity")
+	HistoryClientOperationReplicateWorkflowPreparingEnded   = clientOperation("history-replicate-workflow-preparing-ended")
 	HistoryClientOperationGetReplicationMessages            = clientOperation("history-get-replication-messages")
 	HistoryClientOperationGetDLQReplicationMessages         = clientOperation("history-get-dlq-replication-messages")
 	HistoryClientOperationQueryWorkflow                     = clientOperation("history-query-wf")
@@ -479,6 +489,7 @@ var (
 	HistoryClientOperationRespondDecisionTaskCompleted      = clientOperation("history-respond-decision-task-completed")
 	HistoryClientOperationRespondDecisionTaskFailed         = clientOperation("history-respond-decision-task-failed")
 	HistoryClientOperationRatelimitUpdate                   = clientOperation("history-ratelimit-update")
+	HistoryClientOperationEnqueueAsyncWorkflowMessage       = clientOperation("history-enqueue-async-workflow-message")
 
 	MatchingClientOperationAddActivityTask                = clientOperation("matching-add-activity-task")
 	MatchingClientOperationAddDecisionTask                = clientOperation("matching-add-decision-task")
@@ -495,6 +506,7 @@ var (
 	MatchingClientOperationRefreshTaskListPartitionConfig = clientOperation("matching-refresh-task-list-partition-config")
 	MatchingClientOperationAcquireSemaphore               = clientOperation("matching-acquire-semaphore")
 	MatchingClientOperationReleaseSemaphore               = clientOperation("matching-release-semaphore")
+	MatchingClientOperationGetSemaphoreTokenByOwner       = clientOperation("matching-get-semaphore-token-by-owner")
 )
 
 // Pre-defined values for TagIDType

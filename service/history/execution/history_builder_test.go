@@ -2250,13 +2250,18 @@ func TestHistoryBuilderSemaphoreEvents(t *testing.T) {
 			name:      "when acquire initiated, gets a real event ID",
 			eventType: types.EventTypeSemaphoreAcquireInitiated,
 			add: func(b *HistoryBuilder) *types.HistoryEvent {
-				return b.AddSemaphoreAcquireInitiatedEvent(4, "semaphore-name", 30)
+				return b.AddSemaphoreAcquireInitiatedEvent(4, &types.AcquireSemaphoreDecisionAttributes{
+					SemaphoreName:      "semaphore-name",
+					WaitTimeoutSeconds: common.Int32Ptr(30),
+					Control:            []byte("acquire-id"),
+				})
 			},
 			want: func(e *types.HistoryEvent) {
 				e.SemaphoreAcquireInitiatedEventAttributes = &types.SemaphoreAcquireInitiatedEventAttributes{
 					SemaphoreName:                "semaphore-name",
 					WaitTimeoutSeconds:           common.Int32Ptr(30),
 					DecisionTaskCompletedEventID: 4,
+					Control:                      []byte("acquire-id"),
 				}
 			},
 		},

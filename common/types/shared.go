@@ -1099,6 +1099,7 @@ func (v *CurrentBranchChangedError) GetCurrentBranchToken() (o []byte) {
 type DataBlob struct {
 	EncodingType *EncodingType `json:"EncodingType,omitempty"`
 	Data         []byte        `json:"Data,omitempty"`
+	Checksum     []byte        `json:"Checksum,omitempty"`
 }
 
 // GetEncodingType is an internal getter (TBD...)
@@ -1117,6 +1118,14 @@ func (v *DataBlob) GetData() (o []byte) {
 	return
 }
 
+// GetChecksum is an internal getter
+func (v *DataBlob) GetChecksum() (o []byte) {
+	if v != nil && v.Checksum != nil {
+		return v.Checksum
+	}
+	return
+}
+
 func (v *DataBlob) DeepCopy() *DataBlob {
 	if v == nil {
 		return nil
@@ -1131,6 +1140,11 @@ func (v *DataBlob) DeepCopy() *DataBlob {
 		copy(res.Data, v.Data)
 	}
 
+	if v.Checksum != nil {
+		res.Checksum = make([]byte, len(v.Checksum))
+		copy(res.Checksum, v.Checksum)
+	}
+
 	return res
 }
 
@@ -1143,6 +1157,7 @@ func (v *DataBlob) ByteSize() uint64 {
 	size := uint64(unsafe.Sizeof(*v))
 	size += v.EncodingType.ByteSize()
 	size += uint64(len(v.Data))
+	size += uint64(len(v.Checksum))
 	return size
 }
 
@@ -3216,6 +3231,8 @@ func (e EventType) String() string {
 		return "SemaphoreReleased"
 	case 45:
 		return "SemaphoreAcquireFailed"
+	case 46:
+		return "SemaphoreTokenLost"
 	}
 	return fmt.Sprintf("EventType(%d)", w)
 }
@@ -3361,6 +3378,9 @@ func (e *EventType) UnmarshalText(value []byte) error {
 	case "SEMAPHOREACQUIREFAILED":
 		*e = EventTypeSemaphoreAcquireFailed
 		return nil
+	case "SEMAPHORETOKENLOST":
+		*e = EventTypeSemaphoreTokenLost
+		return nil
 	default:
 		val, err := strconv.ParseInt(s, 10, 32)
 		if err != nil {
@@ -3469,6 +3489,8 @@ const (
 	EventTypeSemaphoreReleased
 	// EventTypeSemaphoreAcquireFailed is an option for EventType
 	EventTypeSemaphoreAcquireFailed
+	// EventTypeSemaphoreTokenLost is an option for EventType
+	EventTypeSemaphoreTokenLost
 )
 
 // ExternalWorkflowExecutionCancelRequestedEventAttributes is an internal type (TBD...)
@@ -3789,6 +3811,7 @@ type HistoryEvent struct {
 	SemaphoreAcquiredEventAttributes                               *SemaphoreAcquiredEventAttributes                               `json:"semaphoreAcquiredEventAttributes,omitempty"`
 	SemaphoreReleasedEventAttributes                               *SemaphoreReleasedEventAttributes                               `json:"semaphoreReleasedEventAttributes,omitempty"`
 	SemaphoreAcquireFailedEventAttributes                          *SemaphoreAcquireFailedEventAttributes                          `json:"semaphoreAcquireFailedEventAttributes,omitempty"`
+	SemaphoreTokenLostEventAttributes                              *SemaphoreTokenLostEventAttributes                              `json:"semaphoreTokenLostEventAttributes,omitempty"`
 }
 
 // GetTimestamp is an internal getter (TBD...)
@@ -4175,6 +4198,14 @@ func (v *HistoryEvent) GetSemaphoreAcquireFailedEventAttributes() (o *SemaphoreA
 	return
 }
 
+// GetSemaphoreTokenLostEventAttributes is an internal getter
+func (v *HistoryEvent) GetSemaphoreTokenLostEventAttributes() (o *SemaphoreTokenLostEventAttributes) {
+	if v != nil && v.SemaphoreTokenLostEventAttributes != nil {
+		return v.SemaphoreTokenLostEventAttributes
+	}
+	return
+}
+
 // Size is an internal method to get the estimated size of the event
 func (v *HistoryEvent) ByteSize() uint64 {
 	if v == nil {
@@ -4365,6 +4396,10 @@ func (v *HistoryEvent) ByteSize() uint64 {
 
 	if v.SemaphoreAcquireFailedEventAttributes != nil {
 		size += v.SemaphoreAcquireFailedEventAttributes.ByteSize()
+	}
+
+	if v.SemaphoreTokenLostEventAttributes != nil {
+		size += v.SemaphoreTokenLostEventAttributes.ByteSize()
 	}
 
 	return size
@@ -8429,6 +8464,7 @@ type AcquireSemaphoreDecisionAttributes struct {
 	// WaitTimeoutSeconds is how long this acquire may wait for a token before History records
 	// SemaphoreAcquireFailed. When unset or zero, the server's default applies.
 	WaitTimeoutSeconds *int32 `json:"waitTimeoutSeconds,omitempty"`
+	Control            []byte `json:"control,omitempty"`
 }
 
 // GetSemaphoreName is an internal getter
@@ -8468,6 +8504,7 @@ type SemaphoreAcquireInitiatedEventAttributes struct {
 	// if the default or max changes later.
 	WaitTimeoutSeconds           *int32 `json:"waitTimeoutSeconds,omitempty"`
 	DecisionTaskCompletedEventID int64  `json:"decisionTaskCompletedEventId,omitempty"`
+	Control                      []byte `json:"control,omitempty"`
 }
 
 // GetSemaphoreName is an internal getter
@@ -8639,6 +8676,94 @@ func (v *SemaphoreAcquireFailedEventAttributes) GetInitiatedEventID() (o int64) 
 
 // Size returns the approximate memory used in bytes
 func (v *SemaphoreAcquireFailedEventAttributes) ByteSize() uint64 {
+	return 0
+}
+
+// SemaphoreTokenLostCause is why a hold lost its token.
+type SemaphoreTokenLostCause int32
+
+// Ptr is a helper function for getting pointer value
+func (e SemaphoreTokenLostCause) Ptr() *SemaphoreTokenLostCause {
+	return &e
+}
+
+// String returns a readable string representation of SemaphoreTokenLostCause.
+func (e SemaphoreTokenLostCause) String() string {
+	w := int32(e)
+	switch w {
+	case 0:
+		return "NOT_HELD"
+	case 1:
+		return "RESET"
+	}
+	return fmt.Sprintf("SemaphoreTokenLostCause(%d)", w)
+}
+
+// UnmarshalText parses enum value from string representation
+func (e *SemaphoreTokenLostCause) UnmarshalText(value []byte) error {
+	switch s := strings.ToUpper(string(value)); s {
+	case "NOT_HELD":
+		*e = SemaphoreTokenLostCauseNotHeld
+		return nil
+	case "RESET":
+		*e = SemaphoreTokenLostCauseReset
+		return nil
+	default:
+		val, err := strconv.ParseInt(s, 10, 32)
+		if err != nil {
+			return fmt.Errorf("unknown enum value %q for %q: %v", s, "SemaphoreTokenLostCause", err)
+		}
+		*e = SemaphoreTokenLostCause(val)
+		return nil
+	}
+}
+
+// MarshalText encodes SemaphoreTokenLostCause to text.
+func (e SemaphoreTokenLostCause) MarshalText() ([]byte, error) {
+	return []byte(e.String()), nil
+}
+
+const (
+	// SemaphoreTokenLostCauseNotHeld means Matching does not hold the token for the hold.
+	SemaphoreTokenLostCauseNotHeld SemaphoreTokenLostCause = iota
+	// SemaphoreTokenLostCauseReset means a reset copied a token the new run does not own.
+	SemaphoreTokenLostCauseReset
+)
+
+// SemaphoreTokenLostEventAttributes records that the hold the acquire InitiatedEventID started no
+// longer has TokenID, so the hold gets a token again.
+type SemaphoreTokenLostEventAttributes struct {
+	Cause            *SemaphoreTokenLostCause `json:"cause,omitempty"`
+	TokenID          int32                    `json:"tokenId,omitempty"`
+	InitiatedEventID int64                    `json:"initiatedEventId,omitempty"`
+}
+
+// GetCause is an internal getter
+func (v *SemaphoreTokenLostEventAttributes) GetCause() (o SemaphoreTokenLostCause) {
+	if v != nil && v.Cause != nil {
+		return *v.Cause
+	}
+	return
+}
+
+// GetTokenID is an internal getter
+func (v *SemaphoreTokenLostEventAttributes) GetTokenID() (o int32) {
+	if v != nil {
+		return v.TokenID
+	}
+	return
+}
+
+// GetInitiatedEventID is an internal getter
+func (v *SemaphoreTokenLostEventAttributes) GetInitiatedEventID() (o int64) {
+	if v != nil {
+		return v.InitiatedEventID
+	}
+	return
+}
+
+// Size returns the approximate memory used in bytes
+func (v *SemaphoreTokenLostEventAttributes) ByteSize() uint64 {
 	return 0
 }
 
@@ -8850,6 +8975,8 @@ func (e WorkflowExecutionStatus) String() string {
 		return "CONTINUED_AS_NEW"
 	case 7:
 		return "TIMED_OUT"
+	case 8:
+		return "PREPARING"
 	}
 	return fmt.Sprintf("WorkflowExecutionStatus(%d)", w)
 }
@@ -8880,6 +9007,9 @@ func (e *WorkflowExecutionStatus) UnmarshalText(value []byte) error {
 		return nil
 	case "TIMED_OUT":
 		*e = WorkflowExecutionStatusTimedOut
+		return nil
+	case "PREPARING":
+		*e = WorkflowExecutionStatusPreparing
 		return nil
 	default:
 		val, err := strconv.ParseInt(s, 10, 32)
@@ -8964,6 +9094,8 @@ const (
 	WorkflowExecutionStatusContinuedAsNew
 	// WorkflowExecutionStatusTimedOut is an option for WorkflowExecutionStatus
 	WorkflowExecutionStatusTimedOut
+	// WorkflowExecutionStatusPreparing is an option for WorkflowExecutionStatus
+	WorkflowExecutionStatusPreparing
 )
 
 // WorkflowExecutionCompletedEventAttributes is an internal type (TBD...)
@@ -9279,6 +9411,9 @@ type WorkflowExecutionStartedEventAttributes struct {
 	RequestID                           string                        `json:"requestId,omitempty"`
 	CronOverlapPolicy                   *CronOverlapPolicy            `json:"cronOverlapPolicy,omitempty"`
 	ActiveClusterSelectionPolicy        *ActiveClusterSelectionPolicy `json:"activeClusterSelectionPolicy,omitempty"`
+	ImportSourceExecution               *WorkflowExecution            `json:"importSourceExecution,omitempty"`
+	ImportTimestamp                     *int64                        `json:"importTimestamp,omitempty"`
+	ImportLastEventID                   *int64                        `json:"importLastEventID,omitempty"`
 }
 
 // GetParentWorkflowDomain is an internal getter (TBD...)
@@ -9357,6 +9492,30 @@ func (v *WorkflowExecutionStartedEventAttributes) GetAttempt() (o int32) {
 func (v *WorkflowExecutionStartedEventAttributes) GetExpirationTimestamp() (o int64) {
 	if v != nil && v.ExpirationTimestamp != nil {
 		return *v.ExpirationTimestamp
+	}
+	return
+}
+
+// GetImportSourceExecution is an internal getter
+func (v *WorkflowExecutionStartedEventAttributes) GetImportSourceExecution() (o *WorkflowExecution) {
+	if v != nil {
+		return v.ImportSourceExecution
+	}
+	return
+}
+
+// GetImportTimestamp is an internal getter
+func (v *WorkflowExecutionStartedEventAttributes) GetImportTimestamp() (o int64) {
+	if v != nil && v.ImportTimestamp != nil {
+		return *v.ImportTimestamp
+	}
+	return
+}
+
+// GetImportLastEventID is an internal getter
+func (v *WorkflowExecutionStartedEventAttributes) GetImportLastEventID() (o int64) {
+	if v != nil && v.ImportLastEventID != nil {
+		return *v.ImportLastEventID
 	}
 	return
 }
@@ -10179,4 +10338,93 @@ func (v CronOverlapPolicy) String() string {
 // Ptr is a helper function for getting pointer to CronOverlapPolicy
 func (v CronOverlapPolicy) Ptr() *CronOverlapPolicy {
 	return &v
+}
+
+// ExportWorkflowExecutionRequest is an internal type
+type ExportWorkflowExecutionRequest struct {
+	Domain        string             `json:"domain,omitempty"`
+	Execution     *WorkflowExecution `json:"execution,omitempty"`
+	PageSize      int32              `json:"pageSize,omitempty"`
+	NextPageToken []byte             `json:"nextPageToken,omitempty"`
+	LastEventID   *int64             `json:"lastEventID,omitempty"`
+}
+
+// GetDomain is an internal getter
+func (v *ExportWorkflowExecutionRequest) GetDomain() (o string) {
+	if v != nil {
+		return v.Domain
+	}
+	return
+}
+
+// GetWorkflowExecution is an internal getter
+func (v *ExportWorkflowExecutionRequest) GetWorkflowExecution() (o *WorkflowExecution) {
+	if v != nil && v.Execution != nil {
+		return v.Execution
+	}
+	return
+}
+
+// GetPageSize is an internal getter
+func (v *ExportWorkflowExecutionRequest) GetPageSize() (o int32) {
+	if v != nil {
+		return v.PageSize
+	}
+	return
+}
+
+// GetNextPageToken is an internal getter
+func (v *ExportWorkflowExecutionRequest) GetNextPageToken() (o []byte) {
+	if v != nil && v.NextPageToken != nil {
+		return v.NextPageToken
+	}
+	return
+}
+
+// GetLastEventID is an internal getter
+func (v *ExportWorkflowExecutionRequest) GetLastEventID() (o *int64) {
+	if v != nil {
+		return v.LastEventID
+	}
+	return
+}
+
+// ExportWorkflowExecutionResponse is an internal type
+type ExportWorkflowExecutionResponse struct {
+	Execution      *WorkflowExecution `json:"execution,omitempty"`
+	HistoryBatches []*DataBlob        `json:"historyBatches,omitempty"`
+	NextPageToken  []byte             `json:"nextPageToken,omitempty"`
+	Version        int32              `json:"version,omitempty"`
+}
+
+// GetExecution is an internal getter
+func (v *ExportWorkflowExecutionResponse) GetExecution() (o *WorkflowExecution) {
+	if v != nil && v.Execution != nil {
+		return v.Execution
+	}
+	return
+}
+
+// GetHistoryBatches is an internal getter
+func (v *ExportWorkflowExecutionResponse) GetHistoryBatches() (o []*DataBlob) {
+	if v != nil && v.HistoryBatches != nil {
+		return v.HistoryBatches
+	}
+	return
+}
+
+// GetNextPageToken is an internal getter
+func (v *ExportWorkflowExecutionResponse) GetNextPageToken() (o []byte) {
+	if v != nil && v.NextPageToken != nil {
+		return v.NextPageToken
+	}
+	return
+}
+
+// GetVersion is an internal getter
+func (v *ExportWorkflowExecutionResponse) GetVersion() (o int32) {
+	if v != nil {
+		return v.Version
+	}
+	return
 }

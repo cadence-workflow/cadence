@@ -6,13 +6,6 @@ import (
 	"time"
 
 	sharddistributorv1 "github.com/cadence-workflow/shard-manager/.gen/proto/sharddistributor/v1"
-	"github.com/cadence-workflow/shard-manager/client/sharddistributor"
-	smgrpc "github.com/cadence-workflow/shard-manager/client/wrappers/grpc"
-	smmetered "github.com/cadence-workflow/shard-manager/client/wrappers/metered"
-	smretryable "github.com/cadence-workflow/shard-manager/client/wrappers/retryable"
-	smtimeoutwrapper "github.com/cadence-workflow/shard-manager/client/wrappers/timeout"
-	smcommon "github.com/cadence-workflow/shard-manager/common"
-	smmetrics "github.com/cadence-workflow/shard-manager/common/metrics"
 	"github.com/cadence-workflow/shard-manager/service/sharddistributor/client/spectatorclient"
 	"github.com/startreedata/pinot-client-go/pinot"
 	"github.com/uber-go/tally"
@@ -21,6 +14,7 @@ import (
 	"go.uber.org/cadence/compatibility"
 	"go.uber.org/zap"
 
+	matchingClient "github.com/uber/cadence/client/matching"
 	"github.com/uber/cadence/common"
 	"github.com/uber/cadence/common/archiver"
 	"github.com/uber/cadence/common/archiver/provider"
@@ -152,14 +146,12 @@ func (s *server) startService() common.Daemon {
 
 	params.OperationalConfigStore = s.operationalConfigStore
 	params.OperationalDynamicConfig = s.operationalDynamicConfig
-	params.PercentageOnboarded = membership.NewPercentageOnboarded(
+	params.TaskListDifferentiator = matchingClient.NewTaskListDifferentiator(
 		params.MetricsClient,
-		s.operationalDynamicConfig.GetIntProperty(dynamicproperties.MatchingPercentageOnboardedToShardManager),
-	)
-	params.TaskListDifferentiator = membership.NewTaskListDifferentiator(
 		s.operationalDynamicConfig.GetBoolProperty(dynamicproperties.MatchingExcludeShortLivedTaskListsFromShardManager),
 		s.operationalDynamicConfig.GetBoolProperty(dynamicproperties.MatchingShardTaskListsByHashForShardManager),
-		params.PercentageOnboarded,
+		s.operationalDynamicConfig.GetBoolProperty(dynamicproperties.MatchingHashDomainIDForShardManager),
+		s.operationalDynamicConfig.GetIntProperty(dynamicproperties.MatchingPercentageOnboardedToShardManager),
 		s.cfg.NumMatchingShards,
 	)
 
@@ -174,17 +166,15 @@ func (s *server) startService() common.Daemon {
 		if len(s.cfg.ShardDistributorMatchingConfig.Namespaces) > 1 {
 			s.logger.Fatal("spectator does not support multiple namespaces", tag.Value(s.cfg.ShardDistributorMatchingConfig.Namespaces))
 		}
-		matchingPercentageOnboarded := params.PercentageOnboarded
-
+		hedgeShare := s.operationalDynamicConfig.GetFloat64Property(dynamicproperties.ShardDistributorClientHedgeShare)
 		spectatorParams := spectatorclient.Params{
-			Client:       shardDistributorClient,
+			YarpcClient:  shardDistributorClient,
 			MetricsScope: params.MetricScope,
 			Logger:       params.ZapLogger,
 			Config:       s.cfg.ShardDistributorMatchingConfig,
 			TimeSource:   clock.NewSMTimeSourceAdapter(clock.NewRealTimeSource()),
-			Enabled: func() bool {
-				return matchingPercentageOnboarded.Value() > 0
-			},
+			Enabled:      params.TaskListDifferentiator.ShardDistributorEnabled,
+			HedgeShare:   func() float64 { return hedgeShare() },
 		}
 		namespace := s.cfg.ShardDistributorMatchingConfig.Namespaces[0].Namespace
 		spectator, err = spectatorclient.NewSpectatorWithNamespace(
@@ -204,19 +194,11 @@ func (s *server) startService() common.Daemon {
 		params.HashRings[s] = membership.NewHashring(s, peerProvider, clock.NewRealTimeSource(), params.Logger, params.MetricsClient.Scope(metrics.HashringScope))
 	}
 
-	wrappedRings := s.wrapHashRingsWithShardDistributor(
-		params.HashRings,
-		spectator,
-		params.TaskListDifferentiator,
-		params.Logger,
-		params.MetricsClient.Scope(metrics.ShardDistributorResolverScope),
-	)
-
 	params.MembershipResolver, err = membership.NewResolver(
 		peerProvider,
 		params.MetricsClient,
 		params.Logger,
-		wrappedRings,
+		params.HashRings,
 	)
 
 	if err != nil {
@@ -307,28 +289,9 @@ func (s *server) startService() common.Daemon {
 	return daemon
 }
 
-func (*server) wrapHashRingsWithShardDistributor(
-	hashRings map[string]membership.SingleProvider,
-	spectator spectatorclient.Spectator,
-	taskListDifferentiator *membership.TaskListDifferentiator,
-	logger log.Logger,
-	metricsScope metrics.Scope,
-) map[string]membership.SingleProvider {
-	if _, ok := hashRings[service.Matching]; ok {
-		hashRings[service.Matching] = membership.NewShardDistributorResolver(
-			spectator,
-			taskListDifferentiator,
-			hashRings[service.Matching],
-			logger,
-			metricsScope,
-		)
-	}
-	return hashRings
-}
-
 func (*server) createShardDistributorClient(
 	params resource.Params,
-) sharddistributor.Client {
+) sharddistributorv1.ShardDistributorAPIYARPCClient {
 	shardDistributorClientConfig, ok := params.RPCFactory.GetDispatcher().OutboundConfig(service.ShardDistributor)
 
 	if !ok {
@@ -342,21 +305,7 @@ func (*server) createShardDistributorClient(
 		params.Logger.Error("shard distributor client does not support stream outbound will fail back to hashring")
 		return nil
 	}
-
-	shardDistributorClient := smgrpc.NewShardDistributorClient(
-		sharddistributorv1.NewShardDistributorAPIYARPCClient(shardDistributorClientConfig),
-	)
-	shardDistributorClient = smtimeoutwrapper.NewShardDistributorClient(shardDistributorClient, smtimeoutwrapper.ShardDistributorDefaultTimeout)
-	shardDistributorClient = smretryable.NewShardDistributorClient(
-		shardDistributorClient,
-		smcommon.CreateShardDistributorServiceRetryPolicy(),
-		smcommon.IsServiceTransientError,
-	)
-	if params.MetricScope != nil {
-		metricsClient := smmetrics.NewClient(params.MetricScope, smmetrics.ShardDistributor, smmetrics.MigrationConfig{})
-		shardDistributorClient = smmetered.NewShardDistributorClient(shardDistributorClient, metricsClient)
-	}
-	return shardDistributorClient
+	return sharddistributorv1.NewShardDistributorAPIYARPCClient(shardDistributorClientConfig)
 }
 
 // execute runs the daemon in a separate go routine

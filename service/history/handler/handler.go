@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -46,6 +47,7 @@ import (
 	"github.com/uber/cadence/common/quotas"
 	"github.com/uber/cadence/common/quotas/global/algorithm"
 	"github.com/uber/cadence/common/quotas/global/rpc"
+	"github.com/uber/cadence/common/service"
 	"github.com/uber/cadence/common/types"
 	"github.com/uber/cadence/common/types/mapper/proto"
 	"github.com/uber/cadence/service/history/config"
@@ -61,7 +63,6 @@ import (
 	"github.com/uber/cadence/service/history/resource"
 	"github.com/uber/cadence/service/history/shard"
 	"github.com/uber/cadence/service/history/task"
-	"github.com/uber/cadence/service/history/taskdlq"
 	"github.com/uber/cadence/service/history/workflowcache"
 )
 
@@ -88,7 +89,7 @@ type (
 		ratelimitAggregator      algorithm.RequestWeighted
 		queueFactories           []queue.Factory
 		replicationBudgetManager cache.Manager
-		dlqHostLimiter           *taskdlq.HostLimiter
+		dlqHostBudget            quotas.Limiter
 	}
 )
 
@@ -108,12 +109,24 @@ func NewHandler(
 		rateLimiter:         quotas.NewDynamicRateLimiter(config.RPS.AsFloat64()),
 		workflowIDCache:     wfCache,
 		ratelimitAggregator: resource.GetRatelimiterAlgorithm(),
-		dlqHostLimiter:      taskdlq.NewHostLimiter(config.HistoryTaskDLQProcessorHostConcurrency()),
+		dlqHostBudget: quotas.NewDynamicRateLimiter(func() float64 {
+			return dlqHostQPS(config.HistoryTaskDLQProcessorGlobalMaxQPS(), resource.GetMembershipResolver())
+		}),
 	}
 
 	// prevent us from trying to serve requests before shard controller is started and ready
 	handler.startWG.Add(1)
 	return handler
+}
+
+// dlqHostQPS returns this host's share of the cluster-wide DLQ persistence budget: the global value
+// divided across history hosts, at least 1. It is 1 when the member count is unavailable.
+func dlqHostQPS(globalQPS int, resolver membership.Resolver) float64 {
+	members, err := resolver.MemberCount(service.History)
+	if err != nil || members < 1 {
+		return 1
+	}
+	return math.Max(float64(globalQPS)/float64(members), 1)
 }
 
 // Start starts the handler
@@ -261,7 +274,7 @@ func (h *handlerImpl) CreateEngine(
 		h.GetMatchingRawClient(),
 		h.failoverCoordinator,
 		h.queueFactories,
-		h.dlqHostLimiter,
+		h.dlqHostBudget,
 	)
 }
 
@@ -1416,6 +1429,55 @@ func (h *handlerImpl) RecordChildExecutionCompleted(
 	return nil
 }
 
+// RecordSemaphoreAcquired records a semaphore token that Matching granted to a queued acquire.
+func (h *handlerImpl) RecordSemaphoreAcquired(
+	ctx context.Context,
+	request *types.RecordSemaphoreAcquiredRequest,
+) (resp *types.RecordSemaphoreAcquiredResponse, retError error) {
+
+	defer func() { log.CapturePanic(recover(), h.GetLogger(), &retError) }()
+	h.startWG.Wait()
+
+	scope, sw := h.startRequestProfile(ctx, metrics.HistoryRecordSemaphoreAcquiredScope)
+	defer sw.Stop()
+
+	if h.isShuttingDown() {
+		return nil, constants.ErrShuttingDown
+	}
+
+	domainID := request.GetDomainUUID()
+	if domainID == "" {
+		return nil, h.error(constants.ErrDomainNotSet, scope, domainID, "", "")
+	}
+
+	if ok := h.rateLimiter.Allow(); !ok {
+		return nil, h.error(constants.ErrHistoryHostThrottle, scope, domainID, "", "")
+	}
+
+	if request.WorkflowExecution == nil {
+		return nil, h.error(constants.ErrWorkflowExecutionNotSet, scope, domainID, "", "")
+	}
+
+	workflowExecution := request.WorkflowExecution
+	workflowID := workflowExecution.GetWorkflowID()
+	runID := workflowExecution.GetRunID()
+	if request.GetTokenID() <= commonconstants.NoSemaphoreTokenID {
+		return nil, h.error(constants.ErrSemaphoreTokenIDNotSet, scope, domainID, workflowID, runID)
+	}
+
+	engine, err1 := h.controller.GetEngine(workflowID)
+	if err1 != nil {
+		return nil, h.error(err1, scope, domainID, workflowID, runID)
+	}
+
+	response, err2 := engine.RecordSemaphoreAcquired(ctx, request)
+	if err2 != nil {
+		return nil, h.error(err2, scope, domainID, workflowID, runID)
+	}
+
+	return response, nil
+}
+
 // ResetStickyTaskList reset the volatile information in mutable state of a given types.
 // Volatile information are the information related to client, such as:
 // 1. StickyTaskList
@@ -1586,6 +1648,54 @@ func (h *handlerImpl) SyncActivity(
 	}
 
 	err = engine.SyncActivity(ctx, syncActivityRequest)
+	if err != nil {
+		return h.error(err, scope, domainID, workflowID, runID)
+	}
+
+	return nil
+}
+
+// ReplicateWorkflowPreparingEnded is called by processor to replicate the end of the preparing phase of a workflow from a remote cluster
+func (h *handlerImpl) ReplicateWorkflowPreparingEnded(
+	ctx context.Context,
+	request *types.ReplicateWorkflowPreparingEndedRequest,
+) (retError error) {
+
+	defer func() { log.CapturePanic(recover(), h.GetLogger(), &retError) }()
+	h.startWG.Wait()
+
+	scope, sw := h.startRequestProfile(ctx, metrics.HistoryReplicateWorkflowPreparingEndedScope)
+	defer sw.Stop()
+
+	if h.isShuttingDown() {
+		return constants.ErrShuttingDown
+	}
+
+	domainID := request.GetDomainID()
+	if domainID == "" || uuid.Parse(domainID) == nil {
+		return h.error(constants.ErrDomainNotSet, scope, domainID, "", "")
+	}
+
+	if ok := h.rateLimiter.Allow(); !ok {
+		return h.error(constants.ErrHistoryHostThrottle, scope, domainID, "", "")
+	}
+
+	workflowID := request.GetWorkflowID()
+	if workflowID == "" {
+		return h.error(constants.ErrWorkflowIDNotSet, scope, domainID, "", "")
+	}
+
+	runID := request.GetRunID()
+	if runID == "" || uuid.Parse(runID) == nil {
+		return h.error(constants.ErrRunIDNotValid, scope, domainID, workflowID, "")
+	}
+
+	engine, err := h.controller.GetEngine(workflowID)
+	if err != nil {
+		return h.error(err, scope, domainID, workflowID, runID)
+	}
+
+	err = engine.ReplicateWorkflowPreparingEnded(ctx, request)
 	if err != nil {
 		return h.error(err, scope, domainID, workflowID, runID)
 	}
@@ -2286,4 +2396,36 @@ func validateTaskToken(token *common.TaskToken) error {
 		return constants.ErrRunIDNotValid
 	}
 	return nil
+}
+
+// errAsyncWorkflowRequestNotSet is returned when EnqueueAsyncWorkflowMessage receives a nil request.
+var errAsyncWorkflowRequestNotSet = &types.BadRequestError{Message: "Request is nil."}
+
+// EnqueueAsyncWorkflowMessage queues one accepted async workflow request on the shard that owns its workflow id.
+func (h *handlerImpl) EnqueueAsyncWorkflowMessage(
+	ctx context.Context,
+	request *types.EnqueueAsyncWorkflowMessageRequest,
+) (resp *types.EnqueueAsyncWorkflowMessageResponse, retError error) {
+	defer func() { log.CapturePanic(recover(), h.GetLogger(), &retError) }()
+	h.startWG.Wait()
+
+	scope, sw := h.startRequestProfile(ctx, metrics.HistoryEnqueueAsyncWorkflowMessageScope)
+	defer sw.Stop()
+
+	if h.isShuttingDown() {
+		return nil, constants.ErrShuttingDown
+	}
+	if request == nil {
+		return nil, h.error(errAsyncWorkflowRequestNotSet, scope, "", "", "")
+	}
+
+	engine, err := h.controller.GetEngineForShard(int(request.GetShardID()))
+	if err != nil {
+		return nil, h.error(err, scope, "", request.GetWorkflowID(), "")
+	}
+	resp, err = engine.EnqueueAsyncWorkflowMessage(ctx, request)
+	if err != nil {
+		return nil, h.error(err, scope, "", request.GetWorkflowID(), "")
+	}
+	return resp, nil
 }

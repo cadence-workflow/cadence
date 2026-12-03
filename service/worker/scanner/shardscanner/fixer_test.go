@@ -23,6 +23,7 @@
 package shardscanner
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -39,6 +40,7 @@ import (
 	"github.com/uber/cadence/common/reconciliation/invariant"
 	"github.com/uber/cadence/common/reconciliation/store"
 	"github.com/uber/cadence/common/resource"
+	"github.com/uber/cadence/common/types"
 )
 
 type FixerSuite struct {
@@ -81,7 +83,6 @@ func (s *FixerSuite) TestFix_Failure_FirstIteratorError() {
 				InfoDetails: "iterator error",
 			},
 		},
-		DomainStats: map[string]*FixStats{},
 	}, result)
 }
 
@@ -137,14 +138,6 @@ func (s *FixerSuite) TestFix_Failure_NonFirstError() {
 				InfoDetails: "iterator got error on: 4",
 			},
 		},
-		DomainStats: map[string]*FixStats{
-			"test_domain": {
-				EntitiesCount: 4,
-				FixedCount:    4,
-				SkippedCount:  0,
-				FailedCount:   0,
-			},
-		},
 	}, result)
 }
 
@@ -186,14 +179,6 @@ func (s *FixerSuite) TestFix_Failure_SkippedWriterError() {
 			ControlFlowFailure: &ControlFlowFailure{
 				Info:        "blobstore add failed for skipped execution fix",
 				InfoDetails: "skipped writer error",
-			},
-		},
-		DomainStats: map[string]*FixStats{
-			"test_domain": {
-				EntitiesCount: 1,
-				FixedCount:    0,
-				SkippedCount:  0,
-				FailedCount:   0,
 			},
 		},
 	}, result)
@@ -239,14 +224,6 @@ func (s *FixerSuite) TestFix_Failure_FailedWriterError() {
 				InfoDetails: "failed writer error",
 			},
 		},
-		DomainStats: map[string]*FixStats{
-			"test_domain": {
-				EntitiesCount: 1,
-				FixedCount:    0,
-				SkippedCount:  0,
-				FailedCount:   0,
-			},
-		},
 	}, result)
 }
 
@@ -290,14 +267,6 @@ func (s *FixerSuite) TestFix_Failure_FixedWriterError() {
 				InfoDetails: "fixed writer error",
 			},
 		},
-		DomainStats: map[string]*FixStats{
-			"test_domain": {
-				EntitiesCount: 1,
-				FixedCount:    0,
-				SkippedCount:  0,
-				FailedCount:   0,
-			},
-		},
 	}, result)
 }
 
@@ -321,7 +290,6 @@ func (s *FixerSuite) TestFix_Failure_FixedWriterFlushError() {
 				InfoDetails: "fix writer flush failed",
 			},
 		},
-		DomainStats: map[string]*FixStats{},
 	}, result)
 }
 
@@ -348,7 +316,6 @@ func (s *FixerSuite) TestFix_Failure_SkippedWriterFlushError() {
 				InfoDetails: "skip writer flush failed",
 			},
 		},
-		DomainStats: map[string]*FixStats{},
 	}, result)
 }
 
@@ -378,7 +345,6 @@ func (s *FixerSuite) TestFix_Failure_FailedWriterFlushError() {
 				InfoDetails: "fail writer flush failed",
 			},
 		},
-		DomainStats: map[string]*FixStats{},
 	}, result)
 }
 
@@ -735,43 +701,81 @@ func (s *FixerSuite) TestFix_Success() {
 				Skipped: &store.Keys{UUID: "skipped_keys_uuid"},
 			},
 		},
-		DomainStats: map[string]*FixStats{
-			"disallow_domain": {
-				EntitiesCount: 2,
-				FixedCount:    0,
-				SkippedCount:  2,
-				FailedCount:   0,
-			},
-			"failed": {
-				EntitiesCount: 2,
-				FixedCount:    0,
-				SkippedCount:  0,
-				FailedCount:   2,
-			},
-			"first_history_event": {
-				EntitiesCount: 1,
-				FixedCount:    1,
-				SkippedCount:  0,
-				FailedCount:   0,
-			},
-			"history_missing": {
-				EntitiesCount: 2,
-				FixedCount:    2,
-				SkippedCount:  0,
-				FailedCount:   0,
-			},
-			"orphan_execution": {
-				EntitiesCount: 1,
-				FixedCount:    1,
-				SkippedCount:  0,
-				FailedCount:   0,
-			},
-			"skipped": {
-				EntitiesCount: 4,
-				FixedCount:    0,
-				SkippedCount:  4,
-				FailedCount:   0,
+	}, result)
+}
+
+func TestFix_DomainLookupError(t *testing.T) {
+	tests := map[string]struct {
+		domainErr    error
+		allowDomain  dynamicproperties.BoolPropertyFnWithDomainFilter
+		wantRunFixes int
+		wantFailure  *ControlFlowFailure
+		wantStats    FixStats
+	}{
+		"domain not found runs fixes when all domains are allowed": {
+			domainErr:    &types.EntityNotExistsError{Message: "domain not found"},
+			allowDomain:  dynamicproperties.GetBoolPropertyFnFilteredByDomain(true),
+			wantRunFixes: 2,
+			wantStats:    FixStats{EntitiesCount: 2, FailedCount: 2},
+		},
+		"domain not found is skipped by a per-domain allowlist": {
+			domainErr:   &types.EntityNotExistsError{Message: "domain not found"},
+			allowDomain: func(domain string) bool { return domain == "allowed-domain" },
+			wantStats:   FixStats{EntitiesCount: 2, SkippedCount: 2},
+		},
+		"other errors abort the fix": {
+			domainErr:   errors.New("timeout"),
+			allowDomain: dynamicproperties.GetBoolPropertyFnFilteredByDomain(true),
+			wantFailure: &ControlFlowFailure{
+				Info:        "failed to get domain name",
+				InfoDetails: "timeout",
 			},
 		},
-	}, result)
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			execution := &entity.ConcreteExecution{Execution: entity.Execution{DomainID: "missing"}}
+			calls := 0
+			mockItr := store.NewMockScanOutputIterator(ctrl)
+			mockItr.EXPECT().HasNext().DoAndReturn(func() bool { return calls < 2 }).AnyTimes()
+			mockItr.EXPECT().Next().DoAndReturn(func() (*store.ScanOutputEntity, error) {
+				calls++
+				return &store.ScanOutputEntity{Execution: execution}, nil
+			}).AnyTimes()
+			mockInvariantManager := invariant.NewMockManager(ctrl)
+			mockInvariantManager.EXPECT().RunFixes(gomock.Any(), execution).Return(invariant.ManagerFixResult{
+				FixResultType: invariant.FixResultTypeFailed,
+			}).Times(tc.wantRunFixes)
+			domainCache := cache.NewMockDomainCache(ctrl)
+			domainCache.EXPECT().GetDomainName("missing").Return("", tc.domainErr).AnyTimes()
+			failedWriter := store.NewMockExecutionWriter(ctrl)
+			failedWriter.EXPECT().Add(gomock.Any()).Return(nil).AnyTimes()
+			skippedWriter := store.NewMockExecutionWriter(ctrl)
+			skippedWriter.EXPECT().Add(gomock.Any()).Return(nil).AnyTimes()
+			fixedWriter := store.NewMockExecutionWriter(ctrl)
+			for _, w := range []*store.MockExecutionWriter{failedWriter, skippedWriter, fixedWriter} {
+				w.EXPECT().Flush().Return(nil).AnyTimes()
+				w.EXPECT().FlushedKeys().Return(nil).AnyTimes()
+			}
+
+			fixer := &ShardFixer{
+				ctx:              context.Background(),
+				itr:              mockItr,
+				skippedWriter:    skippedWriter,
+				failedWriter:     failedWriter,
+				fixedWriter:      fixedWriter,
+				invariantManager: mockInvariantManager,
+				progressReportFn: func() {},
+				domainCache:      domainCache,
+				allowDomain:      tc.allowDomain,
+				scope:            metrics.NoopScope,
+			}
+			result := fixer.Fix()
+
+			require.Equal(t, tc.wantFailure, result.Result.ControlFlowFailure)
+			require.Equal(t, tc.wantStats, result.Stats)
+		})
+	}
 }

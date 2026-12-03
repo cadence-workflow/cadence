@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/uber/cadence/common/constants"
 	"github.com/uber/cadence/common/log/tag"
 	"github.com/uber/cadence/common/persistence"
 	commonsemaphore "github.com/uber/cadence/common/semaphore"
@@ -36,21 +37,6 @@ func (e *mutableStateBuilder) GetPendingSemaphoreInfos() map[int64]*persistence.
 	return e.pendingSemaphoreInfoIDs
 }
 
-// UpsertSemaphoreInfo records a hold, replacing any entry already under the same initiated id.
-// Callers use it both to start a hold and to fill in the token once one is granted.
-func (e *mutableStateBuilder) UpsertSemaphoreInfo(
-	info *persistence.SemaphoreInfo,
-) {
-
-	// Load installs whatever persistence returned, which is nil on a backend that does not
-	// store holds. The other two maps are only ever set by the constructor and by the flush.
-	if e.pendingSemaphoreInfoIDs == nil {
-		e.pendingSemaphoreInfoIDs = make(map[int64]*persistence.SemaphoreInfo)
-	}
-	e.pendingSemaphoreInfoIDs[info.InitiatedID] = info
-	e.updateSemaphoreInfos[info.InitiatedID] = info
-}
-
 // DeleteSemaphoreInfo removes the hold started by initiatedEventID.
 func (e *mutableStateBuilder) DeleteSemaphoreInfo(
 	initiatedEventID int64,
@@ -76,8 +62,7 @@ func (e *mutableStateBuilder) DeleteSemaphoreInfo(
 // It refuses the acquire if the run already has a hold.
 func (e *mutableStateBuilder) AddSemaphoreAcquireInitiatedEvent(
 	decisionCompletedEventID int64,
-	semaphoreName string,
-	waitTimeoutSeconds int32,
+	request *types.AcquireSemaphoreDecisionAttributes,
 ) (*types.HistoryEvent, *persistence.SemaphoreInfo, error) {
 
 	opTag := tag.WorkflowActionSemaphoreAcquireInitiated
@@ -90,11 +75,11 @@ func (e *mutableStateBuilder) AddSemaphoreAcquireInitiatedEvent(
 		e.logWarn(mutableStateInvalidHistoryActionMsg, opTag,
 			tag.WorkflowEventID(e.GetNextEventID()),
 			tag.ErrorTypeInvalidHistoryAction,
-			tag.SemaphoreName(semaphoreName))
+			tag.SemaphoreName(request.GetSemaphoreName()))
 		return nil, nil, e.createCallerError(opTag)
 	}
 
-	event := e.hBuilder.AddSemaphoreAcquireInitiatedEvent(decisionCompletedEventID, semaphoreName, waitTimeoutSeconds)
+	event := e.hBuilder.AddSemaphoreAcquireInitiatedEvent(decisionCompletedEventID, request)
 	semaphoreInfo, err := e.ReplicateSemaphoreAcquireInitiatedEvent(event)
 	if err != nil {
 		return nil, nil, err
@@ -125,7 +110,12 @@ func (e *mutableStateBuilder) ReplicateSemaphoreAcquireInitiatedEvent(
 			Truncate(time.Millisecond),
 	}
 
-	e.UpsertSemaphoreInfo(semaphoreInfo)
+	if e.pendingSemaphoreInfoIDs == nil {
+		e.pendingSemaphoreInfoIDs = make(map[int64]*persistence.SemaphoreInfo)
+	}
+	e.pendingSemaphoreInfoIDs[semaphoreInfo.InitiatedID] = semaphoreInfo
+	e.updateSemaphoreInfos[semaphoreInfo.InitiatedID] = semaphoreInfo
+
 	if err := e.taskGenerator.GenerateAcquireSemaphoreTasks(semaphoreInfo.InitiatedID); err != nil {
 		return nil, err
 	}
@@ -133,8 +123,7 @@ func (e *mutableStateBuilder) ReplicateSemaphoreAcquireInitiatedEvent(
 }
 
 // AddSemaphoreAcquiredEvent records that the acquire started by initiatedEventID was granted
-// tokenID, replacing any different token the hold has. It refuses a missing hold or a repeat of
-// the hold's token.
+// tokenID. The hold must exist and have no token yet.
 func (e *mutableStateBuilder) AddSemaphoreAcquiredEvent(
 	initiatedEventID int64,
 	tokenID int32,
@@ -146,9 +135,9 @@ func (e *mutableStateBuilder) AddSemaphoreAcquiredEvent(
 	}
 
 	semaphoreInfo, ok := e.GetSemaphoreInfo(initiatedEventID)
-	// Callers handle a missing hold and a repeated grant first, so reaching this is a caller bug.
-	// Refuse it rather than write a grant with no hold, or a duplicate grant, to history.
-	if !ok || semaphoreInfo.TokenID == int(tokenID) {
+	// Only a hold still waiting for its token can be granted. Callers check this first, so this
+	// fires only on a caller bug. Refuse, so a bad grant never reaches history.
+	if !ok || semaphoreInfo.HasToken() {
 		e.logWarn(mutableStateInvalidHistoryActionMsg, opTag,
 			tag.WorkflowEventID(e.GetNextEventID()),
 			tag.ErrorTypeInvalidHistoryAction,
@@ -165,6 +154,8 @@ func (e *mutableStateBuilder) AddSemaphoreAcquiredEvent(
 }
 
 // ReplicateSemaphoreAcquiredEvent fills in the granted token, which moves the hold to held.
+// Unlike AddSemaphoreAcquiredEvent, it also accepts a hold that already has a token: a standby
+// cluster or a rebuild must apply whatever the active side wrote.
 func (e *mutableStateBuilder) ReplicateSemaphoreAcquiredEvent(
 	event *types.HistoryEvent,
 ) error {
@@ -184,13 +175,70 @@ func (e *mutableStateBuilder) ReplicateSemaphoreAcquiredEvent(
 	}
 	semaphoreInfo.Version = event.Version
 	semaphoreInfo.TokenID = int(attributes.GetTokenID())
-	e.UpsertSemaphoreInfo(semaphoreInfo)
-
+	e.updateSemaphoreInfos[initiatedEventID] = semaphoreInfo
 	return nil
 }
 
-// AddSemaphoreAcquireFailedEvent records that the acquire started by initiatedEventID ended
-// without a token. It refuses a missing hold or a hold that already has a token.
+// AddSemaphoreTokenLostEvent records that the hold started by initiatedEventID lost its token, and
+// the cause. The hold must have a token.
+func (e *mutableStateBuilder) AddSemaphoreTokenLostEvent(
+	initiatedEventID int64,
+	cause types.SemaphoreTokenLostCause,
+) (*types.HistoryEvent, error) {
+
+	opTag := tag.WorkflowActionSemaphoreTokenLost
+	if err := e.checkMutability(opTag); err != nil {
+		return nil, err
+	}
+
+	semaphoreInfo, ok := e.GetSemaphoreInfo(initiatedEventID)
+	// Only a hold with a token can lose it.
+	if !ok || !semaphoreInfo.HasToken() {
+		e.logWarn(mutableStateInvalidHistoryActionMsg, opTag,
+			tag.WorkflowEventID(e.GetNextEventID()),
+			tag.ErrorTypeInvalidHistoryAction,
+			tag.Bool(ok),
+			tag.WorkflowInitiatedID(initiatedEventID))
+		return nil, e.createInternalServerError(opTag)
+	}
+
+	event := e.hBuilder.AddSemaphoreTokenLostEvent(initiatedEventID, int32(semaphoreInfo.TokenID), cause)
+	if err := e.ReplicateSemaphoreTokenLostEvent(event); err != nil {
+		return nil, err
+	}
+	return event, nil
+}
+
+// ReplicateSemaphoreTokenLostEvent clears the hold's token and deadline and adds a transfer task
+// to acquire a new token. A re-acquire has no deadline, so the timeout task generator adds no timer.
+func (e *mutableStateBuilder) ReplicateSemaphoreTokenLostEvent(
+	event *types.HistoryEvent,
+) error {
+
+	initiatedEventID := event.SemaphoreTokenLostEventAttributes.GetInitiatedEventID()
+	semaphoreInfo, ok := e.GetSemaphoreInfo(initiatedEventID)
+	if !ok {
+		e.logError(
+			"Unable to find semaphore hold",
+			tag.ErrorTypeInvalidMutableStateAction,
+			tag.WorkflowEventID(e.GetNextEventID()),
+			tag.WorkflowInitiatedID(initiatedEventID),
+		)
+		return ErrMissingSemaphoreInfo
+	}
+	semaphoreInfo.Version = event.Version
+	semaphoreInfo.TokenID = constants.NoSemaphoreTokenID
+	semaphoreInfo.AcquireDeadline = time.Time{}
+	e.updateSemaphoreInfos[initiatedEventID] = semaphoreInfo
+
+	if err := e.taskGenerator.GenerateAcquireSemaphoreTasks(initiatedEventID); err != nil {
+		return err
+	}
+	return e.taskGenerator.GenerateSemaphoreAcquireTimeoutTasks(initiatedEventID)
+}
+
+// AddSemaphoreAcquireFailedEvent records that the hold's acquire failed and deletes the hold. The
+// hold must have no token.
 func (e *mutableStateBuilder) AddSemaphoreAcquireFailedEvent(
 	initiatedEventID int64,
 	cause types.SemaphoreAcquireFailedCause,
@@ -219,7 +267,8 @@ func (e *mutableStateBuilder) AddSemaphoreAcquireFailedEvent(
 	return event, nil
 }
 
-// ReplicateSemaphoreAcquireFailedEvent ends the hold whose acquire failed.
+// ReplicateSemaphoreAcquireFailedEvent deletes the hold. It adds no release task, since the hold
+// has no token.
 func (e *mutableStateBuilder) ReplicateSemaphoreAcquireFailedEvent(
 	event *types.HistoryEvent,
 ) error {

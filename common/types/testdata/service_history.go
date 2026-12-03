@@ -181,6 +181,13 @@ var (
 		DomainUIID: DomainID,
 		Request:    &AdminRefreshWorkflowTasksRequest,
 	}
+	HistoryRecordSemaphoreAcquiredRequest = types.RecordSemaphoreAcquiredRequest{
+		DomainUUID:        DomainID,
+		WorkflowExecution: &WorkflowExecution,
+		InitiatedID:       EventID1,
+		TokenID:           17,
+		SemaphoreName:     SemaphoreName,
+	}
 	HistoryRemoveSignalMutableStateRequest = types.RemoveSignalMutableStateRequest{
 		DomainUUID:        DomainID,
 		WorkflowExecution: &WorkflowExecution,
@@ -289,6 +296,12 @@ var (
 		LastWorkerIdentity: Identity,
 		LastFailureDetails: FailureDetails,
 		VersionHistory:     &VersionHistory,
+	}
+	HistoryReplicateWorkflowPreparingEndedRequest = types.ReplicateWorkflowPreparingEndedRequest{
+		DomainID:       DomainID,
+		WorkflowID:     WorkflowID,
+		RunID:          RunID,
+		VersionHistory: &VersionHistory,
 	}
 	HistorySyncShardStatusRequest = types.SyncShardStatusRequest{
 		SourceCluster: ClusterName1,

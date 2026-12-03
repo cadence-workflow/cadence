@@ -92,14 +92,16 @@ type Cadence interface {
 	GetHistoryClient() historyClient.Client
 	GetMatchingClient() matchingClient.Client
 	GetMatchingClients() []matchingClient.Client
+	GetDomainCaches() []cache.DomainCache
 	GetExecutionManager() persistence.ExecutionManager
 }
 
 type (
 	cadenceImpl struct {
-		frontendService  common.Daemon
-		matchingServices []common.Daemon
-		historyServices  []common.Daemon
+		frontendService     resource.Resource
+		matchingServices    []common.Daemon
+		historyServices     []common.Daemon
+		historyDomainCaches []cache.DomainCache
 
 		adminClient                      adminClient.Client
 		frontendClient                   frontendClient.Client
@@ -679,7 +681,18 @@ func (c *cadenceImpl) GetMatchingClients() []matchingClient.Client {
 func setOperationalDefaults(params *resource.Params) {
 	params.OperationalConfigStore = configstore.NewNopClient()
 	// OperationalDynamicConfig will be set after DynamicConfig is available
-	params.PercentageOnboarded = membership.StaticPercentageOnboarded(0)
+}
+
+// newTaskListDifferentiator reads params.OperationalDynamicConfig, so call it after that is set.
+func newTaskListDifferentiator(params *resource.Params) *matchingClient.TaskListDifferentiator {
+	return matchingClient.NewTaskListDifferentiator(
+		params.MetricsClient,
+		params.OperationalDynamicConfig.GetBoolProperty(dynamicproperties.MatchingExcludeShortLivedTaskListsFromShardManager),
+		params.OperationalDynamicConfig.GetBoolProperty(dynamicproperties.MatchingShardTaskListsByHashForShardManager),
+		params.OperationalDynamicConfig.GetBoolProperty(dynamicproperties.MatchingHashDomainIDForShardManager),
+		dynamicproperties.GetIntPropertyFn(0),
+		config.DefaultNumMatchingShards,
+	)
 }
 
 func (c *cadenceImpl) startFrontend(hosts map[string][]membership.HostInfo, startWG *sync.WaitGroup) {
@@ -716,6 +729,7 @@ func (c *cadenceImpl) startFrontend(hosts map[string][]membership.HostInfo, star
 	params.PinotConfig = c.pinotConfig
 	params.PinotClient = c.pinotClient
 	params.GetIsolationGroups = getFromDynamicConfig(params)
+	params.TaskListDifferentiator = newTaskListDifferentiator(params)
 	var err error
 	authorizer, err := authorization.NewAuthorizer(c.authorizationConfig, params.Logger, nil)
 	if err != nil {
@@ -813,6 +827,7 @@ func (c *cadenceImpl) startHistory(hosts map[string][]membership.HostInfo, start
 		params.ESClient = c.esClient
 		params.PinotConfig = c.pinotConfig
 		params.GetIsolationGroups = getFromDynamicConfig(params)
+		params.TaskListDifferentiator = newTaskListDifferentiator(params)
 
 		var err error
 		params.PersistenceConfig, err = copyPersistenceConfig(c.persistenceConfig)
@@ -856,6 +871,7 @@ func (c *cadenceImpl) startHistory(hosts map[string][]membership.HostInfo, start
 		// Need to change those tests and modify the interface for getting history client.
 		c.historyClient = NewHistoryClient(historyService.GetDispatcher())
 		c.historyServices = append(c.historyServices, historyService)
+		c.historyDomainCaches = append(c.historyDomainCaches, historyService.GetDomainCache())
 
 		go historyService.Start()
 	}
@@ -906,6 +922,7 @@ func (c *cadenceImpl) startMatching(hosts map[string][]membership.HostInfo, star
 		params.ArchivalMetadata = c.archiverMetadata
 		params.ArchiverProvider = c.archiverProvider
 		params.GetIsolationGroups = getFromDynamicConfig(params)
+		params.TaskListDifferentiator = newTaskListDifferentiator(params)
 
 		var err error
 		params.PersistenceConfig, err = copyPersistenceConfig(c.persistenceConfig)
@@ -928,13 +945,6 @@ func (c *cadenceImpl) startMatching(hosts map[string][]membership.HostInfo, star
 				TTLReport:         1 * time.Minute,
 			}},
 		}
-		params.TaskListDifferentiator = membership.NewTaskListDifferentiator(
-			params.OperationalDynamicConfig.GetBoolProperty(dynamicproperties.MatchingExcludeShortLivedTaskListsFromShardManager),
-			params.OperationalDynamicConfig.GetBoolProperty(dynamicproperties.MatchingShardTaskListsByHashForShardManager),
-			params.PercentageOnboarded,
-			config.DefaultNumMatchingShards,
-		)
-
 		matchingService, err := matching.NewService(params)
 		if err != nil {
 			params.Logger.Fatal("unable to start matching service", tag.Error(err))
@@ -995,6 +1005,7 @@ func (c *cadenceImpl) startWorker(hosts map[string][]membership.HostInfo, startW
 	params.ArchivalMetadata = c.archiverMetadata
 	params.ArchiverProvider = c.archiverProvider
 	params.GetIsolationGroups = getFromDynamicConfig(params)
+	params.TaskListDifferentiator = newTaskListDifferentiator(params)
 
 	var err error
 	params.PersistenceConfig, err = copyPersistenceConfig(c.persistenceConfig)
@@ -1212,6 +1223,10 @@ func (c *cadenceImpl) createSystemDomain() error {
 
 func (c *cadenceImpl) GetExecutionManager() persistence.ExecutionManager {
 	return c.executionMgr
+}
+
+func (c *cadenceImpl) GetDomainCaches() []cache.DomainCache {
+	return append([]cache.DomainCache{c.frontendService.GetDomainCache()}, c.historyDomainCaches...)
 }
 
 func (c *cadenceImpl) overrideHistoryDynamicConfig(client *dynamicClient) {

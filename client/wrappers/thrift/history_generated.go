@@ -42,6 +42,10 @@ func (g historyClient) DescribeWorkflowExecution(ctx context.Context, hp1 *types
 	return thrift.ToHistoryDescribeWorkflowExecutionResponse(response), thrift.ToError(err)
 }
 
+func (g historyClient) EnqueueAsyncWorkflowMessage(ctx context.Context, ep1 *types.EnqueueAsyncWorkflowMessageRequest, p1 ...yarpc.CallOption) (ep2 *types.EnqueueAsyncWorkflowMessageResponse, err error) {
+	return nil, thrift.ToError(&types.BadRequestError{Message: "Feature not supported on TChannel"})
+}
+
 func (g historyClient) GetCrossClusterTasks(ctx context.Context, gp1 *types.GetCrossClusterTasksRequest, p1 ...yarpc.CallOption) (gp2 *types.GetCrossClusterTasksResponse, err error) {
 	response, err := g.c.GetCrossClusterTasks(ctx, thrift.FromHistoryGetCrossClusterTasksRequest(gp1), p1...)
 	return thrift.ToHistoryGetCrossClusterTasksResponse(response), thrift.ToError(err)
@@ -127,6 +131,10 @@ func (g historyClient) RecordDecisionTaskStarted(ctx context.Context, rp1 *types
 	return thrift.ToHistoryRecordDecisionTaskStartedResponse(response), thrift.ToError(err)
 }
 
+func (g historyClient) RecordSemaphoreAcquired(ctx context.Context, rp1 *types.RecordSemaphoreAcquiredRequest, p1 ...yarpc.CallOption) (rp2 *types.RecordSemaphoreAcquiredResponse, err error) {
+	return nil, thrift.ToError(&types.BadRequestError{Message: "Feature not supported on TChannel"})
+}
+
 func (g historyClient) RefreshWorkflowTasks(ctx context.Context, hp1 *types.HistoryRefreshWorkflowTasksRequest, p1 ...yarpc.CallOption) (err error) {
 	err = g.c.RefreshWorkflowTasks(ctx, thrift.FromHistoryRefreshWorkflowTasksRequest(hp1), p1...)
 	return thrift.ToError(err)
@@ -144,6 +152,11 @@ func (g historyClient) RemoveTask(ctx context.Context, rp1 *types.RemoveTaskRequ
 
 func (g historyClient) ReplicateEventsV2(ctx context.Context, rp1 *types.ReplicateEventsV2Request, p1 ...yarpc.CallOption) (err error) {
 	err = g.c.ReplicateEventsV2(ctx, thrift.FromHistoryReplicateEventsV2Request(rp1), p1...)
+	return thrift.ToError(err)
+}
+
+func (g historyClient) ReplicateWorkflowPreparingEnded(ctx context.Context, rp1 *types.ReplicateWorkflowPreparingEndedRequest, p1 ...yarpc.CallOption) (err error) {
+	err = g.c.ReplicateWorkflowPreparingEnded(ctx, thrift.FromHistoryReplicateWorkflowPreparingEndedRequest(rp1), p1...)
 	return thrift.ToError(err)
 }
 

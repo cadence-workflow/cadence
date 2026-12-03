@@ -154,7 +154,7 @@ func NewEngineWithShardContext(
 	rawMatchingClient matching.Client,
 	failoverCoordinator failover.Coordinator,
 	queueFactories []queue.Factory,
-	dlqHostLimiter *taskdlq.HostLimiter,
+	dlqHostBudget taskdlq.HostBudget,
 ) engine.Engine {
 	currentClusterName := shard.GetService().GetClusterMetadata().GetCurrentClusterName()
 
@@ -312,7 +312,7 @@ func NewEngineWithShardContext(
 		config.HistoryTaskDLQProcessorFailoverJitterMaxDelay,
 		config.HistoryTaskDLQMode,
 		config.HistoryTaskDLQProcessorEnabled,
-		dlqHostLimiter,
+		dlqHostBudget,
 	)
 
 	shard.SetEngine(historyEngImpl)
@@ -412,6 +412,11 @@ func (e *historyEngineImpl) SyncShardStatus(ctx context.Context, request *types.
 func (e *historyEngineImpl) SyncActivity(ctx context.Context, request *types.SyncActivityRequest) (retError error) {
 
 	return e.nDCActivityReplicator.SyncActivity(ctx, request)
+}
+
+// ReplicateWorkflowPreparingEnded is not supported yet. Nothing sends the workflow preparing ended task.
+func (e *historyEngineImpl) ReplicateWorkflowPreparingEnded(ctx context.Context, request *types.ReplicateWorkflowPreparingEndedRequest) error {
+	return &types.BadRequestError{Message: "workflow preparing ended replication is not supported yet"}
 }
 
 func (e *historyEngineImpl) newDomainNotActiveError(

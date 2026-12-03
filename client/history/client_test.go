@@ -163,6 +163,20 @@ func TestClient_withResponse(t *testing.T) {
 			want: &types.RecordActivityTaskStartedResponse{},
 		},
 		{
+			name: "RecordSemaphoreAcquired",
+			op: func(c Client) (any, error) {
+				return c.RecordSemaphoreAcquired(context.Background(), &types.RecordSemaphoreAcquiredRequest{
+					WorkflowExecution: &types.WorkflowExecution{WorkflowID: "test-workflow"},
+				})
+			},
+			mock: func(p *MockPeerResolver, c *MockClient) {
+				p.EXPECT().FromWorkflowID("test-workflow").Return("test-peer", nil).Times(1)
+				c.EXPECT().RecordSemaphoreAcquired(gomock.Any(), gomock.Any(), []yarpc.CallOption{yarpc.WithShardKey("test-peer")}).
+					Return(&types.RecordSemaphoreAcquiredResponse{}, nil).Times(1)
+			},
+			want: &types.RecordSemaphoreAcquiredResponse{},
+		},
+		{
 			name: "RecordDecisionTaskStarted",
 			op: func(c Client) (any, error) {
 				return c.RecordDecisionTaskStarted(context.Background(), &types.RecordDecisionTaskStartedRequest{
@@ -469,6 +483,21 @@ func TestClient_withResponse(t *testing.T) {
 					Return(&types.RatelimitUpdateResponse{}, nil).Times(1)
 			},
 			want: &types.RatelimitUpdateResponse{},
+		},
+		{
+			name: "EnqueueAsyncWorkflowMessage",
+			op: func(c Client) (any, error) {
+				return c.EnqueueAsyncWorkflowMessage(context.Background(), &types.EnqueueAsyncWorkflowMessageRequest{
+					ShardID:    7,
+					WorkflowID: "test-workflow",
+				})
+			},
+			mock: func(p *MockPeerResolver, c *MockClient) {
+				p.EXPECT().FromShardID(7).Return("test-peer", nil).Times(1)
+				c.EXPECT().EnqueueAsyncWorkflowMessage(gomock.Any(), gomock.Any(), []yarpc.CallOption{yarpc.WithShardKey("test-peer")}).
+					Return(&types.EnqueueAsyncWorkflowMessageResponse{MessageID: 42}, nil).Times(1)
+			},
+			want: &types.EnqueueAsyncWorkflowMessageResponse{MessageID: 42},
 		},
 		{
 			name: "StartWorkflowExecution peer resolve failure",
@@ -793,6 +822,35 @@ func TestClient_withResponse(t *testing.T) {
 				p.EXPECT().FromDomainID("test-domain").Return("test-peer", nil).Times(1)
 				c.EXPECT().GetFailoverInfo(gomock.Any(), gomock.Any(), []yarpc.CallOption{yarpc.WithShardKey("test-peer")}).
 					Return(nil, fmt.Errorf("GetFailoverInfo failed")).Times(1)
+			},
+			wantError: true,
+		},
+		{
+			name: "EnqueueAsyncWorkflowMessage peer resolve failure",
+			op: func(c Client) (any, error) {
+				return c.EnqueueAsyncWorkflowMessage(context.Background(), &types.EnqueueAsyncWorkflowMessageRequest{
+					ShardID:    7,
+					WorkflowID: "test-workflow",
+				})
+			},
+			mock: func(p *MockPeerResolver, c *MockClient) {
+				// the downstream client must not be called when the shard cannot be resolved
+				p.EXPECT().FromShardID(7).Return("", fmt.Errorf("some error")).Times(1)
+			},
+			wantError: true,
+		},
+		{
+			name: "EnqueueAsyncWorkflowMessage fail",
+			op: func(c Client) (any, error) {
+				return c.EnqueueAsyncWorkflowMessage(context.Background(), &types.EnqueueAsyncWorkflowMessageRequest{
+					ShardID:    7,
+					WorkflowID: "test-workflow",
+				})
+			},
+			mock: func(p *MockPeerResolver, c *MockClient) {
+				p.EXPECT().FromShardID(7).Return("test-peer", nil).Times(1)
+				c.EXPECT().EnqueueAsyncWorkflowMessage(gomock.Any(), gomock.Any(), []yarpc.CallOption{yarpc.WithShardKey("test-peer")}).
+					Return(nil, fmt.Errorf("EnqueueAsyncWorkflowMessage failed")).Times(1)
 			},
 			wantError: true,
 		},
@@ -1262,6 +1320,31 @@ func TestClient_withNoResponse(t *testing.T) {
 				c.EXPECT().SyncActivity(gomock.Any(), gomock.Any(), []yarpc.CallOption{yarpc.WithShardKey("test-peer")}).
 					Return(nil).Times(1)
 			},
+		},
+		{
+			name: "ReplicateWorkflowPreparingEnded",
+			op: func(c Client) error {
+				return c.ReplicateWorkflowPreparingEnded(context.Background(), &types.ReplicateWorkflowPreparingEndedRequest{
+					WorkflowID: "test-workflow",
+				})
+			},
+			mock: func(p *MockPeerResolver, c *MockClient) {
+				p.EXPECT().FromWorkflowID("test-workflow").Return("test-peer", nil).Times(1)
+				c.EXPECT().ReplicateWorkflowPreparingEnded(gomock.Any(), gomock.Any(), []yarpc.CallOption{yarpc.WithShardKey("test-peer")}).
+					Return(nil).Times(1)
+			},
+		},
+		{
+			name: "ReplicateWorkflowPreparingEnded peer resolve failure",
+			op: func(c Client) error {
+				return c.ReplicateWorkflowPreparingEnded(context.Background(), &types.ReplicateWorkflowPreparingEndedRequest{
+					WorkflowID: "test-workflow",
+				})
+			},
+			mock: func(p *MockPeerResolver, c *MockClient) {
+				p.EXPECT().FromWorkflowID("test-workflow").Return("", fmt.Errorf("some error")).Times(1)
+			},
+			wantError: true,
 		},
 		{
 			name: "SyncShardStatus",

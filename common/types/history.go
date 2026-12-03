@@ -20,6 +20,13 @@
 
 package types
 
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"unsafe"
+)
+
 // DescribeMutableStateRequest is an internal type (TBD...)
 type DescribeMutableStateRequest struct {
 	DomainUUID string             `json:"domainUUID,omitempty"`
@@ -640,6 +647,47 @@ func (v *RecordChildExecutionCompletedRequest) GetDomainUUID() (o string) {
 	return
 }
 
+// RecordSemaphoreAcquiredRequest carries a semaphore token that Matching granted to a queued acquire.
+type RecordSemaphoreAcquiredRequest struct {
+	DomainUUID        string             `json:"domainUUID,omitempty"`
+	WorkflowExecution *WorkflowExecution `json:"workflowExecution,omitempty"`
+	// InitiatedID is the id of the SemaphoreAcquireInitiated event that started the acquire.
+	InitiatedID   int64  `json:"initiatedId,omitempty"`
+	TokenID       int32  `json:"tokenId,omitempty"`
+	SemaphoreName string `json:"semaphoreName,omitempty"`
+}
+
+func (v *RecordSemaphoreAcquiredRequest) GetDomainUUID() (o string) {
+	if v != nil {
+		return v.DomainUUID
+	}
+	return
+}
+
+func (v *RecordSemaphoreAcquiredRequest) GetInitiatedID() (o int64) {
+	if v != nil {
+		return v.InitiatedID
+	}
+	return
+}
+
+func (v *RecordSemaphoreAcquiredRequest) GetTokenID() (o int32) {
+	if v != nil {
+		return v.TokenID
+	}
+	return
+}
+
+func (v *RecordSemaphoreAcquiredRequest) GetSemaphoreName() (o string) {
+	if v != nil {
+		return v.SemaphoreName
+	}
+	return
+}
+
+// RecordSemaphoreAcquiredResponse is empty: a refused grant is an error.
+type RecordSemaphoreAcquiredResponse struct{}
+
 // RecordDecisionTaskStartedRequest is an internal type (TBD...)
 type RecordDecisionTaskStartedRequest struct {
 	DomainUUID        string                      `json:"domainUUID,omitempty"`
@@ -1210,6 +1258,47 @@ func (v *SyncActivityRequest) GetVersionHistory() (o *VersionHistory) {
 	return
 }
 
+// ReplicateWorkflowPreparingEndedRequest applies the end of the preparing phase of a run from
+// another cluster
+type ReplicateWorkflowPreparingEndedRequest struct {
+	DomainID       string          `json:"domainId,omitempty"`
+	WorkflowID     string          `json:"workflowId,omitempty"`
+	RunID          string          `json:"runId,omitempty"`
+	VersionHistory *VersionHistory `json:"versionHistory,omitempty"`
+}
+
+// GetDomainID is an internal getter
+func (v *ReplicateWorkflowPreparingEndedRequest) GetDomainID() (o string) {
+	if v != nil {
+		return v.DomainID
+	}
+	return
+}
+
+// GetWorkflowID is an internal getter
+func (v *ReplicateWorkflowPreparingEndedRequest) GetWorkflowID() (o string) {
+	if v != nil {
+		return v.WorkflowID
+	}
+	return
+}
+
+// GetRunID is an internal getter
+func (v *ReplicateWorkflowPreparingEndedRequest) GetRunID() (o string) {
+	if v != nil {
+		return v.RunID
+	}
+	return
+}
+
+// GetVersionHistory is an internal getter
+func (v *ReplicateWorkflowPreparingEndedRequest) GetVersionHistory() (o *VersionHistory) {
+	if v != nil && v.VersionHistory != nil {
+		return v.VersionHistory
+	}
+	return
+}
+
 // SyncShardStatusRequest is an internal type (TBD...)
 type SyncShardStatusRequest struct {
 	SourceCluster string `json:"sourceCluster,omitempty"`
@@ -1312,6 +1401,137 @@ func (v *GetFailoverInfoResponse) GetCompletedShardCount() (o int32) {
 func (v *GetFailoverInfoResponse) GetPendingShards() (o []int32) {
 	if v != nil {
 		return v.PendingShards
+	}
+	return
+}
+
+// AsyncWorkflowRequestType identifies which async API produced a queued request.
+type AsyncWorkflowRequestType int32
+
+// Ptr is a helper function for getting pointer value
+func (e AsyncWorkflowRequestType) Ptr() *AsyncWorkflowRequestType {
+	return &e
+}
+
+// String returns a readable string representation of AsyncWorkflowRequestType.
+func (e AsyncWorkflowRequestType) String() string {
+	w := int32(e)
+	switch w {
+	case 0:
+		return "StartWorkflowExecution"
+	case 1:
+		return "SignalWithStartWorkflowExecution"
+	}
+	return fmt.Sprintf("AsyncWorkflowRequestType(%d)", w)
+}
+
+// UnmarshalText parses enum value from string representation
+func (e *AsyncWorkflowRequestType) UnmarshalText(value []byte) error {
+	switch s := strings.ToUpper(string(value)); s {
+	case "STARTWORKFLOWEXECUTION":
+		*e = AsyncWorkflowRequestTypeStartWorkflowExecution
+		return nil
+	case "SIGNALWITHSTARTWORKFLOWEXECUTION":
+		*e = AsyncWorkflowRequestTypeSignalWithStartWorkflowExecution
+		return nil
+	default:
+		val, err := strconv.ParseInt(s, 10, 32)
+		if err != nil {
+			return fmt.Errorf("unknown enum value %q for %q: %v", s, "AsyncWorkflowRequestType", err)
+		}
+		*e = AsyncWorkflowRequestType(val)
+		return nil
+	}
+}
+
+// MarshalText encodes AsyncWorkflowRequestType to text.
+func (e AsyncWorkflowRequestType) MarshalText() ([]byte, error) {
+	return []byte(e.String()), nil
+}
+
+// ByteSize returns the approximate memory used in bytes
+func (e *AsyncWorkflowRequestType) ByteSize() uint64 {
+	if e == nil {
+		return 0
+	}
+	return uint64(unsafe.Sizeof(*e))
+}
+
+const (
+	// AsyncWorkflowRequestTypeStartWorkflowExecution is a StartWorkflowExecutionAsync request.
+	AsyncWorkflowRequestTypeStartWorkflowExecution AsyncWorkflowRequestType = iota
+	// AsyncWorkflowRequestTypeSignalWithStartWorkflowExecution is a SignalWithStartWorkflowExecutionAsync request.
+	AsyncWorkflowRequestTypeSignalWithStartWorkflowExecution
+)
+
+// EnqueueAsyncWorkflowMessageRequest is the history-internal request to queue one accepted async
+// workflow request on the history shard that owns WorkflowID.
+type EnqueueAsyncWorkflowMessageRequest struct {
+	ShardID     int32                     `json:"shardID,omitempty"`
+	DomainName  string                    `json:"domainName,omitempty"`
+	WorkflowID  string                    `json:"workflowID,omitempty"`
+	RequestID   string                    `json:"requestID,omitempty"`
+	RequestType *AsyncWorkflowRequestType `json:"requestType,omitempty"`
+	Payload     *DataBlob                 `json:"payload,omitempty"`
+}
+
+// GetShardID returns the shard ID.
+func (v *EnqueueAsyncWorkflowMessageRequest) GetShardID() (o int32) {
+	if v != nil {
+		return v.ShardID
+	}
+	return
+}
+
+// GetDomainName returns the domain name.
+func (v *EnqueueAsyncWorkflowMessageRequest) GetDomainName() (o string) {
+	if v != nil {
+		return v.DomainName
+	}
+	return
+}
+
+// GetWorkflowID returns the workflow ID.
+func (v *EnqueueAsyncWorkflowMessageRequest) GetWorkflowID() (o string) {
+	if v != nil {
+		return v.WorkflowID
+	}
+	return
+}
+
+// GetRequestID returns the request ID.
+func (v *EnqueueAsyncWorkflowMessageRequest) GetRequestID() (o string) {
+	if v != nil {
+		return v.RequestID
+	}
+	return
+}
+
+// GetRequestType returns the async workflow request type.
+func (v *EnqueueAsyncWorkflowMessageRequest) GetRequestType() (o AsyncWorkflowRequestType) {
+	if v != nil && v.RequestType != nil {
+		return *v.RequestType
+	}
+	return
+}
+
+// GetPayload returns the request payload.
+func (v *EnqueueAsyncWorkflowMessageRequest) GetPayload() (o *DataBlob) {
+	if v != nil {
+		return v.Payload
+	}
+	return
+}
+
+// EnqueueAsyncWorkflowMessageResponse carries the message id the owning shard allocated.
+type EnqueueAsyncWorkflowMessageResponse struct {
+	MessageID int64 `json:"messageID,omitempty"`
+}
+
+// GetMessageID returns the allocated message ID.
+func (v *EnqueueAsyncWorkflowMessageResponse) GetMessageID() (o int64) {
+	if v != nil {
+		return v.MessageID
 	}
 	return
 }

@@ -89,7 +89,7 @@ func (s *WorkflowIDInternalRateLimitIntegrationSuite) SetupSuite() {
 	s.DomainName = s.RandomizeStr("integration-test-domain")
 	s.Require().NoError(s.RegisterDomain(s.DomainName, 1, types.ArchivalStatusDisabled, "", types.ArchivalStatusDisabled, "", nil))
 
-	s.domainCacheRefresh()
+	s.domainCacheRefresh(s.DomainName)
 }
 
 func (s *WorkflowIDInternalRateLimitIntegrationSuite) SetupTest() {
@@ -100,7 +100,7 @@ func (s *WorkflowIDInternalRateLimitIntegrationSuite) TearDownSuite() {
 	s.TearDownBaseSuite()
 }
 
-func (s *WorkflowIDInternalRateLimitIntegrationSuite) TestWorkflowIDSpecificInternalRateLimits_SLOW() {
+func (s *WorkflowIDInternalRateLimitIntegrationSuite) TestWorkflowIDSpecificInternalRateLimits() {
 	const (
 		testWorkflowID   = "integration-workflow-specific-internal-rate-limit-test"
 		testWorkflowType = "integration-workflow-specific-internal-rate-limit-test-type"
@@ -125,6 +125,24 @@ func (s *WorkflowIDInternalRateLimitIntegrationSuite) TestWorkflowIDSpecificInte
 
 	ctx, cancel := createContext()
 	defer cancel()
+
+	// Internal workflow-ID limiter follows the cluster TimeSource. Advance it in lockstep
+	// with wall time so tokens refill while PollAndProcess* is blocked waiting for tasks.
+	// Exact refill/TTL timing is covered by synctest unit tests in workflowcache/quotas.
+	stopClock := make(chan struct{})
+	defer close(stopClock)
+	go func() {
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopClock:
+				return
+			case <-ticker.C:
+				s.TestClusterConfig.TimeSource.Advance(100 * time.Millisecond)
+			}
+		}
+	}()
 
 	we, err := s.Engine.StartWorkflowExecution(ctx, request)
 	s.NoError(err)
@@ -203,24 +221,5 @@ func (s *WorkflowIDInternalRateLimitIntegrationSuite) TestWorkflowIDSpecificInte
 	_, err = poller.PollAndProcessDecisionTask(false, false)
 	s.True(err == nil || err == tasklist.ErrNoTasks)
 	s.True(workflowComplete)
-
-	historyResponse, err := s.Engine.GetWorkflowExecutionHistory(ctx, &types.GetWorkflowExecutionHistoryRequest{
-		Domain: s.DomainName,
-		Execution: &types.WorkflowExecution{
-			WorkflowID: testWorkflowID,
-		},
-	})
-	s.NoError(err)
-	history := historyResponse.History
-	firstEvent := history.Events[0]
-	lastEvent := history.Events[len(history.Events)-1]
-	// First 7 event ids --> 0 (Workflow start), 1-3 ( Decision scheduled,started,completed) , 4-6 (Activity scheduled,started,completed) post which the tasks will be rate limited since RPS is 2
-	eventBeforeRatelimited := history.Events[7]
-
-	timeElapsedBeforeRatelimiting := time.Unix(0, common.Int64Default(eventBeforeRatelimited.Timestamp)).Sub(time.Unix(0, common.Int64Default(firstEvent.Timestamp)))
-	s.True(timeElapsedBeforeRatelimiting < 1*time.Second)
-
-	totalTime := time.Unix(0, common.Int64Default(lastEvent.Timestamp)).Sub(time.Unix(0, common.Int64Default(firstEvent.Timestamp)))
-	s.True(totalTime > 3*time.Second)
-
+	s.Equal(activityCount, activityExecutedCount)
 }

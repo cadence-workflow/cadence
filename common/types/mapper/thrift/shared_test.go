@@ -1485,6 +1485,7 @@ func TestEventTypeConversion(t *testing.T) {
 		types.EventTypeSemaphoreAcquired.Ptr(),
 		types.EventTypeSemaphoreReleased.Ptr(),
 		types.EventTypeSemaphoreAcquireFailed.Ptr(),
+		types.EventTypeSemaphoreTokenLost.Ptr(),
 	}
 
 	for _, original := range testCases {
@@ -1640,6 +1641,7 @@ func TestHistoryEventConversion(t *testing.T) {
 		&testdata.HistoryEvent_SemaphoreAcquired,
 		&testdata.HistoryEvent_SemaphoreReleased,
 		&testdata.HistoryEvent_SemaphoreAcquireFailed,
+		&testdata.HistoryEvent_SemaphoreTokenLost,
 	}
 
 	for _, original := range testCases {
@@ -2832,6 +2834,20 @@ func TestSemaphoreAcquireFailedEventAttributesConversion(t *testing.T) {
 	}
 }
 
+func TestSemaphoreTokenLostEventAttributesConversion(t *testing.T) {
+	testCases := []*types.SemaphoreTokenLostEventAttributes{
+		nil,
+		{},
+		&testdata.SemaphoreTokenLostEventAttributes,
+	}
+
+	for _, original := range testCases {
+		thriftObj := FromSemaphoreTokenLostEventAttributes(original)
+		roundTripObj := ToSemaphoreTokenLostEventAttributes(thriftObj)
+		assert.Equal(t, original, roundTripObj)
+	}
+}
+
 func TestSemaphoreAcquireFailedCauseConversion(t *testing.T) {
 	testCases := []*types.SemaphoreAcquireFailedCause{
 		nil,
@@ -2842,6 +2858,20 @@ func TestSemaphoreAcquireFailedCauseConversion(t *testing.T) {
 	for _, original := range testCases {
 		thriftObj := FromSemaphoreAcquireFailedCause(original)
 		roundTripObj := ToSemaphoreAcquireFailedCause(thriftObj)
+		assert.Equal(t, original, roundTripObj)
+	}
+}
+
+func TestSemaphoreTokenLostCauseConversion(t *testing.T) {
+	testCases := []*types.SemaphoreTokenLostCause{
+		nil,
+		types.SemaphoreTokenLostCauseNotHeld.Ptr(),
+		types.SemaphoreTokenLostCauseReset.Ptr(),
+	}
+
+	for _, original := range testCases {
+		thriftObj := FromSemaphoreTokenLostCause(original)
+		roundTripObj := ToSemaphoreTokenLostCause(thriftObj)
 		assert.Equal(t, original, roundTripObj)
 	}
 }
@@ -3911,5 +3941,37 @@ func TestSemaphoreAcquireFailedEventAttributesFuzz(t *testing.T) {
 				*e = types.SemaphoreAcquireFailedCause(c.Intn(2)) // 0-1: NotFound, TimedOut
 			},
 		),
+	)
+}
+
+func TestSemaphoreTokenLostEventAttributesFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromSemaphoreTokenLostEventAttributes, ToSemaphoreTokenLostEventAttributes,
+		testutils.WithCustomFuncs(
+			func(e *types.SemaphoreTokenLostCause, c fuzz.Continue) {
+				*e = types.SemaphoreTokenLostCause(c.Intn(2)) // 0-1: NotHeld, Reset
+			},
+		),
+	)
+}
+
+func TestExportWorkflowExecutionRequest(t *testing.T) {
+	for _, item := range []*types.ExportWorkflowExecutionRequest{nil, {}, &testdata.ExportWorkflowExecutionRequest} {
+		assert.Equal(t, item, ToExportWorkflowExecutionRequest(FromExportWorkflowExecutionRequest(item)))
+	}
+}
+
+func TestExportWorkflowExecutionResponse(t *testing.T) {
+	for _, item := range []*types.ExportWorkflowExecutionResponse{nil, {}, &testdata.ExportWorkflowExecutionResponse} {
+		assert.Equal(t, item, ToExportWorkflowExecutionResponse(FromExportWorkflowExecutionResponse(item)))
+	}
+}
+
+func TestExportWorkflowExecutionRequestFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromExportWorkflowExecutionRequest, ToExportWorkflowExecutionRequest)
+}
+
+func TestExportWorkflowExecutionResponseFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromExportWorkflowExecutionResponse, ToExportWorkflowExecutionResponse,
+		testutils.WithCustomFuncs(testutils.EncodingTypeFuzzer),
 	)
 }

@@ -23,17 +23,16 @@ package rpc
 import (
 	"context"
 	"fmt"
-	"runtime/debug"
 	"sync"
 	"sync/atomic"
 
 	"go.uber.org/yarpc/api/peer"
 	"go.uber.org/yarpc/api/transport"
 	"go.uber.org/yarpc/peer/direct"
-	"go.uber.org/yarpc/peer/hostport"
 	"go.uber.org/yarpc/yarpcerrors"
 
 	"github.com/uber/cadence/common"
+	"github.com/uber/cadence/common/clock"
 	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
 	"github.com/uber/cadence/common/log"
 	"github.com/uber/cadence/common/log/tag"
@@ -41,23 +40,17 @@ import (
 	"github.com/uber/cadence/common/metrics"
 )
 
-var (
-	noOpSubscriberInstance = &noOpSubscriber{}
-)
-
 // directPeerChooser is a peer.Chooser that chooses a peer based on the shard key.
-// Peers are managed by the peerList and peers are reused across multiple requests.
 type directPeerChooser struct {
 	status               int32
-	serviceName          string
 	logger               log.Logger
 	scope                metrics.Scope
 	t                    peer.Transport
 	enableConnRetainMode dynamicproperties.BoolPropertyFn
+	legacyChooserMu      sync.RWMutex
 	legacyChooser        peer.Chooser
 	legacyChooserErr     error
-	mu                   sync.RWMutex
-	peers                map[string]peer.Peer
+	cache                *peerCache
 }
 
 func newDirectChooser(
@@ -68,13 +61,12 @@ func newDirectChooser(
 	enableConnRetainMode dynamicproperties.BoolPropertyFn,
 ) *directPeerChooser {
 	dpc := &directPeerChooser{
-		serviceName:          serviceName,
 		logger:               logger.WithTags(tag.DestService(serviceName)),
 		scope:                metricsCl.Scope(metrics.P2PRPCPeerChooserScope).Tagged(metrics.DestServiceTag(serviceName)),
 		t:                    t,
 		enableConnRetainMode: enableConnRetainMode,
-		peers:                make(map[string]peer.Peer),
 	}
+	dpc.cache = newPeerCache(t, dpc.logger, dpc.scope, clock.NewRealTimeSource())
 
 	if dpc.enableConnRetainMode == nil {
 		dpc.enableConnRetainMode = func(opts ...dynamicproperties.FilterOption) bool { return false }
@@ -96,6 +88,8 @@ func (g *directPeerChooser) Start() (err error) {
 		}
 		g.logger.Info("direct peer chooser started")
 	}()
+
+	g.cache.Start()
 
 	if !g.enableConnRetainMode() {
 		c, ok := g.getLegacyChooser()
@@ -121,8 +115,7 @@ func (g *directPeerChooser) Stop() error {
 		err = g.legacyChooser.Stop()
 	}
 
-	// Release all peers if there's any
-	g.updatePeersInternal(nil)
+	g.cache.Stop()
 
 	g.logger.Info("direct peer chooser stopped", tag.Error(err))
 	return err
@@ -156,115 +149,14 @@ func (g *directPeerChooser) Choose(ctx context.Context, req *transport.Request) 
 		return nil, nil, yarpcerrors.InvalidArgumentErrorf("chooser requires ShardKey to be non-empty")
 	}
 
-	g.mu.RLock()
-	p, ok := g.peers[req.ShardKey]
-	if ok {
-		g.mu.RUnlock()
-		return p, func(error) {}, nil
-	}
-	g.mu.RUnlock()
-
-	// peer is not cached, add new peer
-	p, err = g.addPeer(req.ShardKey)
+	p, onFinish, err := g.cache.Acquire(req.ShardKey)
 	if err != nil {
 		return nil, nil, yarpcerrors.InternalErrorf("failed to add peer for shard key %v, err: %v", req.ShardKey, err)
 	}
-
-	return p, func(error) {}, nil
+	return p, onFinish, nil
 }
 
-// UpdatePeers removes peers that are not in the members list.
-// Do not create actual yarpc peers for the members. They are created lazily when a request comes in (Choose is called).
-func (g *directPeerChooser) UpdatePeers(serviceName string, members []membership.HostInfo) {
-	if g.serviceName != serviceName {
-		g.logger.Debug("This is not the service chooser is created for. Ignore such updates.", tag.Dynamic("members-service", serviceName))
-		return
-	}
-
-	g.logger.Debug("direct peer chooser got a membership update", tag.Counter(len(members)))
-
-	// If the chooser is not started, do not act on membership changes.
-	// If membership updates arrive after chooser is stopped, ignore them.
-	if atomic.LoadInt32(&g.status) != common.DaemonStatusStarted {
-		return
-	}
-
-	g.updatePeersInternal(members)
-}
-
-func (g *directPeerChooser) updatePeersInternal(members []membership.HostInfo) {
-	// Create a map of valid peer addresses given members list.
-	validPeerAddresses := make(map[string]bool)
-	for _, member := range members {
-		for _, portName := range []string{membership.PortTchannel, membership.PortGRPC} {
-			addr, err := member.GetNamedAddress(portName)
-			if err != nil {
-				g.logger.Error(fmt.Sprintf("failed to get %s address of member", portName), tag.Error(err), tag.Address(member.GetAddress()))
-				continue
-			}
-			validPeerAddresses[addr] = true
-		}
-	}
-
-	// Take a copy of the current peers to avoid keeping write lock while removing all peers.
-	peers := make(map[string]bool)
-	g.mu.RLock()
-	for addr := range g.peers {
-		peers[addr] = true
-	}
-	g.mu.RUnlock()
-
-	g.logger.Debugf("valid peers: %v, current peers: %v", validPeerAddresses, peers)
-
-	for addr := range peers {
-		if !validPeerAddresses[addr] {
-			g.removePeer(addr)
-		}
-	}
-}
-
-func (g *directPeerChooser) removePeer(addr string) {
-	g.mu.RLock()
-	peer, exists := g.peers[addr]
-	if exists && peer != nil {
-		if err := g.t.ReleasePeer(peer, noOpSubscriberInstance); err != nil {
-			g.logger.Error("failed to release peer", tag.Error(err), tag.Address(addr))
-		}
-	} else {
-		if peer == nil {
-			g.logger.Error("peer is nil", tag.Address(addr), tag.Dynamic("stack", string(debug.Stack())))
-		} else {
-			g.logger.Error("peer is not in the peers map", tag.Address(addr), tag.Dynamic("stack", string(debug.Stack())))
-		}
-	}
-	g.mu.RUnlock()
-
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
-	delete(g.peers, addr)
-	g.logger.Info("removed peer from direct peer chooser", tag.Address(addr))
-	g.scope.IncCounter(metrics.P2PPeerRemoved)
-	g.scope.UpdateGauge(metrics.P2PPeersCount, float64(len(g.peers)))
-}
-
-func (g *directPeerChooser) addPeer(addr string) (peer.Peer, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if p, ok := g.peers[addr]; ok {
-		return p, nil
-	}
-
-	p, err := g.t.RetainPeer(hostport.Identify(addr), noOpSubscriberInstance)
-	if err != nil {
-		return nil, err
-	}
-	g.peers[addr] = p
-	g.logger.Info("added peer to direct peer chooser", tag.Address(addr))
-	g.scope.IncCounter(metrics.P2PPeerAdded)
-	g.scope.UpdateGauge(metrics.P2PPeersCount, float64(len(g.peers)))
-	return p, nil
-}
+func (g *directPeerChooser) UpdatePeers(string, []membership.HostInfo) {}
 
 func (g *directPeerChooser) chooseFromLegacyDirectPeerChooser(ctx context.Context, req *transport.Request) (peer.Peer, func(error), error) {
 	c, ok := g.getLegacyChooser()
@@ -276,25 +168,25 @@ func (g *directPeerChooser) chooseFromLegacyDirectPeerChooser(ctx context.Contex
 }
 
 func (g *directPeerChooser) getLegacyChooser() (peer.Chooser, bool) {
-	g.mu.RLock()
+	g.legacyChooserMu.RLock()
 
 	if g.legacyChooser != nil {
 		// Legacy chooser already created, return it
-		g.mu.RUnlock()
+		g.legacyChooserMu.RUnlock()
 		return g.legacyChooser, true
 	}
 
 	if g.legacyChooserErr != nil {
 		// There was an error creating the legacy chooser, return false
-		g.mu.RUnlock()
+		g.legacyChooserMu.RUnlock()
 		return nil, false
 	}
 
-	g.mu.RUnlock()
+	g.legacyChooserMu.RUnlock()
 
-	g.mu.Lock()
+	g.legacyChooserMu.Lock()
 	g.legacyChooser, g.legacyChooserErr = direct.New(direct.Configuration{}, g.t)
-	g.mu.Unlock()
+	g.legacyChooserMu.Unlock()
 
 	if g.legacyChooserErr != nil {
 		g.logger.Error("failed to create legacy direct peer chooser", tag.Error(g.legacyChooserErr))
@@ -311,8 +203,3 @@ func (g *directPeerChooser) getLegacyChooser() (peer.Chooser, bool) {
 
 	return g.legacyChooser, true
 }
-
-// noOpSubscriber is a no-op implementation of peer.Subscriber
-type noOpSubscriber struct{}
-
-func (*noOpSubscriber) NotifyStatusChanged(peer.Identifier) {}

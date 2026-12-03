@@ -180,6 +180,14 @@ func (r *mutableStateTaskGeneratorImpl) GenerateWorkflowCloseTasks(
 		TaskList: taskList,
 	})
 
+	// Release every hold the run still has. A hold still waiting is released too, since Matching
+	// may have granted it a token History never recorded.
+	for initiatedEventID := range r.mutableState.GetPendingSemaphoreInfos() {
+		if err := r.GenerateReleaseSemaphoreTasks(initiatedEventID); err != nil {
+			return err
+		}
+	}
+
 	retentionInDays := defaultWorkflowRetentionInDays
 	domainEntry, err := r.domainCache.GetDomainByID(executionInfo.DomainID)
 	switch err.(type) {
@@ -502,8 +510,8 @@ func (r *mutableStateTaskGeneratorImpl) GenerateAcquireSemaphoreTasks(
 	return nil
 }
 
-// GenerateSemaphoreAcquireTimeoutTasks adds the timer that ends the acquire started by
-// initiatedEventID at its deadline.
+// GenerateSemaphoreAcquireTimeoutTasks adds a timer that fires at the hold's deadline.
+// A hold with no deadline gets no timer.
 func (r *mutableStateTaskGeneratorImpl) GenerateSemaphoreAcquireTimeoutTasks(
 	initiatedEventID int64,
 ) error {
@@ -513,6 +521,9 @@ func (r *mutableStateTaskGeneratorImpl) GenerateSemaphoreAcquireTimeoutTasks(
 		return &types.InternalServiceError{
 			Message: fmt.Sprintf("it could be a bug, cannot get pending semaphore hold: %v", initiatedEventID),
 		}
+	}
+	if semaphoreInfo.AcquireDeadline.IsZero() {
+		return nil
 	}
 
 	executionInfo := r.mutableState.GetExecutionInfo()
@@ -534,7 +545,7 @@ func (r *mutableStateTaskGeneratorImpl) GenerateSemaphoreAcquireTimeoutTasks(
 }
 
 // GenerateReleaseSemaphoreTasks adds the transfer task that frees the hold's token in Matching.
-// The task keeps the semaphore name, since the hold is deleted before the task runs.
+// The task keeps the semaphore name, since an explicit release deletes the hold before the task runs.
 func (r *mutableStateTaskGeneratorImpl) GenerateReleaseSemaphoreTasks(
 	initiatedEventID int64,
 ) error {

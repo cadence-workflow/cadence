@@ -668,6 +668,11 @@ func TestSemaphoreAcquireFailedEventAttributes(t *testing.T) {
 		assert.Equal(t, item, ToSemaphoreAcquireFailedEventAttributes(FromSemaphoreAcquireFailedEventAttributes(item)))
 	}
 }
+func TestSemaphoreTokenLostEventAttributes(t *testing.T) {
+	for _, item := range []*types.SemaphoreTokenLostEventAttributes{nil, {}, &testdata.SemaphoreTokenLostEventAttributes} {
+		assert.Equal(t, item, ToSemaphoreTokenLostEventAttributes(FromSemaphoreTokenLostEventAttributes(item)))
+	}
+}
 func TestSignalExternalWorkflowExecutionDecisionAttributes(t *testing.T) {
 	for _, item := range []*types.SignalExternalWorkflowExecutionDecisionAttributes{nil, {}, &testdata.SignalExternalWorkflowExecutionDecisionAttributes} {
 		assert.Equal(t, item, ToSignalExternalWorkflowExecutionDecisionAttributes(FromSignalExternalWorkflowExecutionDecisionAttributes(item)))
@@ -1255,6 +1260,7 @@ func TestHistoryEvent(t *testing.T) {
 		&testdata.HistoryEvent_SemaphoreAcquired,
 		&testdata.HistoryEvent_SemaphoreReleased,
 		&testdata.HistoryEvent_SemaphoreAcquireFailed,
+		&testdata.HistoryEvent_SemaphoreTokenLost,
 	} {
 		assert.Equal(t, item, ToHistoryEvent(FromHistoryEvent(item)))
 	}
@@ -2974,6 +2980,10 @@ func TestWorkflowExecutionStartedEventAttributesFuzz(t *testing.T) {
 				if e.ParentWorkflowDomainID != nil && *e.ParentWorkflowDomainID == "" {
 					e.ParentWorkflowDomainID = nil
 				}
+				// Zero ImportLastEventID becomes nil after proto roundtrip
+				if e.ImportLastEventID != nil && *e.ImportLastEventID == 0 {
+					e.ImportLastEventID = nil
+				}
 			},
 		),
 		testutils.WithExcludedFields("JitterStartSeconds"),
@@ -3198,5 +3208,37 @@ func TestSemaphoreAcquireFailedEventAttributesFuzz(t *testing.T) {
 				*e = types.SemaphoreAcquireFailedCause(c.Intn(2)) // 0-1: NotFound, TimedOut
 			},
 		),
+	)
+}
+
+func TestSemaphoreTokenLostEventAttributesFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromSemaphoreTokenLostEventAttributes, ToSemaphoreTokenLostEventAttributes,
+		testutils.WithCustomFuncs(
+			func(e *types.SemaphoreTokenLostCause, c fuzz.Continue) {
+				*e = types.SemaphoreTokenLostCause(c.Intn(2)) // 0-1: NotHeld, Reset
+			},
+		),
+	)
+}
+
+func TestExportWorkflowExecutionRequest(t *testing.T) {
+	for _, item := range []*types.ExportWorkflowExecutionRequest{nil, {}, {LastEventID: common.Int64Ptr(0)}, &testdata.ExportWorkflowExecutionRequest} {
+		assert.Equal(t, item, ToExportWorkflowExecutionRequest(FromExportWorkflowExecutionRequest(item)))
+	}
+}
+
+func TestExportWorkflowExecutionResponse(t *testing.T) {
+	for _, item := range []*types.ExportWorkflowExecutionResponse{nil, {}, &testdata.ExportWorkflowExecutionResponse} {
+		assert.Equal(t, item, ToExportWorkflowExecutionResponse(FromExportWorkflowExecutionResponse(item)))
+	}
+}
+
+func TestExportWorkflowExecutionRequestFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromExportWorkflowExecutionRequest, ToExportWorkflowExecutionRequest)
+}
+
+func TestExportWorkflowExecutionResponseFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromExportWorkflowExecutionResponse, ToExportWorkflowExecutionResponse,
+		testutils.WithCustomFuncs(testutils.EncodingTypeFuzzer),
 	)
 }

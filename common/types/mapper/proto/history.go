@@ -955,6 +955,46 @@ func ToHistoryRefreshWorkflowTasksRequest(t *historyv1.RefreshWorkflowTasksReque
 	}
 }
 
+func FromHistoryRecordSemaphoreAcquiredRequest(t *types.RecordSemaphoreAcquiredRequest) *historyv1.RecordSemaphoreAcquiredRequest {
+	if t == nil {
+		return nil
+	}
+	return &historyv1.RecordSemaphoreAcquiredRequest{
+		DomainId:          t.DomainUUID,
+		WorkflowExecution: FromWorkflowExecution(t.WorkflowExecution),
+		InitiatedId:       t.InitiatedID,
+		TokenId:           t.TokenID,
+		SemaphoreName:     t.SemaphoreName,
+	}
+}
+
+func ToHistoryRecordSemaphoreAcquiredRequest(t *historyv1.RecordSemaphoreAcquiredRequest) *types.RecordSemaphoreAcquiredRequest {
+	if t == nil {
+		return nil
+	}
+	return &types.RecordSemaphoreAcquiredRequest{
+		DomainUUID:        t.DomainId,
+		WorkflowExecution: ToWorkflowExecution(t.WorkflowExecution),
+		InitiatedID:       t.InitiatedId,
+		TokenID:           t.TokenId,
+		SemaphoreName:     t.SemaphoreName,
+	}
+}
+
+func FromHistoryRecordSemaphoreAcquiredResponse(t *types.RecordSemaphoreAcquiredResponse) *historyv1.RecordSemaphoreAcquiredResponse {
+	if t == nil {
+		return nil
+	}
+	return &historyv1.RecordSemaphoreAcquiredResponse{}
+}
+
+func ToHistoryRecordSemaphoreAcquiredResponse(t *historyv1.RecordSemaphoreAcquiredResponse) *types.RecordSemaphoreAcquiredResponse {
+	if t == nil {
+		return nil
+	}
+	return &types.RecordSemaphoreAcquiredResponse{}
+}
+
 func FromHistoryRemoveSignalMutableStateRequest(t *types.RemoveSignalMutableStateRequest) *historyv1.RemoveSignalMutableStateRequest {
 	if t == nil {
 		return nil
@@ -1445,6 +1485,29 @@ func ToHistorySyncActivityRequest(t *historyv1.SyncActivityRequest) *types.SyncA
 	}
 }
 
+func FromHistoryReplicateWorkflowPreparingEndedRequest(t *types.ReplicateWorkflowPreparingEndedRequest) *historyv1.ReplicateWorkflowPreparingEndedRequest {
+	if t == nil {
+		return nil
+	}
+	return &historyv1.ReplicateWorkflowPreparingEndedRequest{
+		DomainId:          t.DomainID,
+		WorkflowExecution: FromWorkflowRunPair(t.WorkflowID, t.RunID),
+		VersionHistory:    FromVersionHistory(t.VersionHistory),
+	}
+}
+
+func ToHistoryReplicateWorkflowPreparingEndedRequest(t *historyv1.ReplicateWorkflowPreparingEndedRequest) *types.ReplicateWorkflowPreparingEndedRequest {
+	if t == nil {
+		return nil
+	}
+	return &types.ReplicateWorkflowPreparingEndedRequest{
+		DomainID:       t.DomainId,
+		WorkflowID:     ToWorkflowID(t.WorkflowExecution),
+		RunID:          ToRunID(t.WorkflowExecution),
+		VersionHistory: ToVersionHistory(t.VersionHistory),
+	}
+}
+
 func FromHistorySyncShardStatusRequest(t *types.SyncShardStatusRequest) *historyv1.SyncShardStatusRequest {
 	if t == nil {
 		return nil
@@ -1628,4 +1691,75 @@ func ToHistoryRatelimitUpdateResponse(t *historyv1.RatelimitUpdateResponse) *typ
 	return &types.RatelimitUpdateResponse{
 		Any: ToAny(t.Data),
 	}
+}
+
+func FromHistoryEnqueueAsyncWorkflowMessageRequest(t *types.EnqueueAsyncWorkflowMessageRequest) *historyv1.EnqueueAsyncWorkflowMessageRequest {
+	if t == nil {
+		return nil
+	}
+	return &historyv1.EnqueueAsyncWorkflowMessageRequest{
+		ShardId:     t.ShardID,
+		DomainName:  t.DomainName,
+		WorkflowId:  t.WorkflowID,
+		RequestId:   t.RequestID,
+		RequestType: FromAsyncWorkflowRequestType(t.RequestType),
+		Payload:     FromDataBlob(t.Payload),
+	}
+}
+
+func ToHistoryEnqueueAsyncWorkflowMessageRequest(t *historyv1.EnqueueAsyncWorkflowMessageRequest) *types.EnqueueAsyncWorkflowMessageRequest {
+	if t == nil {
+		return nil
+	}
+	return &types.EnqueueAsyncWorkflowMessageRequest{
+		ShardID:     t.ShardId,
+		DomainName:  t.DomainName,
+		WorkflowID:  t.WorkflowId,
+		RequestID:   t.RequestId,
+		RequestType: ToAsyncWorkflowRequestType(t.RequestType),
+		Payload:     ToDataBlob(t.Payload),
+	}
+}
+
+func FromHistoryEnqueueAsyncWorkflowMessageResponse(t *types.EnqueueAsyncWorkflowMessageResponse) *historyv1.EnqueueAsyncWorkflowMessageResponse {
+	if t == nil {
+		return nil
+	}
+	return &historyv1.EnqueueAsyncWorkflowMessageResponse{
+		MessageId: t.MessageID,
+	}
+}
+
+func ToHistoryEnqueueAsyncWorkflowMessageResponse(t *historyv1.EnqueueAsyncWorkflowMessageResponse) *types.EnqueueAsyncWorkflowMessageResponse {
+	if t == nil {
+		return nil
+	}
+	return &types.EnqueueAsyncWorkflowMessageResponse{
+		MessageID: t.MessageId,
+	}
+}
+
+func FromAsyncWorkflowRequestType(t *types.AsyncWorkflowRequestType) historyv1.AsyncWorkflowRequestType {
+	if t == nil {
+		return historyv1.AsyncWorkflowRequestType_ASYNC_WORKFLOW_REQUEST_TYPE_INVALID
+	}
+	switch *t {
+	case types.AsyncWorkflowRequestTypeStartWorkflowExecution:
+		return historyv1.AsyncWorkflowRequestType_ASYNC_WORKFLOW_REQUEST_TYPE_START_WORKFLOW_EXECUTION
+	case types.AsyncWorkflowRequestTypeSignalWithStartWorkflowExecution:
+		return historyv1.AsyncWorkflowRequestType_ASYNC_WORKFLOW_REQUEST_TYPE_SIGNAL_WITH_START_WORKFLOW_EXECUTION
+	}
+	return historyv1.AsyncWorkflowRequestType_ASYNC_WORKFLOW_REQUEST_TYPE_INVALID
+}
+
+func ToAsyncWorkflowRequestType(t historyv1.AsyncWorkflowRequestType) *types.AsyncWorkflowRequestType {
+	switch t {
+	case historyv1.AsyncWorkflowRequestType_ASYNC_WORKFLOW_REQUEST_TYPE_INVALID:
+		return nil
+	case historyv1.AsyncWorkflowRequestType_ASYNC_WORKFLOW_REQUEST_TYPE_START_WORKFLOW_EXECUTION:
+		return types.AsyncWorkflowRequestTypeStartWorkflowExecution.Ptr()
+	case historyv1.AsyncWorkflowRequestType_ASYNC_WORKFLOW_REQUEST_TYPE_SIGNAL_WITH_START_WORKFLOW_EXECUTION:
+		return types.AsyncWorkflowRequestTypeSignalWithStartWorkflowExecution.Ptr()
+	}
+	return nil
 }

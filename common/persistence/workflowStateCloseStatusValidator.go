@@ -33,6 +33,7 @@ var (
 		WorkflowStateCompleted: {},
 		WorkflowStateZombie:    {},
 		WorkflowStateCorrupted: {},
+		WorkflowStatePreparing: {},
 	}
 
 	validWorkflowCloseStatuses = map[int]struct{}{
@@ -73,6 +74,7 @@ func ValidateCreateWorkflowStateCloseStatus(
 func ValidateUpdateWorkflowStateCloseStatus(
 	state int,
 	closeStatus int,
+	importInProgress bool,
 ) error {
 
 	if err := validateWorkflowState(state); err != nil {
@@ -80,6 +82,12 @@ func ValidateUpdateWorkflowStateCloseStatus(
 	}
 	if err := validateWorkflowCloseStatus(closeStatus); err != nil {
 		return err
+	}
+
+	// An import in progress writes its imported events, including the close event, while it is
+	// Preparing or a zombie, so any close status is valid.
+	if importInProgress && (state == WorkflowStatePreparing || state == WorkflowStateZombie) {
+		return nil
 	}
 
 	// validate workflow state & close status

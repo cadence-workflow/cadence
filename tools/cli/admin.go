@@ -617,6 +617,10 @@ func newAdminElasticSearchCommands() []*cli.Command {
 					Usage:   "Optional batch size of actions for bulk operations",
 					Value:   1000,
 				},
+				&cli.BoolFlag{
+					Name:  FlagIncludeDocType,
+					Usage: "Include _type in bulk requests. Only needed for ES 6; OpenSearch rejects _type and ES 7+ does not need it",
+				},
 			},
 			Action: AdminIndex,
 		},
@@ -649,6 +653,10 @@ func newAdminElasticSearchCommands() []*cli.Command {
 					Name:  FlagRPS,
 					Usage: "Optional batch request rate per second",
 					Value: 30,
+				},
+				&cli.BoolFlag{
+					Name:  FlagIncludeDocType,
+					Usage: "Include _type in bulk requests. Only needed for ES 6; OpenSearch rejects _type and ES 7+ does not need it",
 				},
 			},
 			Action: AdminDelete,
@@ -1306,6 +1314,12 @@ func newAdminRebalanceCommands() []*cli.Command {
 				&cli.BoolFlag{
 					Name:  FlagFailoverV2,
 					Usage: "Use the V2 rebalance workflow, which corrects domain-level and cluster-attribute drift from stored preferences",
+				},
+				&cli.IntFlag{
+					Name:    FlagExecutionTimeout,
+					Aliases: []string{"et"},
+					Usage:   "Optional Rebalance workflow timeout in seconds",
+					Value:   defaultFailoverWorkflowTimeoutInSeconds,
 				},
 			},
 			Action: AdminRebalanceStart,

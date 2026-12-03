@@ -1016,6 +1016,13 @@ const (
 	// Default value: 1
 	// Allowed filters: N/A
 	AcquireShardConcurrency
+	// HistoryPercentageOnboardedToShardManager is the percentage of history shards placed and routed
+	// by the shard manager
+	// KeyName: history.percentageOnboardedToShardManager
+	// Value type: Int
+	// Default value: 0
+	// Allowed filters: N/A
+	HistoryPercentageOnboardedToShardManager
 	// TaskProcessRPS is the task processing rate per second for each domain
 	// KeyName: history.taskProcessRPS
 	// Value type: Int
@@ -1649,12 +1656,13 @@ const (
 	// Allowed filters: N/A
 	QueueMaxVirtualQueueCount
 
-	// HistoryTaskDLQProcessorHostConcurrency is the maximum number of shards that may process the History Task DLQ concurrently on one history host.
-	// KeyName: history.historyTaskDLQProcessorHostConcurrency
+	// HistoryTaskDLQProcessorGlobalMaxQPS is the cluster-wide cap on History Task DLQ processor persistence
+	// calls per second, split evenly across history hosts (at least 1 per host).
+	// KeyName: history.historyTaskDLQProcessorGlobalMaxQPS
 	// Value type: Int
-	// Default value: 10
+	// Default value: 1000
 	// Allowed filters: N/A
-	HistoryTaskDLQProcessorHostConcurrency
+	HistoryTaskDLQProcessorGlobalMaxQPS
 
 	// HistoryTaskListNiceValue is the nice value for task processing priority per domain and task list.
 	// KeyName: history.taskListNiceValue
@@ -1699,6 +1707,24 @@ const (
 	// Value type: Int
 	// Default value: 0
 	RewriteSampleRate
+	// AsyncWorkflowQueuePageSize is the number of messages read per page from the async workflow queue by the history shard consumer.
+	// KeyName: history.asyncWorkflowQueuePageSize
+	// Value type: Int
+	// Default value: 100
+	// Allowed filters: ShardID
+	AsyncWorkflowQueuePageSize
+
+	// AsyncWorkflowQueueWorkerCount is the number of workers processing async workflow queue messages in the history service.
+	// KeyName: history.asyncWorkflowQueueWorkerCount
+	// Value type: Int
+	// Default value: 100
+	AsyncWorkflowQueueWorkerCount
+
+	// AsyncWorkflowQueueSchedulerQueueSize is the size of the task queue of the async workflow queue consumer scheduler in the history service.
+	// KeyName: history.asyncWorkflowQueueSchedulerQueueSize
+	// Value type: Int
+	// Default value: 10000
+	AsyncWorkflowQueueSchedulerQueueSize
 
 	// LastIntKey must be the last one in this const group
 	LastIntKey
@@ -1827,6 +1853,12 @@ const (
 	// Default value: false
 	// Allowed filters: N/A
 	EnableClientVersionCheck
+	// FrontendCancelOutstandingPollsOnShutdown is whether frontend cancels the polls it sent to matching on shutdown, instead of waiting for them
+	// KeyName: frontend.cancelOutstandingPollsOnShutdown
+	// Value type: Bool
+	// Default value: false
+	// Allowed filters: N/A
+	FrontendCancelOutstandingPollsOnShutdown
 	// SendRawWorkflowHistory is whether to enable raw history retrieving
 	// KeyName: frontend.sendRawWorkflowHistory
 	// Value type: Bool
@@ -2174,10 +2206,9 @@ const (
 	// Default value: true
 	// Allowed filters: DomainName
 	EnableStickyQuery
-	// EnableDistributedSemaphore gates distributed semaphores per domain: the CreateSemaphore API on
-	// frontend, the acquire decision on history, and acquires on matching. Releases are not gated, so
-	// tokens granted before it was turned off are still freed.
-	// Global domains also need HistoryTaskDLQMode enabled, or a hold still waiting at failover is never acquired.
+	// EnableDistributedSemaphore enables distributed semaphores for a domain. Releases and token
+	// lookups always work, so tokens granted before it was turned off can still be freed.
+	// Global domains also need HistoryTaskDLQMode enabled and HistoryTaskDLQProcessorEnabled true.
 	// KeyName: system.enableDistributedSemaphore
 	// Value type: Bool
 	// Default value: false
@@ -2473,8 +2504,9 @@ const (
 	// Allowed filters: N/A
 	MatchingExcludeShortLivedTaskListsFromShardManager
 
-	// MatchingShardTaskListsByHashForShardManager hashes task list names into a fixed set of shards in the shard
-	// manager. When disabled, each task list name is its own shard.
+	// MatchingShardTaskListsByHashForShardManager hashes task lists into a fixed set of shards in the shard
+	// manager, by name, and also by domain ID when matching.hashDomainIDForShardManager is enabled.
+	// When disabled, each task list name is its own shard.
 	// Enabling it also requires matching's namespace in the shard distributor to be a fixed namespace with
 	// shardNum set to numMatchingShards.
 	// Only change it while matching.percentageOnboardedToShardManager is 0, because hosts that disagree on it
@@ -2482,9 +2514,22 @@ const (
 	// Read from the primary database-backed operational dynamic config store.
 	// KeyName: matching.shardTaskListsByHashForShardManager
 	// Value type: Bool
-	// Default value: false
+	// Default value: true
 	// Allowed filters: N/A
 	MatchingShardTaskListsByHashForShardManager
+
+	// MatchingHashDomainIDForShardManager adds the domain ID to the hash when
+	// matching.shardTaskListsByHashForShardManager is enabled, so task lists that share a name across domains
+	// land on different shards. When disabled, only the task list name is hashed.
+	// It can be changed while task lists are onboarded. Until every host reads the new value, hosts disagree on
+	// a task list's shard, so some requests are rejected as not owned and the new owner takes over the task
+	// list's lease, like after any shard move.
+	// Read from the primary database-backed operational dynamic config store.
+	// KeyName: matching.hashDomainIDForShardManager
+	// Value type: Bool
+	// Default value: true
+	// Allowed filters: N/A
+	MatchingHashDomainIDForShardManager
 
 	// EnableHierarchicalWeightedRoundRobinTaskScheduler is to enable hierarchical weighted round robin task scheduler
 	// KeyName: history.enableHierarchicalWeightedRoundRobinTaskScheduler
@@ -2514,6 +2559,13 @@ const (
 	// Value type: Bool
 	// Default value: false
 	EnforceSchemaVerificationV2
+
+	// AsyncWorkflowQueueConsumerEnabled enables the per-shard async workflow queue consumer in the history service.
+	// KeyName: history.asyncWorkflowQueueConsumerEnabled
+	// Value type: Bool
+	// Default value: false
+	// Allowed filters: ShardID
+	AsyncWorkflowQueueConsumerEnabled
 
 	// LastBoolKey must be the last one in this const group
 	LastBoolKey
@@ -2704,6 +2756,15 @@ const (
 	// Default value: 0
 	// Allowed filters: DomainName, TaskListName, TaskType
 	MatchingOverrideTaskListRPS
+
+	// ShardDistributorClientHedgeShare is the share of calls to the shard distributor that may be hedged.
+	// 0 turns hedging off.
+	// Read from the primary database-backed operational dynamic config store.
+	// KeyName: system.shardDistributorClientHedgeShare
+	// Value type: Float64
+	// Default value: 0.1
+	// Allowed filters: N/A
+	ShardDistributorClientHedgeShare
 
 	// LastFloatKey must be the last one in this const group
 	LastFloatKey
@@ -2944,6 +3005,12 @@ const (
 	// Default value: 1m (1*time.Minute)
 	// Allowed filters: DomainName
 	MatchingSemaphoreUpdateAckInterval
+	// MatchingRecordSemaphoreAcquiredTimeout is the timeout of each History call a semaphore bucket makes: RecordSemaphoreAcquired, and RefreshWorkflowTasks when the domain has failed over to another region
+	// KeyName: matching.recordSemaphoreAcquiredTimeout
+	// Value type: Duration
+	// Default value: 5s (5*time.Second)
+	// Allowed filters: DomainName
+	MatchingRecordSemaphoreAcquiredTimeout
 	// MatchingShutdownDrainDuration is the duration of traffic drain during shutdown
 	// KeyName: matching.shutdownDrainDuration
 	// Value type: Duration
@@ -3524,6 +3591,27 @@ const (
 	// Default value: 1s
 	// Allowed filters: Domain
 	MatchingRecordTaskStartedTimeout
+
+	// AsyncWorkflowQueuePollInterval is the interval between reads of the async workflow queue by the history shard consumer.
+	// KeyName: history.asyncWorkflowQueuePollInterval
+	// Value type: Duration
+	// Default value: 1s
+	// Allowed filters: ShardID
+	AsyncWorkflowQueuePollInterval
+
+	// AsyncWorkflowQueueCommitInterval is the interval at which the history shard consumer persists its async workflow queue ack level.
+	// KeyName: history.asyncWorkflowQueueCommitInterval
+	// Value type: Duration
+	// Default value: 5s
+	// Allowed filters: ShardID
+	AsyncWorkflowQueueCommitInterval
+
+	// AsyncWorkflowQueueGCInterval is the interval at which the history shard consumer deletes acknowledged async workflow queue messages.
+	// KeyName: history.asyncWorkflowQueueGCInterval
+	// Value type: Duration
+	// Default value: 1m
+	// Allowed filters: ShardID
+	AsyncWorkflowQueueGCInterval
 
 	// LastDurationKey must be the last one in this const group
 	LastDurationKey
@@ -4219,6 +4307,11 @@ var IntKeys = map[IntKey]DynamicInt{
 		Description:  "AcquireShardConcurrency is number of goroutines that can be used to acquire shards in the shard controller.",
 		DefaultValue: 1,
 	},
+	HistoryPercentageOnboardedToShardManager: {
+		KeyName:      "history.percentageOnboardedToShardManager",
+		Description:  "HistoryPercentageOnboardedToShardManager is the percentage of history shards placed and routed by the shard manager",
+		DefaultValue: 0,
+	},
 	TaskProcessRPS: {
 		KeyName:      "history.taskProcessRPS",
 		Filters:      []Filter{DomainName},
@@ -4750,10 +4843,10 @@ var IntKeys = map[IntKey]DynamicInt{
 		Description:  "QueueMaxVirtualQueueCount is the max number of virtual queues",
 		DefaultValue: 2,
 	},
-	HistoryTaskDLQProcessorHostConcurrency: {
-		KeyName:      "history.historyTaskDLQProcessorHostConcurrency",
-		Description:  "HistoryTaskDLQProcessorHostConcurrency is the maximum number of shards that may process the History Task DLQ concurrently on one history host. Evaluated once at history host startup; changing it requires a restart",
-		DefaultValue: 10,
+	HistoryTaskDLQProcessorGlobalMaxQPS: {
+		KeyName:      "history.historyTaskDLQProcessorGlobalMaxQPS",
+		Description:  "HistoryTaskDLQProcessorGlobalMaxQPS is the cluster-wide cap on History Task DLQ processor persistence calls per second, split evenly across history hosts (at least 1 per host). Raise it if DLQ reprocessing after a failover is too slow; lower it if DLQ calls contribute to persistence rate limiting",
+		DefaultValue: 1000,
 	},
 	HistoryTaskListNiceValue: {
 		KeyName:      "history.taskListNiceValue",
@@ -4776,6 +4869,22 @@ var IntKeys = map[IntKey]DynamicInt{
 		KeyName:      "history.rewriteSampleRate",
 		Description:  "How often a full rewrite of activity and timer collections is triggered on transactions with deletes. N means 1-in-N chance (e.g. 100 = every ~100th transaction). 0 disables. Only applies to backends in RewriteOptimizationBackends. A rate too high causes sentinel accumulation, growing collections and increasing read latency on shard movement or cache eviction.",
 		DefaultValue: 0,
+	},
+	AsyncWorkflowQueuePageSize: {
+		KeyName:      "history.asyncWorkflowQueuePageSize",
+		Filters:      []Filter{ShardID},
+		Description:  "AsyncWorkflowQueuePageSize is the number of messages read per page from the async workflow queue",
+		DefaultValue: 100,
+	},
+	AsyncWorkflowQueueWorkerCount: {
+		KeyName:      "history.asyncWorkflowQueueWorkerCount",
+		Description:  "AsyncWorkflowQueueWorkerCount is the number of workers processing async workflow queue messages",
+		DefaultValue: 100,
+	},
+	AsyncWorkflowQueueSchedulerQueueSize: {
+		KeyName:      "history.asyncWorkflowQueueSchedulerQueueSize",
+		Description:  "AsyncWorkflowQueueSchedulerQueueSize is the size of the async workflow queue consumer scheduler task queue",
+		DefaultValue: 10000,
 	},
 }
 
@@ -4911,6 +5020,11 @@ var BoolKeys = map[BoolKey]DynamicBool{
 	EnableClientVersionCheck: {
 		KeyName:      "frontend.enableClientVersionCheck",
 		Description:  "EnableClientVersionCheck is enables client version check for frontend",
+		DefaultValue: false,
+	},
+	FrontendCancelOutstandingPollsOnShutdown: {
+		KeyName:      "frontend.cancelOutstandingPollsOnShutdown",
+		Description:  "FrontendCancelOutstandingPollsOnShutdown is whether frontend cancels the polls it sent to matching on shutdown, instead of waiting for them",
 		DefaultValue: false,
 	},
 	SendRawWorkflowHistory: {
@@ -5209,7 +5323,7 @@ var BoolKeys = map[BoolKey]DynamicBool{
 	EnableDistributedSemaphore: {
 		KeyName:      "system.enableDistributedSemaphore",
 		Filters:      []Filter{DomainName},
-		Description:  "EnableDistributedSemaphore gates distributed semaphores per domain: the CreateSemaphore API on frontend, the acquire decision on history, and acquires on matching. Releases are not gated, so tokens granted before it was turned off are still freed. Global domains also need HistoryTaskDLQMode enabled",
+		Description:  "EnableDistributedSemaphore enables distributed semaphores for a domain. Releases and token lookups always work, so tokens granted before it was turned off can still be freed. Global domains also need HistoryTaskDLQMode enabled and HistoryTaskDLQProcessorEnabled true",
 		DefaultValue: false,
 	},
 	EnableFailoverManager: {
@@ -5448,8 +5562,13 @@ var BoolKeys = map[BoolKey]DynamicBool{
 	},
 	MatchingShardTaskListsByHashForShardManager: {
 		KeyName:      "matching.shardTaskListsByHashForShardManager",
-		Description:  "MatchingShardTaskListsByHashForShardManager hashes task list names into a fixed set of shards in the shard manager",
-		DefaultValue: false,
+		Description:  "MatchingShardTaskListsByHashForShardManager hashes task lists into a fixed set of shards in the shard manager",
+		DefaultValue: true,
+	},
+	MatchingHashDomainIDForShardManager: {
+		KeyName:      "matching.hashDomainIDForShardManager",
+		Description:  "MatchingHashDomainIDForShardManager adds the domain ID to the task list hash, so task lists that share a name across domains land on different shards",
+		DefaultValue: true,
 	},
 	EnableHierarchicalWeightedRoundRobinTaskScheduler: {
 		KeyName:      "history.enableHierarchicalWeightedRoundRobinTaskScheduler",
@@ -5470,6 +5589,12 @@ var BoolKeys = map[BoolKey]DynamicBool{
 	EnforceSchemaVerificationV2: {
 		KeyName:      "system.enforceSchemaVerificationV2",
 		Description:  "EnforceSchemaVerificationV2 enables more thorough schema verification, including advanced visibility",
+		DefaultValue: false,
+	},
+	AsyncWorkflowQueueConsumerEnabled: {
+		KeyName:      "history.asyncWorkflowQueueConsumerEnabled",
+		Filters:      []Filter{ShardID},
+		Description:  "AsyncWorkflowQueueConsumerEnabled enables the per-shard async workflow queue consumer",
 		DefaultValue: false,
 	},
 }
@@ -5629,6 +5754,11 @@ var FloatKeys = map[FloatKey]DynamicFloat{
 		Description:  "MatchingOverrideTaskListRPS is the RPS override for a specific TaskList. When set to a non-zero value, this overrides the RPS value that pollers specify. By default (0), the pollers' specified RPS is respected.",
 		Filters:      []Filter{DomainName, TaskListName, TaskType},
 		DefaultValue: 0,
+	},
+	ShardDistributorClientHedgeShare: {
+		KeyName:      "system.shardDistributorClientHedgeShare",
+		Description:  "ShardDistributorClientHedgeShare is the share of calls to the shard distributor that may be hedged, 0 turns hedging off",
+		DefaultValue: 0.1,
 	},
 }
 
@@ -5849,6 +5979,12 @@ var DurationKeys = map[DurationKey]DynamicDuration{
 		Filters:      []Filter{DomainName},
 		Description:  "MatchingSemaphoreUpdateAckInterval is how often a semaphore bucket saves its waiter queue's ack level",
 		DefaultValue: time.Minute,
+	},
+	MatchingRecordSemaphoreAcquiredTimeout: {
+		KeyName:      "matching.recordSemaphoreAcquiredTimeout",
+		Filters:      []Filter{DomainName},
+		Description:  "MatchingRecordSemaphoreAcquiredTimeout is the timeout of each History call a semaphore bucket makes: RecordSemaphoreAcquired, and RefreshWorkflowTasks when the domain has failed over to another region",
+		DefaultValue: time.Second * 5,
 	},
 	MatchingShutdownDrainDuration: {
 		KeyName:      "matching.shutdownDrainDuration",
@@ -6340,6 +6476,24 @@ var DurationKeys = map[DurationKey]DynamicDuration{
 		Filters:      []Filter{DomainName},
 		Description:  "MatchingRecordTaskStartedTimeout is the request timeout for RecordActivityTaskStarted and RecordDecisionTaskStarted",
 		DefaultValue: time.Second,
+	},
+	AsyncWorkflowQueuePollInterval: {
+		KeyName:      "history.asyncWorkflowQueuePollInterval",
+		Filters:      []Filter{ShardID},
+		Description:  "AsyncWorkflowQueuePollInterval is the interval between reads of the async workflow queue",
+		DefaultValue: time.Second,
+	},
+	AsyncWorkflowQueueCommitInterval: {
+		KeyName:      "history.asyncWorkflowQueueCommitInterval",
+		Filters:      []Filter{ShardID},
+		Description:  "AsyncWorkflowQueueCommitInterval is the interval at which the async workflow queue ack level is persisted",
+		DefaultValue: time.Second * 5,
+	},
+	AsyncWorkflowQueueGCInterval: {
+		KeyName:      "history.asyncWorkflowQueueGCInterval",
+		Filters:      []Filter{ShardID},
+		Description:  "AsyncWorkflowQueueGCInterval is the interval at which acknowledged async workflow queue messages are deleted",
+		DefaultValue: time.Minute,
 	},
 }
 

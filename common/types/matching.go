@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // AddActivityTaskRequest is an internal type (TBD...)
@@ -732,6 +733,7 @@ const (
 	SemaphoreAcquireOutcomeInvalid SemaphoreAcquireOutcome = iota
 	SemaphoreAcquireOutcomeAcquired
 	SemaphoreAcquireOutcomeNoSlot
+	SemaphoreAcquireOutcomeQueued
 )
 
 // AcquireSemaphoreRequest asks the matching host that owns a bucket for a token slot.
@@ -742,6 +744,8 @@ type AcquireSemaphoreRequest struct {
 	// and SemaphoreName it names the manager that serves the request.
 	Bucket  int32
 	OwnerID string
+	// AcquireDeadline is when the acquire stops waiting for a token. Nil means no deadline.
+	AcquireDeadline *time.Time
 }
 
 // GetDomainUUID is an internal getter (TBD...)
@@ -772,6 +776,13 @@ func (v *AcquireSemaphoreRequest) GetBucket() (o int32) {
 func (v *AcquireSemaphoreRequest) GetOwnerID() (o string) {
 	if v != nil {
 		return v.OwnerID
+	}
+	return
+}
+
+func (v *AcquireSemaphoreRequest) GetAcquireDeadline() (o *time.Time) {
+	if v != nil {
+		return v.AcquireDeadline
 	}
 	return
 }
@@ -829,3 +840,50 @@ func (v *ReleaseSemaphoreRequest) GetOwnerID() (o string) {
 // ReleaseSemaphoreResponse is empty: an owner that held nothing is released too, so the only
 // failures are errors.
 type ReleaseSemaphoreResponse struct{}
+
+// GetSemaphoreTokenByOwnerRequest asks the matching host that owns a bucket which slot an owner holds.
+type GetSemaphoreTokenByOwnerRequest struct {
+	DomainUUID    string
+	SemaphoreName string
+	// Bucket is the partition that holds the owner's slot, the same bucket its acquire used.
+	Bucket  int32
+	OwnerID string
+}
+
+// GetDomainUUID is an internal getter (TBD...)
+func (v *GetSemaphoreTokenByOwnerRequest) GetDomainUUID() (o string) {
+	if v != nil {
+		return v.DomainUUID
+	}
+	return
+}
+
+// GetSemaphoreName is an internal getter (TBD...)
+func (v *GetSemaphoreTokenByOwnerRequest) GetSemaphoreName() (o string) {
+	if v != nil {
+		return v.SemaphoreName
+	}
+	return
+}
+
+// GetBucket is an internal getter (TBD...)
+func (v *GetSemaphoreTokenByOwnerRequest) GetBucket() (o int32) {
+	if v != nil {
+		return v.Bucket
+	}
+	return
+}
+
+// GetOwnerID is an internal getter (TBD...)
+func (v *GetSemaphoreTokenByOwnerRequest) GetOwnerID() (o string) {
+	if v != nil {
+		return v.OwnerID
+	}
+	return
+}
+
+// GetSemaphoreTokenByOwnerResponse reports the slot the owner holds.
+type GetSemaphoreTokenByOwnerResponse struct {
+	// TokenID is the slot held, or 0 if none. Slot ids start at 1.
+	TokenID int32
+}

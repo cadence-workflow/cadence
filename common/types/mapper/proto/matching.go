@@ -744,6 +744,8 @@ func FromSemaphoreAcquireOutcome(t types.SemaphoreAcquireOutcome) matchingv1.Sem
 		return matchingv1.SemaphoreAcquireOutcome_SEMAPHORE_ACQUIRE_OUTCOME_ACQUIRED
 	case types.SemaphoreAcquireOutcomeNoSlot:
 		return matchingv1.SemaphoreAcquireOutcome_SEMAPHORE_ACQUIRE_OUTCOME_NO_SLOT
+	case types.SemaphoreAcquireOutcomeQueued:
+		return matchingv1.SemaphoreAcquireOutcome_SEMAPHORE_ACQUIRE_OUTCOME_QUEUED
 	}
 	return matchingv1.SemaphoreAcquireOutcome_SEMAPHORE_ACQUIRE_OUTCOME_INVALID
 }
@@ -754,6 +756,8 @@ func ToSemaphoreAcquireOutcome(t matchingv1.SemaphoreAcquireOutcome) types.Semap
 		return types.SemaphoreAcquireOutcomeAcquired
 	case matchingv1.SemaphoreAcquireOutcome_SEMAPHORE_ACQUIRE_OUTCOME_NO_SLOT:
 		return types.SemaphoreAcquireOutcomeNoSlot
+	case matchingv1.SemaphoreAcquireOutcome_SEMAPHORE_ACQUIRE_OUTCOME_QUEUED:
+		return types.SemaphoreAcquireOutcomeQueued
 	}
 	return types.SemaphoreAcquireOutcomeInvalid
 }
@@ -763,10 +767,11 @@ func FromMatchingAcquireSemaphoreRequest(t *types.AcquireSemaphoreRequest) *matc
 		return nil
 	}
 	return &matchingv1.AcquireSemaphoreRequest{
-		DomainId:      t.DomainUUID,
-		SemaphoreName: t.SemaphoreName,
-		Bucket:        t.Bucket,
-		OwnerId:       t.OwnerID,
+		DomainId:        t.DomainUUID,
+		SemaphoreName:   t.SemaphoreName,
+		Bucket:          t.Bucket,
+		OwnerId:         t.OwnerID,
+		AcquireDeadline: timeToTimestamp(t.AcquireDeadline),
 	}
 }
 
@@ -775,10 +780,11 @@ func ToMatchingAcquireSemaphoreRequest(t *matchingv1.AcquireSemaphoreRequest) *t
 		return nil
 	}
 	return &types.AcquireSemaphoreRequest{
-		DomainUUID:    t.DomainId,
-		SemaphoreName: t.SemaphoreName,
-		Bucket:        t.Bucket,
-		OwnerID:       t.OwnerId,
+		DomainUUID:      t.DomainId,
+		SemaphoreName:   t.SemaphoreName,
+		Bucket:          t.Bucket,
+		OwnerID:         t.OwnerId,
+		AcquireDeadline: timestampToTime(t.AcquireDeadline),
 	}
 }
 
@@ -838,4 +844,46 @@ func ToMatchingReleaseSemaphoreResponse(t *matchingv1.ReleaseSemaphoreResponse) 
 		return nil
 	}
 	return &types.ReleaseSemaphoreResponse{}
+}
+
+func FromMatchingGetSemaphoreTokenByOwnerRequest(t *types.GetSemaphoreTokenByOwnerRequest) *matchingv1.GetSemaphoreTokenByOwnerRequest {
+	if t == nil {
+		return nil
+	}
+	return &matchingv1.GetSemaphoreTokenByOwnerRequest{
+		DomainId:      t.DomainUUID,
+		SemaphoreName: t.SemaphoreName,
+		Bucket:        t.Bucket,
+		OwnerId:       t.OwnerID,
+	}
+}
+
+func ToMatchingGetSemaphoreTokenByOwnerRequest(t *matchingv1.GetSemaphoreTokenByOwnerRequest) *types.GetSemaphoreTokenByOwnerRequest {
+	if t == nil {
+		return nil
+	}
+	return &types.GetSemaphoreTokenByOwnerRequest{
+		DomainUUID:    t.DomainId,
+		SemaphoreName: t.SemaphoreName,
+		Bucket:        t.Bucket,
+		OwnerID:       t.OwnerId,
+	}
+}
+
+func FromMatchingGetSemaphoreTokenByOwnerResponse(t *types.GetSemaphoreTokenByOwnerResponse) *matchingv1.GetSemaphoreTokenByOwnerResponse {
+	if t == nil {
+		return nil
+	}
+	return &matchingv1.GetSemaphoreTokenByOwnerResponse{
+		TokenId: t.TokenID,
+	}
+}
+
+func ToMatchingGetSemaphoreTokenByOwnerResponse(t *matchingv1.GetSemaphoreTokenByOwnerResponse) *types.GetSemaphoreTokenByOwnerResponse {
+	if t == nil {
+		return nil
+	}
+	return &types.GetSemaphoreTokenByOwnerResponse{
+		TokenID: t.TokenId,
+	}
 }

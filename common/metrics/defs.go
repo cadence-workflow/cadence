@@ -366,6 +366,8 @@ const (
 	HashringScope
 	// ShardManagerOnboardingScope is a metrics scope for the matching → shard-manager onboarding percentage gauge.
 	ShardManagerOnboardingScope
+	// ShardManagerHistoryOnboardingScope is a metrics scope for the history → shard-manager onboarding percentage gauge.
+	ShardManagerHistoryOnboardingScope
 	// ShardDistributorResolverScope is a metrics scope for matching routing decisions.
 	ShardDistributorResolverScope
 	// HistoryClientStartWorkflowExecutionScope tracks RPC calls to history service
@@ -422,12 +424,16 @@ const (
 	HistoryClientScheduleDecisionTaskScope
 	// HistoryClientRecordChildExecutionCompletedScope tracks RPC calls to history service
 	HistoryClientRecordChildExecutionCompletedScope
+	// HistoryClientRecordSemaphoreAcquiredScope tracks RPC calls to history service
+	HistoryClientRecordSemaphoreAcquiredScope
 	// HistoryClientSyncShardStatusScope tracks RPC calls to history service
 	HistoryClientReplicateEventsV2Scope
 	// HistoryClientReplicateRawEventsV2Scope tracks RPC calls to history service
 	HistoryClientSyncShardStatusScope
 	// HistoryClientSyncActivityScope tracks RPC calls to history service
 	HistoryClientSyncActivityScope
+	// HistoryClientReplicateWorkflowPreparingEndedScope tracks RPC calls to history service
+	HistoryClientReplicateWorkflowPreparingEndedScope
 	// HistoryClientGetReplicationTasksScope tracks RPC calls to history service
 	HistoryClientGetReplicationTasksScope
 	// HistoryClientGetDLQReplicationTasksScope tracks RPC calls to history service
@@ -462,6 +468,8 @@ const (
 	HistoryClientWfIDCacheScope
 	// HistoryClientRatelimitUpdateScope tracks global ratelimiter related calls to history service
 	HistoryClientRatelimitUpdateScope
+	// HistoryClientEnqueueAsyncWorkflowMessageScope tracks EnqueueAsyncWorkflowMessage calls to history service
+	HistoryClientEnqueueAsyncWorkflowMessageScope
 
 	// MatchingClientPollForDecisionTaskScope tracks RPC calls to matching service
 	MatchingClientPollForDecisionTaskScope
@@ -491,6 +499,8 @@ const (
 	MatchingClientAcquireSemaphoreScope
 	// MatchingClientReleaseSemaphoreScope tracks RPC calls to matching service
 	MatchingClientReleaseSemaphoreScope
+	// MatchingClientGetSemaphoreTokenByOwnerScope tracks RPC calls to matching service
+	MatchingClientGetSemaphoreTokenByOwnerScope
 
 	// FrontendClientDeleteDomainScope tracks RPC calls to frontend service
 	FrontendClientDeleteDomainScope
@@ -592,6 +602,20 @@ const (
 	FrontendClientBackfillScheduleScope
 	// FrontendClientListSchedulesScope tracks RPC calls to frontend service
 	FrontendClientListSchedulesScope
+	// FrontendClientExportWorkflowExecutionScope tracks RPC calls to frontend service
+	FrontendClientExportWorkflowExecutionScope
+	// FrontendClientStartBatchOperationScope tracks RPC calls to frontend service
+	FrontendClientStartBatchOperationScope
+	// FrontendClientStopBatchOperationScope tracks RPC calls to frontend service
+	FrontendClientStopBatchOperationScope
+	// FrontendClientDescribeBatchOperationScope tracks RPC calls to frontend service
+	FrontendClientDescribeBatchOperationScope
+	// FrontendClientListBatchOperationsScope tracks RPC calls to frontend service
+	FrontendClientListBatchOperationsScope
+	// FrontendClientUpdateBatchOperationScope tracks RPC calls to frontend service
+	FrontendClientUpdateBatchOperationScope
+	// FrontendClientCreateSemaphoreScope tracks RPC calls to frontend service
+	FrontendClientCreateSemaphoreScope
 	// FrontendClientListWorkflowExecutionsScope tracks RPC calls to frontend service
 	FrontendClientListWorkflowExecutionsScope
 	// FrontendClientScanWorkflowExecutionsScope tracks RPC calls to frontend service
@@ -712,6 +736,8 @@ const (
 	DCRedirectionDescribeWorkflowExecutionScope
 	// DCRedirectionDiagnoseWorkflowExecutionScope tracks RPC calls for dc redirection
 	DCRedirectionDiagnoseWorkflowExecutionScope
+	// DCRedirectionExportWorkflowExecutionScope tracks RPC calls for dc redirection
+	DCRedirectionExportWorkflowExecutionScope
 	// DCRedirectionGetWorkflowExecutionHistoryScope tracks RPC calls for dc redirection
 	DCRedirectionGetWorkflowExecutionHistoryScope
 	// DCRedirectionGetWorkflowExecutionRawHistoryScope tracks RPC calls for dc redirection
@@ -1233,6 +1259,8 @@ const (
 	FrontendStopBatchOperationScope
 	// FrontendUpdateBatchOperationScope is the metric scope for frontend.UpdateBatchOperation
 	FrontendUpdateBatchOperationScope
+	// FrontendExportWorkflowExecutionScope is the metric scope for frontend.ExportWorkflowExecution
+	FrontendExportWorkflowExecutionScope
 
 	NumFrontendScopes
 )
@@ -1283,6 +1311,8 @@ const (
 	HistoryScheduleDecisionTaskScope
 	// HistoryRecordChildExecutionCompletedScope tracks CompleteChildExecution API calls received by service
 	HistoryRecordChildExecutionCompletedScope
+	// HistoryRecordSemaphoreAcquiredScope tracks RecordSemaphoreAcquired API calls received by service
+	HistoryRecordSemaphoreAcquiredScope
 	// HistoryRequestCancelWorkflowExecutionScope tracks RequestCancelWorkflowExecution API calls received by service
 	HistoryRequestCancelWorkflowExecutionScope
 	// HistoryReplicateEventsScope tracks ReplicateEvents API calls received by service
@@ -1295,6 +1325,8 @@ const (
 	HistorySyncShardStatusScope
 	// HistorySyncActivityScope tracks HistoryActivity API calls received by service
 	HistorySyncActivityScope
+	// HistoryReplicateWorkflowPreparingEndedScope tracks ReplicateWorkflowPreparingEnded API calls received by service
+	HistoryReplicateWorkflowPreparingEndedScope
 	// HistoryDescribeMutableStateScope tracks HistoryActivity API calls received by service
 	HistoryDescribeMutableStateScope
 	// GetReplicationMessages tracks GetReplicationMessages API calls received by service
@@ -1325,6 +1357,8 @@ const (
 	HistoryGetFailoverInfoScope
 	// HistoryRatelimitUpdateScope tracks RatelimitUpdate API calls received by the history service
 	HistoryRatelimitUpdateScope
+	// HistoryEnqueueAsyncWorkflowMessageScope tracks EnqueueAsyncWorkflowMessage API calls received by the history service
+	HistoryEnqueueAsyncWorkflowMessageScope
 	// TaskPriorityAssignerScope is the scope used by all metric emitted by task priority assigner
 	TaskPriorityAssignerScope
 	// TransferQueueProcessorScope is the scope used by all metric emitted by transfer queue processor
@@ -1537,6 +1571,18 @@ const (
 	WorkflowCorruptionRepairScope
 	// HistoryTaskDLQProcessorScope is the scope used by the history task DLQ re-injection processor
 	HistoryTaskDLQProcessorScope
+	// AsyncWorkflowQueueConsumerScope is the scope used by the history shard async workflow queue consumer
+	AsyncWorkflowQueueConsumerScope
+	// AsyncWorkflowQueueGCScope is the scope used by the history shard async workflow queue garbage collector
+	AsyncWorkflowQueueGCScope
+	// VisibilityQueueProcessorV2Scope is the scope used by all metric emitted by visibility queue processor
+	VisibilityQueueProcessorV2Scope
+	// VisibilityTaskRecordWorkflowStartedScope is the scope used for record workflow started task processing by visibility queue processor
+	VisibilityTaskRecordWorkflowStartedScope
+	// VisibilityTaskUpsertWorkflowSearchAttributesScope is the scope used for upsert search attributes task processing by visibility queue processor
+	VisibilityTaskUpsertWorkflowSearchAttributesScope
+	// VisibilityTaskRecordWorkflowClosedScope is the scope used for record workflow closed task processing by visibility queue processor
+	VisibilityTaskRecordWorkflowClosedScope
 	NumHistoryScopes
 )
 
@@ -1576,6 +1622,8 @@ const (
 	MatchingAcquireSemaphoreScope
 	// MatchingReleaseSemaphoreScope tracks ReleaseSemaphore API calls received by service
 	MatchingReleaseSemaphoreScope
+	// MatchingGetSemaphoreTokenByOwnerScope tracks GetSemaphoreTokenByOwner API calls received by service
+	MatchingGetSemaphoreTokenByOwnerScope
 
 	NumMatchingScopes
 )
@@ -1765,9 +1813,11 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		HistoryClientResetWorkflowExecutionScope:            {operation: "HistoryClientResetWorkflowExecution", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientScheduleDecisionTaskScope:              {operation: "HistoryClientScheduleDecisionTask", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientRecordChildExecutionCompletedScope:     {operation: "HistoryClientRecordChildExecutionCompleted", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
+		HistoryClientRecordSemaphoreAcquiredScope:           {operation: "HistoryClientRecordSemaphoreAcquired", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientReplicateEventsV2Scope:                 {operation: "HistoryClientReplicateEventsV2", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientSyncShardStatusScope:                   {operation: "HistoryClientSyncShardStatus", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientSyncActivityScope:                      {operation: "HistoryClientSyncActivity", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
+		HistoryClientReplicateWorkflowPreparingEndedScope:   {operation: "HistoryClientReplicateWorkflowPreparingEnded", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientGetReplicationTasksScope:               {operation: "HistoryClientGetReplicationTasks", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientGetDLQReplicationTasksScope:            {operation: "HistoryClientGetDLQReplicationTasks", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientQueryWorkflowScope:                     {operation: "HistoryClientQueryWorkflow", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
@@ -1785,6 +1835,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		HistoryClientGetReplicationMessagesScope:            {operation: "HistoryClientGetReplicationMessages", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientWfIDCacheScope:                         {operation: "HistoryClientWfIDCache", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientRatelimitUpdateScope:                   {operation: "HistoryClientRatelimitUpdate", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
+		HistoryClientEnqueueAsyncWorkflowMessageScope:       {operation: "HistoryClientEnqueueAsyncWorkflowMessage", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 
 		MatchingClientPollForDecisionTaskScope:            {operation: "MatchingClientPollForDecisionTask", tags: map[string]string{CadenceRoleTagName: MatchingClientRoleTagValue}},
 		MatchingClientPollForActivityTaskScope:            {operation: "MatchingClientPollForActivityTask", tags: map[string]string{CadenceRoleTagName: MatchingClientRoleTagValue}},
@@ -1800,6 +1851,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		MatchingClientRefreshTaskListPartitionConfigScope: {operation: "MatchingClientRefreshTaskListPartitionConfig", tags: map[string]string{CadenceRoleTagName: MatchingClientRoleTagValue}},
 		MatchingClientAcquireSemaphoreScope:               {operation: "MatchingClientAcquireSemaphore", tags: map[string]string{CadenceRoleTagName: MatchingClientRoleTagValue}},
 		MatchingClientReleaseSemaphoreScope:               {operation: "MatchingClientReleaseSemaphore", tags: map[string]string{CadenceRoleTagName: MatchingClientRoleTagValue}},
+		MatchingClientGetSemaphoreTokenByOwnerScope:       {operation: "MatchingClientGetSemaphoreTokenByOwner", tags: map[string]string{CadenceRoleTagName: MatchingClientRoleTagValue}},
 
 		FrontendClientDeleteDomainScope:                          {operation: "FrontendClientDeleteDomain", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
 		FrontendClientDeprecateDomainScope:                       {operation: "FrontendClientDeprecateDomain", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
@@ -1862,6 +1914,13 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		FrontendClientUnpauseScheduleScope:                       {operation: "FrontendClientUnpauseSchedule", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
 		FrontendClientBackfillScheduleScope:                      {operation: "FrontendClientBackfillSchedule", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
 		FrontendClientListSchedulesScope:                         {operation: "FrontendClientListSchedules", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
+		FrontendClientExportWorkflowExecutionScope:               {operation: "FrontendClientExportWorkflowExecution", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
+		FrontendClientStartBatchOperationScope:                   {operation: "FrontendClientStartBatchOperation", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
+		FrontendClientStopBatchOperationScope:                    {operation: "FrontendClientStopBatchOperation", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
+		FrontendClientDescribeBatchOperationScope:                {operation: "FrontendClientDescribeBatchOperation", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
+		FrontendClientListBatchOperationsScope:                   {operation: "FrontendClientListBatchOperations", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
+		FrontendClientUpdateBatchOperationScope:                  {operation: "FrontendClientUpdateBatchOperation", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
+		FrontendClientCreateSemaphoreScope:                       {operation: "FrontendClientCreateSemaphore", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
 
 		AdminClientGetReplicationTasksScope:                   {operation: "AdminClientGetReplicationTasks", tags: map[string]string{CadenceRoleTagName: AdminClientRoleTagValue}},
 		AdminClientAddSearchAttributeScope:                    {operation: "AdminClientAddSearchAttribute", tags: map[string]string{CadenceRoleTagName: AdminClientRoleTagValue}},
@@ -1912,6 +1971,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		DCRedirectionDescribeTaskListScope:                      {operation: "DCRedirectionDescribeTaskList", tags: map[string]string{CadenceRoleTagName: DCRedirectionRoleTagValue}},
 		DCRedirectionDescribeWorkflowExecutionScope:             {operation: "DCRedirectionDescribeWorkflowExecution", tags: map[string]string{CadenceRoleTagName: DCRedirectionRoleTagValue}},
 		DCRedirectionDiagnoseWorkflowExecutionScope:             {operation: "DCRedirectionDiagnoseWorkflowExecution", tags: map[string]string{CadenceRoleTagName: DCRedirectionRoleTagValue}},
+		DCRedirectionExportWorkflowExecutionScope:               {operation: "DCRedirectionExportWorkflowExecution", tags: map[string]string{CadenceRoleTagName: DCRedirectionRoleTagValue}},
 		DCRedirectionGetWorkflowExecutionHistoryScope:           {operation: "DCRedirectionGetWorkflowExecutionHistory", tags: map[string]string{CadenceRoleTagName: DCRedirectionRoleTagValue}},
 		DCRedirectionGetWorkflowExecutionRawHistoryScope:        {operation: "DCRedirectionGetWorkflowExecutionRawHistoryScope", tags: map[string]string{CadenceRoleTagName: DCRedirectionRoleTagValue}},
 		DCRedirectionPollForWorklfowExecutionRawHistoryScope:    {operation: "DCRedirectionPollForWorklfowExecutionRawHistory", tags: map[string]string{CadenceRoleTagName: DCRedirectionRoleTagValue}},
@@ -2025,13 +2085,14 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 
 		GetAvailableIsolationGroupsScope: {operation: "GetAvailableIsolationGroups"},
 
-		DomainFailoverScope:           {operation: "DomainFailover"},
-		TaskValidatorScope:            {operation: "TaskValidation"},
-		DomainReplicationQueueScope:   {operation: "DomainReplicationQueue"},
-		ClusterMetadataScope:          {operation: "ClusterMetadata"},
-		HashringScope:                 {operation: "Hashring"},
-		ShardManagerOnboardingScope:   {operation: "ShardManagerOnboarding"},
-		ShardDistributorResolverScope: {operation: "ShardDistributorResolver"},
+		DomainFailoverScope:                {operation: "DomainFailover"},
+		TaskValidatorScope:                 {operation: "TaskValidation"},
+		DomainReplicationQueueScope:        {operation: "DomainReplicationQueue"},
+		ClusterMetadataScope:               {operation: "ClusterMetadata"},
+		HashringScope:                      {operation: "Hashring"},
+		ShardManagerOnboardingScope:        {operation: "ShardManagerOnboarding"},
+		ShardManagerHistoryOnboardingScope: {operation: "ShardManagerHistoryOnboarding"},
+		ShardDistributorResolverScope:      {operation: "ShardDistributorResolver"},
 
 		// currently used by both frontend and history, but may grow to other limiting-host-services.
 		GlobalRatelimiter:           {operation: "GlobalRatelimiter"},
@@ -2165,6 +2226,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		FrontendListBatchOperationsScope:                   {operation: "ListBatchOperations"},
 		FrontendStopBatchOperationScope:                    {operation: "StopBatchOperation"},
 		FrontendUpdateBatchOperationScope:                  {operation: "UpdateBatchOperation"},
+		FrontendExportWorkflowExecutionScope:               {operation: "ExportWorkflowExecution"},
 		FrontendGetSearchAttributesScope:                   {operation: "GetSearchAttributes"},
 		FrontendGetClusterInfoScope:                        {operation: "GetClusterInfo"},
 	},
@@ -2195,12 +2257,14 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		HistoryProcessDeleteHistoryEventScope:                           {operation: "ProcessDeleteHistoryEvent"},
 		HistoryScheduleDecisionTaskScope:                                {operation: "ScheduleDecisionTask"},
 		HistoryRecordChildExecutionCompletedScope:                       {operation: "RecordChildExecutionCompleted"},
+		HistoryRecordSemaphoreAcquiredScope:                             {operation: "RecordSemaphoreAcquired"},
 		HistoryRequestCancelWorkflowExecutionScope:                      {operation: "RequestCancelWorkflowExecution"},
 		HistoryReplicateEventsScope:                                     {operation: "ReplicateEvents"},
 		HistoryReplicateRawEventsScope:                                  {operation: "ReplicateRawEvents"},
 		HistoryReplicateEventsV2Scope:                                   {operation: "ReplicateEventsV2"},
 		HistorySyncShardStatusScope:                                     {operation: "SyncShardStatus"},
 		HistorySyncActivityScope:                                        {operation: "SyncActivity"},
+		HistoryReplicateWorkflowPreparingEndedScope:                     {operation: "ReplicateWorkflowPreparingEnded"},
 		HistoryDescribeMutableStateScope:                                {operation: "DescribeMutableState"},
 		HistoryGetReplicationMessagesScope:                              {operation: "GetReplicationMessages"},
 		HistoryGetDLQReplicationMessagesScope:                           {operation: "GetDLQReplicationMessages"},
@@ -2216,6 +2280,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		HistoryRespondCrossClusterTasksCompletedScope:                   {operation: "RespondCrossClusterTasksCompleted"},
 		HistoryGetFailoverInfoScope:                                     {operation: "GetFailoverInfo"},
 		HistoryRatelimitUpdateScope:                                     {operation: "RatelimitUpdate"},
+		HistoryEnqueueAsyncWorkflowMessageScope:                         {operation: "EnqueueAsyncWorkflowMessage"},
 		TaskPriorityAssignerScope:                                       {operation: "TaskPriorityAssigner"},
 		TransferQueueProcessorScope:                                     {operation: "TransferQueueProcessor"},
 		TransferQueueProcessorV2Scope:                                   {operation: "TransferQueueProcessorV2"},
@@ -2319,6 +2384,12 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		HistoryTaskSchedulerMigrationScope:                              {operation: "HistoryTaskSchedulerMigration"},
 		WorkflowCorruptionRepairScope:                                   {operation: "WorkflowCorruptionRepair"},
 		HistoryTaskDLQProcessorScope:                                    {operation: "HistoryTaskDLQProcessor"},
+		AsyncWorkflowQueueConsumerScope:                                 {operation: "AsyncWorkflowQueueConsumer"},
+		AsyncWorkflowQueueGCScope:                                       {operation: "AsyncWorkflowQueueGC"},
+		VisibilityQueueProcessorV2Scope:                                 {operation: "VisibilityQueueProcessorV2"},
+		VisibilityTaskRecordWorkflowStartedScope:                        {operation: "VisibilityTaskRecordWorkflowStarted"},
+		VisibilityTaskUpsertWorkflowSearchAttributesScope:               {operation: "VisibilityTaskUpsertWorkflowSearchAttributes"},
+		VisibilityTaskRecordWorkflowClosedScope:                         {operation: "VisibilityTaskRecordWorkflowClosed"},
 	},
 	// Matching Scope Names
 	Matching: {
@@ -2339,6 +2410,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		MatchingRefreshTaskListPartitionConfigScope: {operation: "RefreshTaskListPartitionConfig"},
 		MatchingAcquireSemaphoreScope:               {operation: "AcquireSemaphore"},
 		MatchingReleaseSemaphoreScope:               {operation: "ReleaseSemaphore"},
+		MatchingGetSemaphoreTokenByOwnerScope:       {operation: "GetSemaphoreTokenByOwner"},
 	},
 	// Worker Scope Names
 	Worker: {
@@ -2631,6 +2703,7 @@ const (
 
 	AsyncRequestPayloadSize
 	AsyncRequestPayloadSizeHistogram
+	AsyncRequestMissingRequestID
 
 	// limiter-side metrics
 	GlobalRatelimiterStartupUsageHistogram
@@ -3120,6 +3193,42 @@ const (
 	HistoryTaskDLQReinjectFailuresCounter
 	// HistoryTaskDLQPageSizeBytes tracks the serialized byte size of each re-injected DLQ page
 	HistoryTaskDLQPageSizeBytes
+	// HistoryTaskDLQBusyResponsesCounter counts ServiceBusy responses received by the DLQ processor,
+	// including the last one when retries run out
+	HistoryTaskDLQBusyResponsesCounter
+	// HistoryTaskDLQAckLevelRows tracks how many DLQ ack-level rows a shard carries, recorded
+	// once per periodic sweep from the length of the shard-scoped ack-level read
+	HistoryTaskDLQAckLevelRows
+	// AsyncWorkflowQueueFetchedCounter counts messages read from the async workflow queue
+	AsyncWorkflowQueueFetchedCounter
+	// AsyncWorkflowQueueSubmittedCounter counts messages submitted to the history engine
+	AsyncWorkflowQueueSubmittedCounter
+	// AsyncWorkflowQueueSuccessCounter counts messages successfully processed
+	AsyncWorkflowQueueSuccessCounter
+	// AsyncWorkflowQueueAlreadyStartedCounter counts messages whose workflow was already started
+	AsyncWorkflowQueueAlreadyStartedCounter
+	// AsyncWorkflowQueueForwardedCounter counts messages forwarded to the active cluster
+	AsyncWorkflowQueueForwardedCounter
+	// AsyncWorkflowQueueDecodeFailuresCounter counts messages that failed to decode
+	AsyncWorkflowQueueDecodeFailuresCounter
+	// AsyncWorkflowQueueDLQCounter counts messages written to the async workflow queue DLQ
+	AsyncWorkflowQueueDLQCounter
+	// AsyncWorkflowQueueDLQFailuresCounter counts failures writing messages to the async workflow queue DLQ
+	AsyncWorkflowQueueDLQFailuresCounter
+	// AsyncWorkflowQueuePollFailuresCounter counts failures reading from the async workflow queue
+	AsyncWorkflowQueuePollFailuresCounter
+	// AsyncWorkflowQueueCommitFailuresCounter counts failures persisting the async workflow queue ack level
+	AsyncWorkflowQueueCommitFailuresCounter
+	// AsyncWorkflowQueueGCFailuresCounter counts failures deleting acknowledged async workflow queue messages
+	AsyncWorkflowQueueGCFailuresCounter
+	// AsyncWorkflowQueueBacklogGauge tracks the number of async workflow queue messages fetched but not yet acknowledged
+	AsyncWorkflowQueueBacklogGauge
+	// AsyncWorkflowQueueAckLevelGauge tracks the persisted async workflow queue ack level
+	AsyncWorkflowQueueAckLevelGauge
+	// AsyncWorkflowQueueGCDeletedUpToGauge tracks the message id up to which async workflow queue messages were deleted
+	AsyncWorkflowQueueGCDeletedUpToGauge
+	// AsyncWorkflowQueueProcessLatency tracks the latency of processing an async workflow queue message
+	AsyncWorkflowQueueProcessLatency
 
 	NumHistoryMetrics
 )
@@ -3645,6 +3754,7 @@ var MetricDefs = map[ServiceIdx]map[MetricIdx]metricDefinition{
 
 		AsyncRequestPayloadSize:          {metricName: "async_request_payload_size_per_domain", metricRollupName: "async_request_payload_size", metricType: Timer},
 		AsyncRequestPayloadSizeHistogram: {metricName: "async_request_payload_size_per_domain_counts", metricRollupName: "async_request_payload_size_counts", metricType: Histogram, intExponentialBuckets: Mid8B16MB},
+		AsyncRequestMissingRequestID:     {metricName: "async_request_missing_request_id_per_domain", metricRollupName: "async_request_missing_request_id", metricType: Counter},
 
 		GlobalRatelimiterStartupUsageHistogram:  {metricName: "global_ratelimiter_startup_usage_histogram", metricType: Histogram, buckets: GlobalRatelimiterUsageHistogram},
 		GlobalRatelimiterFailingUsageHistogram:  {metricName: "global_ratelimiter_failing_usage_histogram", metricType: Histogram, buckets: GlobalRatelimiterUsageHistogram},
@@ -3773,8 +3883,25 @@ var MetricDefs = map[ServiceIdx]map[MetricIdx]metricDefinition{
 		TaskScheduleSubmittedPerTaskList:          {metricName: "task_schedule_submitted_per_task_list", metricType: Counter},
 		TaskScheduleThrottledPerTaskList:          {metricName: "task_schedule_throttled_per_task_list", metricType: Counter},
 
-		HistoryTaskDLQReinjectFailuresCounter: {metricName: "history_task_dlq_reinject_failures", metricType: Counter},
-		HistoryTaskDLQPageSizeBytes:           {metricName: "history_task_dlq_page_size_bytes", metricType: Histogram, buckets: ResponsePayloadSizeBuckets},
+		HistoryTaskDLQReinjectFailuresCounter:   {metricName: "history_task_dlq_reinject_failures", metricType: Counter},
+		HistoryTaskDLQPageSizeBytes:             {metricName: "history_task_dlq_page_size_bytes", metricType: Histogram, buckets: ResponsePayloadSizeBuckets},
+		HistoryTaskDLQBusyResponsesCounter:      {metricName: "history_task_dlq_busy_responses", metricType: Counter},
+		HistoryTaskDLQAckLevelRows:              {metricName: "history_task_dlq_ack_level_rows", metricType: Histogram, buckets: TaskCountBuckets},
+		AsyncWorkflowQueueFetchedCounter:        {metricName: "async_workflow_queue_fetched", metricType: Counter},
+		AsyncWorkflowQueueSubmittedCounter:      {metricName: "async_workflow_queue_submitted", metricType: Counter},
+		AsyncWorkflowQueueSuccessCounter:        {metricName: "async_workflow_queue_success", metricType: Counter},
+		AsyncWorkflowQueueAlreadyStartedCounter: {metricName: "async_workflow_queue_already_started", metricType: Counter},
+		AsyncWorkflowQueueForwardedCounter:      {metricName: "async_workflow_queue_forwarded", metricType: Counter},
+		AsyncWorkflowQueueDecodeFailuresCounter: {metricName: "async_workflow_queue_decode_failures", metricType: Counter},
+		AsyncWorkflowQueueDLQCounter:            {metricName: "async_workflow_queue_dlq", metricType: Counter},
+		AsyncWorkflowQueueDLQFailuresCounter:    {metricName: "async_workflow_queue_dlq_failures", metricType: Counter},
+		AsyncWorkflowQueuePollFailuresCounter:   {metricName: "async_workflow_queue_poll_failures", metricType: Counter},
+		AsyncWorkflowQueueCommitFailuresCounter: {metricName: "async_workflow_queue_commit_failures", metricType: Counter},
+		AsyncWorkflowQueueGCFailuresCounter:     {metricName: "async_workflow_queue_gc_failures", metricType: Counter},
+		AsyncWorkflowQueueBacklogGauge:          {metricName: "async_workflow_queue_backlog", metricType: Gauge},
+		AsyncWorkflowQueueAckLevelGauge:         {metricName: "async_workflow_queue_ack_level", metricType: Gauge},
+		AsyncWorkflowQueueGCDeletedUpToGauge:    {metricName: "async_workflow_queue_gc_deleted_up_to", metricType: Gauge},
+		AsyncWorkflowQueueProcessLatency:        {metricName: "async_workflow_queue_process_latency", metricType: Timer},
 
 		TaskBatchCompleteCounter:                                      {metricName: "task_batch_complete_counter", metricType: Counter},
 		TaskBatchCompleteFailure:                                      {metricName: "task_batch_complete_error", metricType: Counter},
