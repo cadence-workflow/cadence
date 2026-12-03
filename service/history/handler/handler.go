@@ -196,25 +196,7 @@ func (h *handlerImpl) Start() {
 	h.queueTaskProcessor = task.NewRateLimitedProcessor(taskProcessor, taskRateLimiter)
 	h.queueTaskProcessor.Start()
 
-	// the visibility queue has its own task processor, so a visibility backlog doesn't take workers from transfer and timer tasks.
-	// It also has its own priority assigner, so visibility tasks don't use up the per-domain priority budget of the shared processor.
-	visibilityLogger := h.GetLogger().WithTags(tag.ComponentVisibilityQueue)
-	h.visibilityTaskProcessor, err = task.NewProcessor(
-		task.NewPriorityAssigner(
-			h.GetClusterMetadata().GetCurrentClusterName(),
-			h.GetDomainCache(),
-			h.GetActiveClusterManager(),
-			visibilityLogger,
-			h.GetMetricsClient(),
-			h.config,
-		),
-		h.config,
-		h.config.VisibilityTaskSchedulerWorkerCount,
-		visibilityLogger,
-		h.GetMetricsClient(),
-		h.GetTimeSource(),
-		h.GetDomainCache(),
-	)
+	h.visibilityTaskProcessor, err = newVisibilityTaskProcessor(h.Resource, h.config)
 	if err != nil {
 		h.GetLogger().Fatal("Creating visibility task processor failed", tag.Error(err))
 	}
@@ -256,6 +238,29 @@ func (h *handlerImpl) Start() {
 	h.controller.Start()
 
 	h.startWG.Done()
+}
+
+// newVisibilityTaskProcessor creates the task processor of the visibility queue.
+// The visibility queue has its own task processor, so a visibility backlog doesn't take workers from transfer and timer tasks.
+// It also has its own priority assigner, so visibility tasks don't use up the per-domain priority budget of the shared processor.
+func newVisibilityTaskProcessor(res resource.Resource, config *config.Config) (task.Processor, error) {
+	logger := res.GetLogger().WithTags(tag.ComponentVisibilityQueue)
+	return task.NewProcessor(
+		task.NewPriorityAssigner(
+			res.GetClusterMetadata().GetCurrentClusterName(),
+			res.GetDomainCache(),
+			res.GetActiveClusterManager(),
+			logger,
+			res.GetMetricsClient(),
+			config,
+		),
+		config,
+		config.VisibilityTaskSchedulerWorkerCount,
+		logger,
+		res.GetMetricsClient(),
+		res.GetTimeSource(),
+		res.GetDomainCache(),
+	)
 }
 
 // Stop stops the handler

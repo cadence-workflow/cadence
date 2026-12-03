@@ -4167,3 +4167,17 @@ func TestReplicateWorkflowPreparingEnded(t *testing.T) {
 		})
 	}
 }
+
+func TestNewVisibilityTaskProcessor(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	res := resource.NewTest(t, ctrl, metrics.History)
+	cfg := config.NewForTest()
+	cfg.VisibilityTaskSchedulerWorkerCount = dynamicproperties.GetIntPropertyFn(2)
+
+	processor, err := newVisibilityTaskProcessor(res, cfg)
+	require.NoError(t, err)
+	require.NotNil(t, processor)
+
+	processor.Start()
+	processor.Stop()
+}
