@@ -175,7 +175,6 @@ func (c *clientImpl) PollForActivityTask(
 	if err != nil {
 		if isCallerGone(ctx) {
 			c.cancelPoll(cancelRequest)
-			return &types.MatchingPollForActivityTaskResponse{}, nil
 		}
 		return nil, cadence_errors.NewPeerHostnameError(err, peer)
 	}
@@ -227,7 +226,6 @@ func (c *clientImpl) PollForDecisionTask(
 	if err != nil {
 		if isCallerGone(ctx) {
 			c.cancelPoll(cancelRequest)
-			return &types.MatchingPollForDecisionTaskResponse{}, nil
 		}
 		return nil, cadence_errors.NewPeerHostnameError(err, peer)
 	}
@@ -246,8 +244,7 @@ func (c *clientImpl) PollForDecisionTask(
 	return resp, nil
 }
 
-// isCallerGone tells whether the caller cancelled the poll, e.g. the worker closed its connection to frontend.
-// The caller doesn't wait for the result, so the poll ends with an empty response rather than an error.
+// isCallerGone tells whether the caller cancelled the poll, e.g. the worker closed its connection to frontend
 func isCallerGone(ctx context.Context) bool {
 	return errors.Is(ctx.Err(), context.Canceled)
 }

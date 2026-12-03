@@ -378,6 +378,10 @@ func (wh *WorkflowHandler) PollForActivityTask(
 
 	err = wh.throttleRetry.Do(ctx, op)
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			// The worker closed its connection, nobody waits for the result. It must not count against our SLA.
+			return nil, nil
+		}
 		ctxTimeout := "not-set"
 		ctxDeadline, ok := ctx.Deadline()
 		if ok {
@@ -513,6 +517,10 @@ func (wh *WorkflowHandler) PollForDecisionTask(
 
 	err = wh.throttleRetry.Do(ctx, op)
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			// The worker closed its connection, nobody waits for the result. It must not count against our SLA.
+			return nil, nil
+		}
 		ctxTimeout := "not-set"
 		ctxDeadline, ok := ctx.Deadline()
 		if ok {
