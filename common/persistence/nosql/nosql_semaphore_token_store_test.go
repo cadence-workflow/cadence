@@ -280,11 +280,10 @@ func TestNoSQLScanSemaphoreBucket(t *testing.T) {
 		expectedCount int
 		validate      func(*testing.T, *persistence.ScanSemaphoreBucketResponse)
 	}{
-		"success maps rows and token": {
+		"success": {
 			setupMock: func(dbMock *nosqlplugin.MockDB) {
 				rows := []*nosqlplugin.SemaphoreOwnershipRow{
 					{RowType: persistence.SemaphoreRowTypeToken, DomainID: "domain-1", SemaphoreName: "sem-1", Bucket: 0, TokenID: 5, Holder: "owner-abc"},
-					{RowType: persistence.SemaphoreRowTypeOwner, DomainID: "domain-1", SemaphoreName: "sem-1", Bucket: 0, OwnerID: "owner-abc", HeldToken: 5},
 				}
 				expectedFilter := &nosqlplugin.SemaphoreOwnershipFilter{
 					DomainID:      "domain-1",
@@ -293,21 +292,20 @@ func TestNoSQLScanSemaphoreBucket(t *testing.T) {
 					PageSize:      10,
 					NextPageToken: []byte("cur"),
 				}
-				dbMock.EXPECT().SelectSemaphoreOwnershipsByBucket(ctx, expectedFilter).
+				dbMock.EXPECT().SelectSemaphoreTokenRowsByBucket(ctx, expectedFilter).
 					Return(rows, []byte("next"), nil).Times(1)
 			},
-			expectedCount: 2,
+			expectedCount: 1,
 			validate: func(t *testing.T, resp *persistence.ScanSemaphoreBucketResponse) {
 				assert.Equal(t, persistence.SemaphoreRowTypeToken, resp.Ownerships[0].RowType)
 				assert.Equal(t, 5, resp.Ownerships[0].TokenID)
-				assert.Equal(t, persistence.SemaphoreRowTypeOwner, resp.Ownerships[1].RowType)
-				assert.Equal(t, "owner-abc", resp.Ownerships[1].OwnerID)
+				assert.Equal(t, "owner-abc", resp.Ownerships[0].Holder)
 				assert.Equal(t, []byte("next"), resp.NextPageToken)
 			},
 		},
 		"empty result returns empty slice": {
 			setupMock: func(dbMock *nosqlplugin.MockDB) {
-				dbMock.EXPECT().SelectSemaphoreOwnershipsByBucket(ctx, gomock.Any()).
+				dbMock.EXPECT().SelectSemaphoreTokenRowsByBucket(ctx, gomock.Any()).
 					Return(nil, nil, nil).Times(1)
 			},
 			expectedCount: 0,
@@ -319,7 +317,7 @@ func TestNoSQLScanSemaphoreBucket(t *testing.T) {
 		},
 		"error propagates": {
 			setupMock: func(dbMock *nosqlplugin.MockDB) {
-				dbMock.EXPECT().SelectSemaphoreOwnershipsByBucket(ctx, gomock.Any()).
+				dbMock.EXPECT().SelectSemaphoreTokenRowsByBucket(ctx, gomock.Any()).
 					Return(nil, nil, errors.New("db error")).Times(1)
 				expectNotACommonError(dbMock)
 			},

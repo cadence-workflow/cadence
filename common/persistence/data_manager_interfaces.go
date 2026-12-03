@@ -1538,9 +1538,8 @@ type (
 	// (TokenID -> Holder, empty when the slot is free) or a reverse "owner" row
 	// per hold (OwnerID -> HeldToken).
 	SemaphoreOwnership struct {
-		// RowType says which of the two row shapes this is. Set on every read; a scan of a
-		// bucket returns both shapes interleaved and only RowType tells them apart without
-		// relying on which fields happen to be zero.
+		// RowType says which of the two row shapes this is, so a reader doesn't have to tell
+		// them apart by which fields happen to be zero. Set on every read.
 		RowType       SemaphoreRowType
 		DomainID      string
 		SemaphoreName string
@@ -1613,8 +1612,8 @@ type (
 		Ownership *SemaphoreOwnership
 	}
 
-	// ScanSemaphoreBucketRequest scans a bucket partition (both row
-	// kinds), paginated, so a bucket owner can rebuild its in-memory state.
+	// ScanSemaphoreBucketRequest scans a bucket's token rows, paginated, so a bucket owner can
+	// rebuild its in-memory state.
 	ScanSemaphoreBucketRequest struct {
 		DomainID      string
 		SemaphoreName string
@@ -1623,9 +1622,8 @@ type (
 		NextPageToken []byte
 	}
 
-	// ScanSemaphoreBucketResponse is the response for ScanSemaphoreBucket.
-	// Ownerships holds both row kinds interleaved by the partition's clustering order:
-	// token rows first, then owner rows.
+	// ScanSemaphoreBucketResponse is the response for ScanSemaphoreBucket. Ownerships holds token
+	// rows only, in token id order.
 	ScanSemaphoreBucketResponse struct {
 		Ownerships    []*SemaphoreOwnership
 		NextPageToken []byte
@@ -2162,7 +2160,8 @@ type (
 		GetSemaphoreOwnershipByToken(ctx context.Context, request *GetSemaphoreOwnershipByTokenRequest) (*GetSemaphoreOwnershipByTokenResponse, error)
 		// GetSemaphoreOwnershipByOwner reads a hold's reverse row (held token) by owner id.
 		GetSemaphoreOwnershipByOwner(ctx context.Context, request *GetSemaphoreOwnershipByOwnerRequest) (*GetSemaphoreOwnershipByOwnerResponse, error)
-		// ScanSemaphoreBucket scans a bucket partition (both row kinds), paginated.
+		// ScanSemaphoreBucket scans a bucket's token rows, paginated. Owner rows are not read: a
+		// release deletes one, so they leave tombstones a scan would have to read past.
 		ScanSemaphoreBucket(ctx context.Context, request *ScanSemaphoreBucketRequest) (*ScanSemaphoreBucketResponse, error)
 	}
 

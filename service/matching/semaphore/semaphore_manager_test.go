@@ -315,11 +315,11 @@ func TestStart_Success(t *testing.T) {
 	// Token 1 has no row, token 2 is held by owner-x, and token 3 was released.
 	gomock.InOrder(
 		deps.mockTokenManager.EXPECT().ScanSemaphoreBucket(gomock.Any(), scanRequest(nil)).Return(&persistence.ScanSemaphoreBucketResponse{
-			Ownerships:    []*persistence.SemaphoreOwnership{tokenRow(2, "owner-x"), tokenRow(3, "")},
+			Ownerships:    []*persistence.SemaphoreOwnership{tokenRow(2, "owner-x")},
 			NextPageToken: []byte("page-2"),
 		}, nil),
 		deps.mockTokenManager.EXPECT().ScanSemaphoreBucket(gomock.Any(), scanRequest([]byte("page-2"))).Return(&persistence.ScanSemaphoreBucketResponse{
-			Ownerships: []*persistence.SemaphoreOwnership{ownerRow("owner-x", 2)},
+			Ownerships: []*persistence.SemaphoreOwnership{tokenRow(3, "")},
 		}, nil),
 	)
 
@@ -404,7 +404,7 @@ func TestStart_Fails(t *testing.T) {
 						calls++
 						if calls == 1 {
 							return &persistence.ScanSemaphoreBucketResponse{
-								Ownerships:    []*persistence.SemaphoreOwnership{tokenRow(1, ""), ownerRow("owner-x", 2)},
+								Ownerships:    []*persistence.SemaphoreOwnership{tokenRow(1, "")},
 								NextPageToken: []byte("page-1"),
 							}, nil
 						}
@@ -633,7 +633,7 @@ func TestAcquire(t *testing.T) {
 	owner := commonsemaphore.Owner{WorkflowID: "wf", RunID: "run", HoldID: 7}
 	deadline := time.Unix(1767258000, 0)
 	// fullBucket is the bucket's only token, held by another owner.
-	fullBucket := []*persistence.SemaphoreOwnership{tokenRow(1, "other-owner"), ownerRow("other-owner", 1)}
+	fullBucket := []*persistence.SemaphoreOwnership{tokenRow(1, "other-owner")}
 	// expectGrant expects one grant of token 1 for owner.
 	expectGrant := func(deps *mockDeps) *gomock.Call {
 		return deps.mockTokenManager.EXPECT().GrantSemaphoreToken(gomock.Any(), &persistence.GrantSemaphoreTokenRequest{
@@ -710,7 +710,7 @@ func TestAcquire(t *testing.T) {
 		},
 		{
 			name:     "success - tasks are pending and the owner holds a token, Acquired",
-			rows:     []*persistence.SemaphoreOwnership{tokenRow(1, owner.String()), ownerRow(owner.String(), 1)},
+			rows:     []*persistence.SemaphoreOwnership{tokenRow(1, owner.String())},
 			hasTasks: true,
 			setupMocks: func(deps *mockDeps) {
 				expectGetTokenRow(deps.mockTokenManager, 1).Return(tokenRowRead(1, owner.String()), nil)
@@ -719,7 +719,7 @@ func TestAcquire(t *testing.T) {
 		},
 		{
 			name:     "failure - tasks are pending and the owner's token read fails",
-			rows:     []*persistence.SemaphoreOwnership{tokenRow(1, owner.String()), ownerRow(owner.String(), 1)},
+			rows:     []*persistence.SemaphoreOwnership{tokenRow(1, owner.String())},
 			hasTasks: true,
 			setupMocks: func(deps *mockDeps) {
 				expectGetTokenRow(deps.mockTokenManager, 1).Return(nil, assert.AnError)
@@ -855,7 +855,7 @@ func TestGrant(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			mgr, deps := startTestManager(t, 1, []*persistence.SemaphoreOwnership{tokenRow(1, "caller"), ownerRow("caller", 1)})
+			mgr, deps := startTestManager(t, 1, []*persistence.SemaphoreOwnership{tokenRow(1, "caller")})
 			tc.setupMocks(deps)
 			if tc.bucketLocked {
 				require.NoError(t, mgr.bucketLock.Lock(context.Background()))
@@ -933,7 +933,7 @@ func TestGrant_ConfirmHeldToken(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var rows []*persistence.SemaphoreOwnership
 			if tc.callerCached {
-				rows = []*persistence.SemaphoreOwnership{tokenRow(1, "caller"), ownerRow("caller", 1)}
+				rows = []*persistence.SemaphoreOwnership{tokenRow(1, "caller")}
 			}
 			mgr, deps := startTestManager(t, 1, rows)
 			if tc.callerCached {
@@ -989,11 +989,11 @@ func TestGrant_SyncHeldTokenLocked(t *testing.T) {
 			expectedGrantLoopSignaled: true,
 		},
 		{
-			name:               "success - DB row names another owner, token 1 becomes unavailable",
+			name:               "success - DB row names another owner, token 1 becomes held by it",
 			callerCached:       true,
 			dbRow:              tokenRow(1, "other-owner"),
 			expectedTokenID:    constants.NoSemaphoreTokenID,
-			expectedCacheEntry: unavailable,
+			expectedCacheEntry: heldByOther,
 		},
 		{
 			name:               "success - no DB row, token 1 becomes unavailable",
@@ -1016,7 +1016,7 @@ func TestGrant_SyncHeldTokenLocked(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var rows []*persistence.SemaphoreOwnership
 			if tc.callerCached {
-				rows = []*persistence.SemaphoreOwnership{tokenRow(1, "caller"), ownerRow("caller", 1)}
+				rows = []*persistence.SemaphoreOwnership{tokenRow(1, "caller")}
 			}
 			mgr, deps := startTestManager(t, 1, rows)
 			if tc.callerCached {
@@ -1142,7 +1142,7 @@ func TestGrant_FreeToken(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			mgr, deps := startTestManager(t, 2, []*persistence.SemaphoreOwnership{tokenRow(2, "other-owner"), ownerRow("other-owner", 2)})
+			mgr, deps := startTestManager(t, 2, []*persistence.SemaphoreOwnership{tokenRow(2, "other-owner")})
 			// Old enough that a refused write reloads.
 			mgr.lastReload = deps.mockTimeSource.Now().Add(-minBucketReloadInterval)
 			if tc.justReloaded {
@@ -1158,14 +1158,14 @@ func TestGrant_FreeToken(t *testing.T) {
 			if tc.retryResp != nil {
 				deps.mockTokenManager.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Times(1).Return(
 					&persistence.ScanSemaphoreBucketResponse{Ownerships: []*persistence.SemaphoreOwnership{
-						tokenRow(1, "owner-a"), ownerRow("owner-a", 1), tokenRow(2, ""),
+						tokenRow(1, "owner-a"), tokenRow(2, ""),
 					}}, nil)
 				expectGrantToken(deps.mockTokenManager, 2, "caller").Return(tc.retryResp, nil)
 			}
 			if tc.expectFullReload {
 				deps.mockTokenManager.EXPECT().ScanSemaphoreBucket(gomock.Any(), gomock.Any()).Times(1).Return(
 					&persistence.ScanSemaphoreBucketResponse{Ownerships: []*persistence.SemaphoreOwnership{
-						tokenRow(1, "owner-a"), ownerRow("owner-a", 1), tokenRow(2, "other-owner"), ownerRow("other-owner", 2),
+						tokenRow(1, "owner-a"), tokenRow(2, "other-owner"),
 					}}, nil)
 			}
 
@@ -1195,7 +1195,7 @@ func TestRelease(t *testing.T) {
 	}{
 		{
 			name: "success - caller's token is cached, releases it without reading the owner row",
-			rows: []*persistence.SemaphoreOwnership{tokenRow(1, "caller"), ownerRow("caller", 1)},
+			rows: []*persistence.SemaphoreOwnership{tokenRow(1, "caller")},
 			setupMocks: func(deps *mockDeps) {
 				expectReleaseToken(deps.mockTokenManager, 1, "caller").Return(applied, nil)
 			},
@@ -1297,7 +1297,7 @@ func TestRelease_TryReleaseToken(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			mgr, deps := startTestManager(t, 1, []*persistence.SemaphoreOwnership{tokenRow(1, "caller"), ownerRow("caller", 1)})
+			mgr, deps := startTestManager(t, 1, []*persistence.SemaphoreOwnership{tokenRow(1, "caller")})
 			if tc.resp != nil || tc.writeErr != nil {
 				expectReleaseToken(deps.mockTokenManager, tc.tokenID, "caller").Return(tc.resp, tc.writeErr)
 			}
@@ -1368,7 +1368,7 @@ func TestGetTokenByOwner(t *testing.T) {
 	}{
 		{
 			name:            "success - caller's token is cached, returned without a read",
-			rows:            []*persistence.SemaphoreOwnership{tokenRow(1, "caller"), ownerRow("caller", 1)},
+			rows:            []*persistence.SemaphoreOwnership{tokenRow(1, "caller")},
 			expectedTokenID: 1,
 		},
 		{
