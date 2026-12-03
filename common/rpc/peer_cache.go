@@ -161,12 +161,14 @@ func (c *peerCache) releaseIdle() {
 		return
 	}
 
+	// Released outside the lock. If Acquire re-adds an address meanwhile, its new
+	// entry is a separate subscriber, so this release leaves the connection open.
 	for _, p := range idle {
 		if err := c.transport.ReleasePeer(p.entry.peer, p.entry); err != nil {
 			c.logger.Error("failed to release peer", tag.Error(err), tag.Address(p.addr))
 			continue
 		}
-		c.logger.Info("removed peer from direct peer chooser", tag.Address(p.addr), tag.Duration(p.idle))
+		c.logger.Info("removed peer from direct peer chooser", tag.Address(p.addr), tag.Dynamic("idle-duration", p.idle.Round(time.Second).String()))
 	}
 	c.scope.AddCounter(metrics.P2PPeerRemoved, int64(len(idle)))
 	c.scope.UpdateGauge(metrics.P2PPeersCount, float64(remaining))
