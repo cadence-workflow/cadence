@@ -378,7 +378,7 @@ func (wh *WorkflowHandler) PollForActivityTask(
 
 	err = wh.throttleRetry.Do(ctx, op)
 	if err != nil {
-		err = wh.cancelOutstandingPoll(ctx, err, domainID, persistence.TaskListTypeActivity, pollRequest.TaskList, pollerID)
+		err = ignoreCallerCancellation(ctx, err)
 		if err != nil {
 			// For all other errors log an error and return it back to client.
 			ctxTimeout := "not-set"
@@ -519,7 +519,7 @@ func (wh *WorkflowHandler) PollForDecisionTask(
 
 	err = wh.throttleRetry.Do(ctx, op)
 	if err != nil {
-		err = wh.cancelOutstandingPoll(ctx, err, domainID, persistence.TaskListTypeDecision, pollRequest.TaskList, pollerID)
+		err = ignoreCallerCancellation(ctx, err)
 		if err != nil {
 			// For all other errors log an error and return it back to client.
 			ctxTimeout := "not-set"
@@ -610,28 +610,12 @@ func (wh *WorkflowHandler) checkBadBinary(domainEntry *cache.DomainCacheEntry, b
 	return nil
 }
 
-func (wh *WorkflowHandler) cancelOutstandingPoll(ctx context.Context, err error, domainID string, taskListType int32,
-	taskList *types.TaskList, pollerID string) error {
-	// First check if this err is due to context cancellation.  This means client connection to frontend is closed.
-	if ctx.Err() == context.Canceled {
-		// Our rpc stack does not propagates context cancellation to the other service.  Lets make an explicit
-		// call to matching to notify this poller is gone to prevent any tasks being dispatched to zombie pollers.
-		err = wh.GetMatchingClient().CancelOutstandingPoll(context.Background(), &types.CancelOutstandingPollRequest{
-			DomainUUID:   domainID,
-			TaskListType: common.Int32Ptr(taskListType),
-			TaskList:     taskList,
-			PollerID:     pollerID,
-		})
-		// We can not do much if this call fails.  Just log the error and move on
-		if err != nil {
-			wh.GetLogger().Warn("Failed to cancel outstanding poller.",
-				tag.WorkflowTaskListName(taskList.GetName()), tag.Error(err))
-		}
-
-		// Clear error as we don't want to report context cancellation error to count against our SLA
+// ignoreCallerCancellation clears the error when the client connection to frontend is closed:
+// it must not count against our SLA. The matching client has already cancelled the poll in matching.
+func ignoreCallerCancellation(ctx context.Context, err error) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
 		return nil
 	}
-
 	return err
 }
 
