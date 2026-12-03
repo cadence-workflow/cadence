@@ -660,6 +660,20 @@ func TestSyncActivityRequestConversion(t *testing.T) {
 	}
 }
 
+func TestReplicateWorkflowPreparingEndedRequestConversion(t *testing.T) {
+	testCases := []*types.ReplicateWorkflowPreparingEndedRequest{
+		nil,
+		{},
+		&testdata.HistoryReplicateWorkflowPreparingEndedRequest,
+	}
+
+	for _, original := range testCases {
+		thriftObj := FromHistoryReplicateWorkflowPreparingEndedRequest(original)
+		roundTripObj := ToHistoryReplicateWorkflowPreparingEndedRequest(thriftObj)
+		assert.Equal(t, original, roundTripObj)
+	}
+}
+
 func TestSyncShardStatusRequestConversion(t *testing.T) {
 	testCases := []*types.SyncShardStatusRequest{
 		nil,

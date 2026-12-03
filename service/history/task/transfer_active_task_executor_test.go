@@ -2315,7 +2315,7 @@ func (s *transferActiveTaskExecutorSuite) testProcessAcquireSemaphore(
 ) {
 	workflowExecution, mutableState, decisionCompletionID, err := test.SetupWorkflowWithCompletedDecision(s.T(), s.mockShard, s.domainID)
 	s.NoError(err)
-	event, semaphoreInfo, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, testSemaphoreName, 30)
+	event, semaphoreInfo, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: testSemaphoreName, WaitTimeoutSeconds: common.Int32Ptr(30)})
 	s.NoError(err)
 
 	setupFn(mutableState, semaphoreInfo)

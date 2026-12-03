@@ -619,18 +619,17 @@ func (b *HistoryBuilder) AddUpsertWorkflowSearchAttributesEvent(
 }
 
 // AddSemaphoreAcquireInitiatedEvent adds SemaphoreAcquireInitiated event to history.
-// The caller passes the timeout the acquire will actually use, already worked out from the
-// decision or the server's default, so the event records a fixed number that replay can rely on.
+// The request's wait timeout must already have the server's default and max applied.
 func (b *HistoryBuilder) AddSemaphoreAcquireInitiatedEvent(
 	decisionTaskCompletedEventID int64,
-	semaphoreName string,
-	waitTimeoutSeconds int32,
+	request *types.AcquireSemaphoreDecisionAttributes,
 ) *types.HistoryEvent {
 	event := b.msBuilder.CreateNewHistoryEvent(types.EventTypeSemaphoreAcquireInitiated)
 	event.SemaphoreAcquireInitiatedEventAttributes = &types.SemaphoreAcquireInitiatedEventAttributes{
-		SemaphoreName:                semaphoreName,
-		WaitTimeoutSeconds:           common.Int32Ptr(waitTimeoutSeconds),
+		SemaphoreName:                request.SemaphoreName,
+		WaitTimeoutSeconds:           request.WaitTimeoutSeconds,
 		DecisionTaskCompletedEventID: decisionTaskCompletedEventID,
+		Control:                      request.Control,
 	}
 
 	return b.addEventToHistory(event)

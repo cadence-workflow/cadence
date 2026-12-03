@@ -4048,3 +4048,122 @@ func TestEnqueueAsyncWorkflowMessage(t *testing.T) {
 		})
 	}
 }
+
+func TestReplicateWorkflowPreparingEnded(t *testing.T) {
+	validRequest := &types.ReplicateWorkflowPreparingEndedRequest{
+		DomainID:   testDomainID,
+		WorkflowID: testWorkflowID,
+		RunID:      testValidUUID,
+	}
+	errEngine := errors.New("engine error")
+
+	tests := []struct {
+		name         string
+		request      *types.ReplicateWorkflowPreparingEndedRequest
+		shuttingDown bool
+		setup        func(limiter *quotas.MockLimiter, controller *shard.MockController, eng *engine.MockEngine)
+		wantErr      error
+	}{
+		{
+			name:         "Invalid: shutting down",
+			request:      validRequest,
+			shuttingDown: true,
+			setup:        func(*quotas.MockLimiter, *shard.MockController, *engine.MockEngine) {},
+			wantErr:      constants.ErrShuttingDown,
+		},
+		{
+			name:    "Invalid: empty domain ID",
+			request: &types.ReplicateWorkflowPreparingEndedRequest{},
+			setup:   func(*quotas.MockLimiter, *shard.MockController, *engine.MockEngine) {},
+			wantErr: constants.ErrDomainNotSet,
+		},
+		{
+			name:    "Invalid: domain ID is not a UUID",
+			request: &types.ReplicateWorkflowPreparingEndedRequest{DomainID: "not-a-uuid"},
+			setup:   func(*quotas.MockLimiter, *shard.MockController, *engine.MockEngine) {},
+			wantErr: constants.ErrDomainNotSet,
+		},
+		{
+			name:    "Invalid: rate limit exceeded",
+			request: validRequest,
+			setup: func(limiter *quotas.MockLimiter, _ *shard.MockController, _ *engine.MockEngine) {
+				limiter.EXPECT().Allow().Return(false)
+			},
+			wantErr: constants.ErrHistoryHostThrottle,
+		},
+		{
+			name: "Invalid: empty workflow ID",
+			request: &types.ReplicateWorkflowPreparingEndedRequest{
+				DomainID: testDomainID,
+			},
+			setup: func(limiter *quotas.MockLimiter, _ *shard.MockController, _ *engine.MockEngine) {
+				limiter.EXPECT().Allow().Return(true)
+			},
+			wantErr: constants.ErrWorkflowIDNotSet,
+		},
+		{
+			name: "Invalid: run ID is not a UUID",
+			request: &types.ReplicateWorkflowPreparingEndedRequest{
+				DomainID:   testDomainID,
+				WorkflowID: testWorkflowID,
+				RunID:      "not-a-uuid",
+			},
+			setup: func(limiter *quotas.MockLimiter, _ *shard.MockController, _ *engine.MockEngine) {
+				limiter.EXPECT().Allow().Return(true)
+			},
+			wantErr: constants.ErrRunIDNotValid,
+		},
+		{
+			name:    "Invalid: engine lookup error is returned",
+			request: validRequest,
+			setup: func(limiter *quotas.MockLimiter, controller *shard.MockController, _ *engine.MockEngine) {
+				limiter.EXPECT().Allow().Return(true)
+				controller.EXPECT().GetEngine(testWorkflowID).Return(nil, errEngine)
+			},
+			wantErr: errEngine,
+		},
+		{
+			name:    "Invalid: engine error is returned",
+			request: validRequest,
+			setup: func(limiter *quotas.MockLimiter, controller *shard.MockController, eng *engine.MockEngine) {
+				limiter.EXPECT().Allow().Return(true)
+				controller.EXPECT().GetEngine(testWorkflowID).Return(eng, nil)
+				eng.EXPECT().ReplicateWorkflowPreparingEnded(gomock.Any(), validRequest).Return(errEngine)
+			},
+			wantErr: errEngine,
+		},
+		{
+			name:    "Valid: engine applies the request",
+			request: validRequest,
+			setup: func(limiter *quotas.MockLimiter, controller *shard.MockController, eng *engine.MockEngine) {
+				limiter.EXPECT().Allow().Return(true)
+				controller.EXPECT().GetEngine(testWorkflowID).Return(eng, nil)
+				eng.EXPECT().ReplicateWorkflowPreparingEnded(gomock.Any(), validRequest).Return(nil)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			res := resource.NewMockResource(ctrl)
+			res.EXPECT().GetMetricsClient().Return(metrics.NewNoopMetricsClient()).AnyTimes()
+			res.EXPECT().GetLogger().Return(testlogger.New(t)).AnyTimes()
+			limiter := quotas.NewMockLimiter(ctrl)
+			controller := shard.NewMockController(ctrl)
+			eng := engine.NewMockEngine(ctrl)
+			tc.setup(limiter, controller, eng)
+			h := &handlerImpl{
+				Resource:    res,
+				controller:  controller,
+				rateLimiter: limiter,
+			}
+			if tc.shuttingDown {
+				h.prepareToShutDown()
+			}
+
+			err := h.ReplicateWorkflowPreparingEnded(context.Background(), tc.request)
+			assert.Equal(t, tc.wantErr, err)
+		})
+	}
+}

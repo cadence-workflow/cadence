@@ -132,6 +132,11 @@ func TestSyncActivityTaskAttributes(t *testing.T) {
 		assert.Equal(t, item, ToSyncActivityTaskAttributes(FromSyncActivityTaskAttributes(item)))
 	}
 }
+func TestWorkflowPreparingEndedTaskAttributes(t *testing.T) {
+	for _, item := range []*types.WorkflowPreparingEndedTaskAttributes{nil, {}, &testdata.WorkflowPreparingEndedTaskAttributes} {
+		assert.Equal(t, item, ToWorkflowPreparingEndedTaskAttributes(FromWorkflowPreparingEndedTaskAttributes(item)))
+	}
+}
 func TestSyncShardStatus(t *testing.T) {
 	for _, item := range []*types.SyncShardStatus{nil, {}, &testdata.SyncShardStatus} {
 		assert.Equal(t, item, ToSyncShardStatus(FromSyncShardStatus(item)))
@@ -172,6 +177,7 @@ func TestReplicationTask(t *testing.T) {
 		&testdata.ReplicationTask_SyncActivity,
 		&testdata.ReplicationTask_SyncShard,
 		&testdata.ReplicationTask_SemaphoreMetadata,
+		&testdata.ReplicationTask_WorkflowPreparingEnded,
 	} {
 		assert.Equal(t, item, ToReplicationTask(FromReplicationTask(item)))
 	}
@@ -718,11 +724,16 @@ func TestReplicationTaskFuzz(t *testing.T) {
 			testutils.ReplicationTaskTypeFuzzer,
 		),
 		testutils.WithExcludedFields(
-			"DomainTaskAttributes",          // Tested in TestDomainTaskAttributesFuzz
-			"SyncShardStatusTaskAttributes", // Tested in TestSyncShardStatusTaskAttributesFuzz
-			"SyncActivityTaskAttributes",    // Tested in TestSyncActivityTaskAttributesFuzz
-			"HistoryTaskV2Attributes",       // Tested in TestHistoryTaskV2AttributesFuzz
-			"FailoverMarkerAttributes",      // Tested in TestFailoverMarkerAttributesFuzz
+			"DomainTaskAttributes",                 // Tested in TestDomainTaskAttributesFuzz
+			"SyncShardStatusTaskAttributes",        // Tested in TestSyncShardStatusTaskAttributesFuzz
+			"SyncActivityTaskAttributes",           // Tested in TestSyncActivityTaskAttributesFuzz
+			"HistoryTaskV2Attributes",              // Tested in TestHistoryTaskV2AttributesFuzz
+			"FailoverMarkerAttributes",             // Tested in TestFailoverMarkerAttributesFuzz
+			"WorkflowPreparingEndedTaskAttributes", // Tested in TestWorkflowPreparingEndedTaskAttributesFuzz
 		),
 	)
+}
+
+func TestWorkflowPreparingEndedTaskAttributesFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromWorkflowPreparingEndedTaskAttributes, ToWorkflowPreparingEndedTaskAttributes)
 }

@@ -70,7 +70,7 @@ func DomainOperationFuzzer(e *types.DomainOperation, c fuzz.Continue) {
 }
 
 func ReplicationTaskTypeFuzzer(e *types.ReplicationTaskType, c fuzz.Continue) {
-	*e = types.ReplicationTaskType(c.Intn(7)) // 0-6: Domain, History, SyncShardStatus, SyncActivity, HistoryMetadata, HistoryV2, FailoverMarker
+	*e = types.ReplicationTaskType(c.Intn(9)) // 0-8: Domain, History, SyncShardStatus, SyncActivity, HistoryMetadata, HistoryV2, FailoverMarker, SemaphoreMetadata, WorkflowPreparingEnded
 }
 
 func WorkflowStateFuzzer(e *int32, c fuzz.Continue) {

@@ -535,6 +535,10 @@ func TestReplicationTask(t *testing.T) {
 			input: &testdata.ReplicationTask_SemaphoreMetadata,
 		},
 		{
+			desc:  "workflow preparing ended task",
+			input: &testdata.ReplicationTask_WorkflowPreparingEnded,
+		},
+		{
 			desc:  "empty input test",
 			input: &types.ReplicationTask{},
 		},
@@ -651,6 +655,33 @@ func TestSyncActivityTaskAttributes(t *testing.T) {
 		t.Run(tc.desc, func(t *testing.T) {
 			thriftObj := FromSyncActivityTaskAttributes(tc.input)
 			roundTripObj := ToSyncActivityTaskAttributes(thriftObj)
+			assert.Equal(t, tc.input, roundTripObj)
+		})
+	}
+}
+
+func TestWorkflowPreparingEndedTaskAttributes(t *testing.T) {
+	testCases := []struct {
+		desc  string
+		input *types.WorkflowPreparingEndedTaskAttributes
+	}{
+		{
+			desc:  "non-nil input test",
+			input: &testdata.WorkflowPreparingEndedTaskAttributes,
+		},
+		{
+			desc:  "empty input test",
+			input: &types.WorkflowPreparingEndedTaskAttributes{},
+		},
+		{
+			desc:  "nil input test",
+			input: nil,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			thriftObj := FromWorkflowPreparingEndedTaskAttributes(tc.input)
+			roundTripObj := ToWorkflowPreparingEndedTaskAttributes(thriftObj)
 			assert.Equal(t, tc.input, roundTripObj)
 		})
 	}

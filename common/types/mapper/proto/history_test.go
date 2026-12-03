@@ -331,6 +331,11 @@ func TestHistorySyncActivityRequest(t *testing.T) {
 		assert.Equal(t, item, ToHistorySyncActivityRequest(FromHistorySyncActivityRequest(item)))
 	}
 }
+func TestHistoryReplicateWorkflowPreparingEndedRequest(t *testing.T) {
+	for _, item := range []*types.ReplicateWorkflowPreparingEndedRequest{nil, {}, &testdata.HistoryReplicateWorkflowPreparingEndedRequest} {
+		assert.Equal(t, item, ToHistoryReplicateWorkflowPreparingEndedRequest(FromHistoryReplicateWorkflowPreparingEndedRequest(item)))
+	}
+}
 func TestHistorySyncShardStatusRequest(t *testing.T) {
 	for _, item := range []*types.SyncShardStatusRequest{nil, {}, &testdata.HistorySyncShardStatusRequest} {
 		assert.Equal(t, item, ToHistorySyncShardStatusRequest(FromHistorySyncShardStatusRequest(item)))
@@ -711,6 +716,10 @@ func TestHistorySyncActivityRequestFuzz(t *testing.T) {
 	testutils.RunMapperFuzzTest(t, FromHistorySyncActivityRequest, ToHistorySyncActivityRequest,
 		testutils.WithCustomFuncs(SyncActivityRequestFuzzer),
 	)
+}
+
+func TestHistoryReplicateWorkflowPreparingEndedRequestFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromHistoryReplicateWorkflowPreparingEndedRequest, ToHistoryReplicateWorkflowPreparingEndedRequest)
 }
 
 func TestHistoryMergeDLQMessagesRequestFuzz(t *testing.T) {

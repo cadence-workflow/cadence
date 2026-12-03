@@ -8464,6 +8464,7 @@ type AcquireSemaphoreDecisionAttributes struct {
 	// WaitTimeoutSeconds is how long this acquire may wait for a token before History records
 	// SemaphoreAcquireFailed. When unset or zero, the server's default applies.
 	WaitTimeoutSeconds *int32 `json:"waitTimeoutSeconds,omitempty"`
+	Control            []byte `json:"control,omitempty"`
 }
 
 // GetSemaphoreName is an internal getter
@@ -8503,6 +8504,7 @@ type SemaphoreAcquireInitiatedEventAttributes struct {
 	// if the default or max changes later.
 	WaitTimeoutSeconds           *int32 `json:"waitTimeoutSeconds,omitempty"`
 	DecisionTaskCompletedEventID int64  `json:"decisionTaskCompletedEventId,omitempty"`
+	Control                      []byte `json:"control,omitempty"`
 }
 
 // GetSemaphoreName is an internal getter
