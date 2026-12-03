@@ -173,7 +173,10 @@ func (c *clientImpl) PollForActivityTask(
 	resp, err := c.client.PollForActivityTask(ctx, request, append(opts, yarpc.WithShardKey(peer))...)
 	request.PollRequest.TaskList = originalTaskList
 	if err != nil {
-		c.cancelPollIfCallerIsGone(ctx, cancelRequest)
+		if isCallerGone(ctx) {
+			c.cancelPoll(cancelRequest)
+			return &types.MatchingPollForActivityTaskResponse{}, nil
+		}
 		return nil, cadence_errors.NewPeerHostnameError(err, peer)
 	}
 
@@ -222,7 +225,10 @@ func (c *clientImpl) PollForDecisionTask(
 	resp, err := c.client.PollForDecisionTask(ctx, request, append(opts, yarpc.WithShardKey(peer))...)
 	request.PollRequest.TaskList = originalTaskList
 	if err != nil {
-		c.cancelPollIfCallerIsGone(ctx, cancelRequest)
+		if isCallerGone(ctx) {
+			c.cancelPoll(cancelRequest)
+			return &types.MatchingPollForDecisionTaskResponse{}, nil
+		}
 		return nil, cadence_errors.NewPeerHostnameError(err, peer)
 	}
 	c.provider.UpdatePartitionConfig(
@@ -240,13 +246,15 @@ func (c *clientImpl) PollForDecisionTask(
 	return resp, nil
 }
 
-// cancelPollIfCallerIsGone tells matching that the poller is gone when the caller cancelled the poll.
-// Our rpc stack does not propagate context cancellation to matching, so without it matching could dispatch
-// a task to a poller which no longer exists.
-func (c *clientImpl) cancelPollIfCallerIsGone(ctx context.Context, cancelRequest *types.CancelOutstandingPollRequest) {
-	if !errors.Is(ctx.Err(), context.Canceled) {
-		return
-	}
+// isCallerGone tells whether the caller cancelled the poll, e.g. the worker closed its connection to frontend.
+// The caller doesn't wait for the result, so the poll ends with an empty response rather than an error.
+func isCallerGone(ctx context.Context) bool {
+	return errors.Is(ctx.Err(), context.Canceled)
+}
+
+// cancelPoll tells matching that the poller is gone. Our rpc stack does not always propagate context
+// cancellation to matching, so without it matching could dispatch a task to a poller which no longer exists.
+func (c *clientImpl) cancelPoll(cancelRequest *types.CancelOutstandingPollRequest) {
 	cancelCtx, cancel := context.WithTimeout(context.Background(), cancelOutstandingPollTimeout)
 	defer cancel()
 	if err := c.CancelOutstandingPoll(cancelCtx, cancelRequest); err != nil {

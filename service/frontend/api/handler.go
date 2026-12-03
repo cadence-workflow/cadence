@@ -378,24 +378,18 @@ func (wh *WorkflowHandler) PollForActivityTask(
 
 	err = wh.throttleRetry.Do(ctx, op)
 	if err != nil {
-		err = ignoreCallerCancellation(ctx, err)
-		if err != nil {
-			// For all other errors log an error and return it back to client.
-			ctxTimeout := "not-set"
-			ctxDeadline, ok := ctx.Deadline()
-			if ok {
-				ctxTimeout = ctxDeadline.Sub(callTime).String()
-			}
-			peerHostname, origErr := cadenceerrors.ExtractPeerHostname(err)
-			wh.GetLogger().Error("PollForActivityTask failed.",
-				tag.WorkflowTaskListName(pollRequest.GetTaskList().GetName()),
-				tag.Value(ctxTimeout),
-				tag.Error(origErr),
-				tag.PeerHostname(peerHostname))
-			return nil, err
+		ctxTimeout := "not-set"
+		ctxDeadline, ok := ctx.Deadline()
+		if ok {
+			ctxTimeout = ctxDeadline.Sub(callTime).String()
 		}
-		// Must be cancellation error.  Doesn't matter what we return here.  Client already went away.
-		return nil, nil
+		peerHostname, origErr := cadenceerrors.ExtractPeerHostname(err)
+		wh.GetLogger().Error("PollForActivityTask failed.",
+			tag.WorkflowTaskListName(pollRequest.GetTaskList().GetName()),
+			tag.Value(ctxTimeout),
+			tag.Error(origErr),
+			tag.PeerHostname(peerHostname))
+		return nil, err
 	}
 
 	return &types.PollForActivityTaskResponse{
@@ -519,25 +513,18 @@ func (wh *WorkflowHandler) PollForDecisionTask(
 
 	err = wh.throttleRetry.Do(ctx, op)
 	if err != nil {
-		err = ignoreCallerCancellation(ctx, err)
-		if err != nil {
-			// For all other errors log an error and return it back to client.
-			ctxTimeout := "not-set"
-			ctxDeadline, ok := ctx.Deadline()
-			if ok {
-				ctxTimeout = ctxDeadline.Sub(callTime).String()
-			}
-			peerHostname, origErr := cadenceerrors.ExtractPeerHostname(err)
-			wh.GetLogger().Error("PollForDecisionTask failed.",
-				tag.WorkflowTaskListName(pollRequest.GetTaskList().GetName()),
-				tag.Value(ctxTimeout),
-				tag.Error(origErr),
-				tag.PeerHostname(peerHostname))
-			return nil, err
+		ctxTimeout := "not-set"
+		ctxDeadline, ok := ctx.Deadline()
+		if ok {
+			ctxTimeout = ctxDeadline.Sub(callTime).String()
 		}
-
-		// Must be cancellation error.  Doesn't matter what we return here.  Client already went away.
-		return nil, nil
+		peerHostname, origErr := cadenceerrors.ExtractPeerHostname(err)
+		wh.GetLogger().Error("PollForDecisionTask failed.",
+			tag.WorkflowTaskListName(pollRequest.GetTaskList().GetName()),
+			tag.Value(ctxTimeout),
+			tag.Error(origErr),
+			tag.PeerHostname(peerHostname))
+		return nil, err
 	}
 
 	tags = append(tags, []tag.Tag{tag.WorkflowID(
@@ -608,15 +595,6 @@ func (wh *WorkflowHandler) checkBadBinary(domainEntry *cache.DomainCacheEntry, b
 		}
 	}
 	return nil
-}
-
-// ignoreCallerCancellation clears the error when the client connection to frontend is closed:
-// it must not count against our SLA. The matching client has already cancelled the poll in matching.
-func ignoreCallerCancellation(ctx context.Context, err error) error {
-	if errors.Is(ctx.Err(), context.Canceled) {
-		return nil
-	}
-	return err
 }
 
 // RecordActivityTaskHeartbeat - Record Activity Task Heart beat.

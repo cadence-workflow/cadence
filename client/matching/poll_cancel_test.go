@@ -106,7 +106,7 @@ func TestPollIsCancelledInMatchingWhenCallerIsGone(t *testing.T) {
 
 			_, err := p.poll(ctx, newTestClient(ctrl, rawClient, matching.NewNoopPollTracker()))
 
-			assert.ErrorIs(t, err, context.Canceled)
+			assert.NoError(t, err, "the caller is gone, so the poll ends with an empty response")
 		})
 	}
 }
