@@ -31,6 +31,7 @@ import (
 	"github.com/uber/cadence/common/backoff"
 	"github.com/uber/cadence/common/cache"
 	"github.com/uber/cadence/common/constants"
+	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
 	"github.com/uber/cadence/common/elasticsearch/validator"
 	"github.com/uber/cadence/common/log"
 	"github.com/uber/cadence/common/log/tag"
@@ -682,6 +683,24 @@ func (v *attrValidator) validateAcquireSemaphoreAttributes(
 			Message: fmt.Sprintf("Invalid WaitTimeoutSeconds: %v", attributes.GetWaitTimeoutSeconds()),
 		}
 	}
+
+	// Use the domain default if the wait timeout is not set, capped at the domain max. Config values
+	// under one second would time out every acquire at once, so the built-in values are used instead.
+	timeout := time.Duration(attributes.GetWaitTimeoutSeconds()) * time.Second
+	if timeout == 0 {
+		timeout = v.config.SemaphoreAcquireDefaultWaitTimeout(domain)
+		if timeout < time.Second {
+			timeout = dynamicproperties.SemaphoreAcquireDefaultWaitTimeout.DefaultDuration()
+		}
+	}
+	maxTimeout := v.config.SemaphoreAcquireMaxWaitTimeout(domain)
+	if maxTimeout < time.Second {
+		maxTimeout = dynamicproperties.SemaphoreAcquireMaxWaitTimeout.DefaultDuration()
+	}
+	if timeout > maxTimeout {
+		timeout = maxTimeout
+	}
+	attributes.WaitTimeoutSeconds = common.Int32Ptr(int32(timeout.Seconds()))
 	return nil
 }
 

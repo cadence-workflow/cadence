@@ -1319,7 +1319,7 @@ func (s *timerActiveTaskExecutorSuite) TestSemaphoreAcquireTimeout_Fire() {
 	workflowExecution, mutableState, decisionCompletionID, err := test.SetupWorkflowWithCompletedDecision(s.T(), s.mockShard, s.domainID)
 	s.NoError(err)
 
-	event, _, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, "my-semaphore", 30)
+	event, _, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)})
 	s.NoError(err)
 
 	timerTask := s.newTimerTaskFromInfo(&persistence.SemaphoreAcquireTimeoutTask{
@@ -1357,7 +1357,7 @@ func (s *timerActiveTaskExecutorSuite) TestSemaphoreAcquireTimeout_Noop() {
 	workflowExecution, mutableState, decisionCompletionID, err := test.SetupWorkflowWithCompletedDecision(s.T(), s.mockShard, s.domainID)
 	s.NoError(err)
 
-	initiatedEvent, _, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, "my-semaphore", 30)
+	initiatedEvent, _, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)})
 	s.NoError(err)
 
 	timerTask := s.newTimerTaskFromInfo(&persistence.SemaphoreAcquireTimeoutTask{
@@ -1391,7 +1391,7 @@ func (s *timerActiveTaskExecutorSuite) TestSemaphoreAcquireTimeout_TokenLost() {
 	workflowExecution, mutableState, decisionCompletionID, err := test.SetupWorkflowWithCompletedDecision(s.T(), s.mockShard, s.domainID)
 	s.NoError(err)
 
-	initiatedEvent, _, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, "my-semaphore", 30)
+	initiatedEvent, _, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)})
 	s.NoError(err)
 
 	timerTask := s.newTimerTaskFromInfo(&persistence.SemaphoreAcquireTimeoutTask{
@@ -1410,7 +1410,7 @@ func (s *timerActiveTaskExecutorSuite) TestSemaphoreAcquireTimeout_TokenLost() {
 
 	_, err = mutableState.AddSemaphoreAcquiredEvent(initiatedEvent.ID, 3)
 	s.NoError(err)
-	event, err := mutableState.AddSemaphoreTokenLostEvent(initiatedEvent.ID)
+	event, err := mutableState.AddSemaphoreTokenLostEvent(initiatedEvent.ID, types.SemaphoreTokenLostCauseNotHeld)
 	s.NoError(err)
 	mutableState.FlushBufferedEvents()
 

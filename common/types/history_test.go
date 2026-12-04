@@ -1403,6 +1403,25 @@ func TestSyncActivityRequest_GetVersionHistory(t *testing.T) {
 	assert.Nil(t, res)
 }
 
+func TestReplicateWorkflowPreparingEndedRequest_Getters(t *testing.T) {
+	testStruct := &ReplicateWorkflowPreparingEndedRequest{
+		DomainID:       domainUUID,
+		WorkflowID:     "workflow-id",
+		RunID:          "run-id",
+		VersionHistory: versionHistory,
+	}
+	assert.Equal(t, domainUUID, testStruct.GetDomainID())
+	assert.Equal(t, "workflow-id", testStruct.GetWorkflowID())
+	assert.Equal(t, "run-id", testStruct.GetRunID())
+	assert.Equal(t, versionHistory, testStruct.GetVersionHistory())
+
+	var nilStruct *ReplicateWorkflowPreparingEndedRequest
+	assert.Equal(t, "", nilStruct.GetDomainID())
+	assert.Equal(t, "", nilStruct.GetWorkflowID())
+	assert.Equal(t, "", nilStruct.GetRunID())
+	assert.Nil(t, nilStruct.GetVersionHistory())
+}
+
 func TestSyncShardStatusRequest_GetSourceCluster(t *testing.T) {
 	testStruct := SyncShardStatusRequest{
 		SourceCluster: sourceCluster,

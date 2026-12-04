@@ -55,9 +55,9 @@ type skippedRows struct {
 	outOfRange int
 }
 
-// newBucketCache builds the cache from a bucket scan. A token is held if an owner row names it,
-// unavailable if only its token row has a holder, and free otherwise. Unreadable and out-of-range
-// rows are skipped and counted.
+// newBucketCache builds the cache from the bucket's token rows. A row with a holder marks the token
+// held by that holder, a row without one leaves it free. Unreadable and out-of-range rows are
+// skipped and counted.
 func newBucketCache(tokenRange commonsemaphore.TokenRange, rows []*persistence.SemaphoreOwnership) (*bucketCache, skippedRows) {
 	c := &bucketCache{
 		tokenRange: tokenRange,
@@ -68,47 +68,20 @@ func newBucketCache(tokenRange commonsemaphore.TokenRange, rows []*persistence.S
 	}
 
 	var skipped skippedRows
-	var heldTokenRows []int
-	var ownerRows []*persistence.SemaphoreOwnership
 	for _, row := range rows {
-		if row == nil {
-			// The nosql store never returns one, but the interface does not promise it,
-			// and one nil row would panic the whole host.
+		if row == nil || row.RowType != persistence.SemaphoreRowTypeToken {
+			// The nosql store returns only token rows and never a nil one, but the interface does
+			// not promise it, and one nil row would panic the whole host.
 			skipped.unreadable++
 			continue
 		}
-		switch row.RowType {
-		case persistence.SemaphoreRowTypeToken:
-			if !tokenRange.Contains(row.TokenID) {
-				skipped.outOfRange++
-				continue
-			}
-			// This token has an owner.
-			if row.Holder != "" {
-				heldTokenRows = append(heldTokenRows, row.TokenID)
-			}
-		case persistence.SemaphoreRowTypeOwner:
-			if row.OwnerID == "" {
-				skipped.unreadable++
-				continue
-			}
-			if !tokenRange.Contains(row.HeldToken) {
-				skipped.outOfRange++
-				continue
-			}
-			ownerRows = append(ownerRows, row)
-		default:
-			skipped.unreadable++
+		if !tokenRange.Contains(row.TokenID) {
+			skipped.outOfRange++
+			continue
 		}
-	}
-	// The scan is paged, so a grant or release landing mid-scan can leave a token row and owner row
-	// out of step. Owner rows decide, since the database keeps at most one per owner, so they are
-	// applied last.
-	for _, tokenID := range heldTokenRows {
-		c.markTokenUnavailable(tokenID)
-	}
-	for _, row := range ownerRows {
-		c.markTokenHeld(row.HeldToken, row.OwnerID)
+		if row.Holder != "" {
+			c.markTokenHeld(row.TokenID, row.Holder)
+		}
 	}
 	return c, skipped
 }

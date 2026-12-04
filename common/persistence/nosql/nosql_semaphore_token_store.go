@@ -140,7 +140,7 @@ func (m *nosqlSemaphoreTokenStore) GetSemaphoreOwnershipByOwner(
 	return toSemaphoreOwnership(row), nil
 }
 
-// ScanSemaphoreBucket scans a bucket partition (both row types), paginated.
+// ScanSemaphoreBucket scans a bucket's token rows, paginated.
 func (m *nosqlSemaphoreTokenStore) ScanSemaphoreBucket(
 	ctx context.Context,
 	request *persistence.ScanSemaphoreBucketRequest,
@@ -153,7 +153,7 @@ func (m *nosqlSemaphoreTokenStore) ScanSemaphoreBucket(
 		NextPageToken: request.NextPageToken,
 	}
 
-	rows, nextPageToken, err := m.db.SelectSemaphoreOwnershipsByBucket(ctx, filter)
+	rows, nextPageToken, err := m.db.SelectSemaphoreTokenRowsByBucket(ctx, filter)
 	if err != nil {
 		return nil, convertCommonErrors(m.db, "ScanSemaphoreBucket", err)
 	}

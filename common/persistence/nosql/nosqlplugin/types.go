@@ -331,8 +331,8 @@ type (
 		HeldToken int
 	}
 
-	// SemaphoreOwnershipFilter contains the filter criteria for scanning a bucket
-	// partition (both row types), paginated.
+	// SemaphoreOwnershipFilter contains the filter criteria for scanning a bucket's token rows,
+	// paginated.
 	SemaphoreOwnershipFilter struct {
 		DomainID      string
 		SemaphoreName string

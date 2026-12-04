@@ -779,8 +779,6 @@ func TestHandleDecisionAcquireSemaphore(t *testing.T) {
 	tests := []struct {
 		name               string
 		disabled           bool
-		defaultWaitTimeout time.Duration
-		maxWaitTimeout     time.Duration
 		nameMaxLength      int
 		attr               *types.AcquireSemaphoreDecisionAttributes
 		expectMockCalls    func(ms *execution.MockMutableState)
@@ -827,58 +825,21 @@ func TestHandleDecisionAcquireSemaphore(t *testing.T) {
 			wantStopProcessing: true,
 		},
 		{
-			name: "wait timeout set on the decision: the acquire uses it",
-			attr: &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)},
+			name: "valid decision: the acquire is recorded with the checked attributes",
+			attr: &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", Control: []byte("acquire-id")},
 			expectMockCalls: func(ms *execution.MockMutableState) {
-				ms.EXPECT().AddSemaphoreAcquireInitiatedEvent(testTaskCompletedID, "my-semaphore", int32(30))
-			},
-		},
-		{
-			name:               "wait timeout not set: the acquire uses the domain default",
-			defaultWaitTimeout: 2 * time.Minute,
-			attr:               &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore"},
-			expectMockCalls: func(ms *execution.MockMutableState) {
-				ms.EXPECT().AddSemaphoreAcquireInitiatedEvent(testTaskCompletedID, "my-semaphore", int32(120))
-			},
-		},
-		{
-			name:           "wait timeout above the domain max: the acquire uses the domain max",
-			maxWaitTimeout: time.Hour,
-			attr:           &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(7200)},
-			expectMockCalls: func(ms *execution.MockMutableState) {
-				ms.EXPECT().AddSemaphoreAcquireInitiatedEvent(testTaskCompletedID, "my-semaphore", int32(3600))
-			},
-		},
-		{
-			name:               "wait timeout not set and the domain default is above the domain max: the acquire uses the domain max",
-			defaultWaitTimeout: 2 * time.Hour,
-			maxWaitTimeout:     time.Hour,
-			attr:               &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore"},
-			expectMockCalls: func(ms *execution.MockMutableState) {
-				ms.EXPECT().AddSemaphoreAcquireInitiatedEvent(testTaskCompletedID, "my-semaphore", int32(3600))
-			},
-		},
-		{
-			name:           "domain max under one second: the built-in max is used",
-			maxWaitTimeout: 500 * time.Millisecond,
-			attr:           &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)},
-			expectMockCalls: func(ms *execution.MockMutableState) {
-				ms.EXPECT().AddSemaphoreAcquireInitiatedEvent(testTaskCompletedID, "my-semaphore", int32(30))
-			},
-		},
-		{
-			name:               "domain default under one second: the built-in default is used",
-			defaultWaitTimeout: 500 * time.Millisecond,
-			attr:               &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore"},
-			expectMockCalls: func(ms *execution.MockMutableState) {
-				ms.EXPECT().AddSemaphoreAcquireInitiatedEvent(testTaskCompletedID, "my-semaphore", int32(300))
+				ms.EXPECT().AddSemaphoreAcquireInitiatedEvent(testTaskCompletedID, &types.AcquireSemaphoreDecisionAttributes{
+					SemaphoreName:      "my-semaphore",
+					WaitTimeoutSeconds: common.Int32Ptr(300),
+					Control:            []byte("acquire-id"),
+				})
 			},
 		},
 		{
 			name: "recording the acquire fails: the error is returned",
 			attr: &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)},
 			expectMockCalls: func(ms *execution.MockMutableState) {
-				ms.EXPECT().AddSemaphoreAcquireInitiatedEvent(testTaskCompletedID, "my-semaphore", int32(30)).
+				ms.EXPECT().AddSemaphoreAcquireInitiatedEvent(testTaskCompletedID, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)}).
 					Return(nil, nil, execution.ErrWorkflowFinished)
 			},
 			wantErr: execution.ErrWorkflowFinished,
@@ -887,7 +848,7 @@ func TestHandleDecisionAcquireSemaphore(t *testing.T) {
 			name: "run already holds or is waiting for a semaphore: the decision fails",
 			attr: &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)},
 			expectMockCalls: func(ms *execution.MockMutableState) {
-				ms.EXPECT().AddSemaphoreAcquireInitiatedEvent(testTaskCompletedID, "my-semaphore", int32(30)).
+				ms.EXPECT().AddSemaphoreAcquireInitiatedEvent(testTaskCompletedID, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)}).
 					Return(nil, nil, &types.BadRequestError{Message: "invalid history builder state for action"})
 			},
 			wantFailCause:      types.DecisionTaskFailedCauseBadAcquireSemaphoreAttributes.Ptr(),
@@ -898,7 +859,7 @@ func TestHandleDecisionAcquireSemaphore(t *testing.T) {
 			name: "recording the acquire fails with another internal error: the error is returned",
 			attr: &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)},
 			expectMockCalls: func(ms *execution.MockMutableState) {
-				ms.EXPECT().AddSemaphoreAcquireInitiatedEvent(testTaskCompletedID, "my-semaphore", int32(30)).
+				ms.EXPECT().AddSemaphoreAcquireInitiatedEvent(testTaskCompletedID, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)}).
 					Return(nil, nil, &types.InternalServiceError{Message: "write failed"})
 			},
 			wantErr: &types.InternalServiceError{Message: "write failed"},
@@ -909,12 +870,6 @@ func TestHandleDecisionAcquireSemaphore(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			taskHandler := newTaskHandlerForTest(t)
 			taskHandler.config.EnableDistributedSemaphore = func(string) bool { return !tc.disabled }
-			if tc.defaultWaitTimeout != 0 {
-				taskHandler.config.SemaphoreAcquireDefaultWaitTimeout = func(string) time.Duration { return tc.defaultWaitTimeout }
-			}
-			if tc.maxWaitTimeout != 0 {
-				taskHandler.config.SemaphoreAcquireMaxWaitTimeout = func(string) time.Duration { return tc.maxWaitTimeout }
-			}
 			if tc.nameMaxLength != 0 {
 				taskHandler.config.SemaphoreNameMaxLength = func(string) int { return tc.nameMaxLength }
 			}

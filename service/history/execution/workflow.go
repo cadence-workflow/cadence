@@ -153,6 +153,14 @@ func (r *workflowImpl) Revive() error {
 	}
 
 	// workflow is in zombie state, need to set the state correctly accordingly
+	// a zombie import in progress has a partial history, so it is an import in progress again
+	executionInfo := r.mutableState.GetExecutionInfo()
+	if executionInfo.ImportInProgress {
+		return r.mutableState.UpdateWorkflowStateCloseStatus(
+			persistence.WorkflowStatePreparing,
+			executionInfo.CloseStatus,
+		)
+	}
 	state = persistence.WorkflowStateCreated
 	if r.mutableState.HasProcessedOrPendingDecision() {
 		state = persistence.WorkflowStateRunning
@@ -173,6 +181,8 @@ func (r *workflowImpl) SuppressBy(
 	//  then use active logic to terminate this workflow
 	// if the workflow to be suppressed has last write version being remote active
 	//  then turn this workflow into a zombie
+	// if the workflow to be suppressed is an import in progress
+	//  then turn this workflow into a zombie, on the local active cluster too
 
 	currentVectorClock, err := r.GetVectorClock()
 	if err != nil {
@@ -190,6 +200,11 @@ func (r *workflowImpl) SuppressBy(
 		return TransactionPolicyActive, &types.InternalServiceError{
 			Message: "nDCWorkflow cannot suppress workflow by older workflow",
 		}
+	}
+
+	// if workflow is an import in progress, turn it into a zombie without a terminate event
+	if r.mutableState.GetExecutionInfo().State == persistence.WorkflowStatePreparing {
+		return TransactionPolicyPassive, r.zombiefyWorkflow()
 	}
 
 	// if workflow is in zombie or finished state, keep as is
@@ -297,9 +312,12 @@ func (r *workflowImpl) terminateWorkflow(
 
 func (r *workflowImpl) zombiefyWorkflow() error {
 
-	return r.mutableState.GetExecutionInfo().UpdateWorkflowStateCloseStatus(
+	// only a running workflow or a current import in progress turns into a zombie. A running
+	// workflow has close status None, and an import in progress keeps its close status
+	executionInfo := r.mutableState.GetExecutionInfo()
+	return executionInfo.UpdateWorkflowStateCloseStatus(
 		persistence.WorkflowStateZombie,
-		persistence.WorkflowCloseStatusNone,
+		executionInfo.CloseStatus,
 	)
 }
 

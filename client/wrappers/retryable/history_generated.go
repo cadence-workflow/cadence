@@ -314,6 +314,13 @@ func (c *historyClient) ReplicateEventsV2(ctx context.Context, rp1 *types.Replic
 	return c.throttleRetry.Do(ctx, op)
 }
 
+func (c *historyClient) ReplicateWorkflowPreparingEnded(ctx context.Context, rp1 *types.ReplicateWorkflowPreparingEndedRequest, p1 ...yarpc.CallOption) (err error) {
+	op := func(ctx context.Context) error {
+		return c.client.ReplicateWorkflowPreparingEnded(ctx, rp1, p1...)
+	}
+	return c.throttleRetry.Do(ctx, op)
+}
+
 func (c *historyClient) RequestCancelWorkflowExecution(ctx context.Context, hp1 *types.HistoryRequestCancelWorkflowExecutionRequest, p1 ...yarpc.CallOption) (err error) {
 	op := func(ctx context.Context) error {
 		return c.client.RequestCancelWorkflowExecution(ctx, hp1, p1...)

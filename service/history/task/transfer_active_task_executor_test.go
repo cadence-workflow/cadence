@@ -2315,7 +2315,7 @@ func (s *transferActiveTaskExecutorSuite) testProcessAcquireSemaphore(
 ) {
 	workflowExecution, mutableState, decisionCompletionID, err := test.SetupWorkflowWithCompletedDecision(s.T(), s.mockShard, s.domainID)
 	s.NoError(err)
-	event, semaphoreInfo, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, testSemaphoreName, 30)
+	event, semaphoreInfo, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: testSemaphoreName, WaitTimeoutSeconds: common.Int32Ptr(30)})
 	s.NoError(err)
 
 	setupFn(mutableState, semaphoreInfo)
@@ -2402,7 +2402,7 @@ func TestRecordSemaphoreAcquire(t *testing.T) {
 		wfContext.EXPECT().UpdateWorkflowExecutionAsActive(gomock.Any(), testTime).Return(nil)
 	}
 	errCompleted := &types.WorkflowExecutionAlreadyCompletedError{Message: "Workflow execution already completed."}
-	errHoldNotFound := &types.EntityNotExistsError{Message: "Pending semaphore hold not found."}
+	errHoldNotFound := &types.EntityNotExistsError{Message: "Semaphore hold not found or already has a token."}
 
 	testCases := []struct {
 		name      string

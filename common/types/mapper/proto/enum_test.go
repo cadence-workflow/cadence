@@ -250,6 +250,7 @@ func TestReplicationTaskType(t *testing.T) {
 		types.ReplicationTaskTypeHistoryV2.Ptr(),
 		types.ReplicationTaskTypeFailoverMarker.Ptr(),
 		types.ReplicationTaskTypeSemaphoreMetadata.Ptr(),
+		types.ReplicationTaskTypeWorkflowPreparingEnded.Ptr(),
 	} {
 		assert.Equal(t, item, ToReplicationTaskType(FromReplicationTaskType(item)))
 	}
@@ -523,6 +524,18 @@ func TestSemaphoreAcquireFailedCause(t *testing.T) {
 	}
 	assert.Equal(t, apiv1.SemaphoreAcquireFailedCause_SEMAPHORE_ACQUIRE_FAILED_CAUSE_INVALID, FromSemaphoreAcquireFailedCause(types.SemaphoreAcquireFailedCause(UnknownValue).Ptr()))
 	assert.Nil(t, ToSemaphoreAcquireFailedCause(apiv1.SemaphoreAcquireFailedCause(UnknownValue)))
+}
+
+func TestSemaphoreTokenLostCause(t *testing.T) {
+	for _, item := range []*types.SemaphoreTokenLostCause{
+		nil,
+		types.SemaphoreTokenLostCauseNotHeld.Ptr(),
+		types.SemaphoreTokenLostCauseReset.Ptr(),
+	} {
+		assert.Equal(t, item, ToSemaphoreTokenLostCause(FromSemaphoreTokenLostCause(item)))
+	}
+	assert.Equal(t, apiv1.SemaphoreTokenLostCause_SEMAPHORE_TOKEN_LOST_CAUSE_INVALID, FromSemaphoreTokenLostCause(types.SemaphoreTokenLostCause(UnknownValue).Ptr()))
+	assert.Nil(t, ToSemaphoreTokenLostCause(apiv1.SemaphoreTokenLostCause(UnknownValue)))
 }
 
 func TestContinueAsNewInitiator(t *testing.T) {

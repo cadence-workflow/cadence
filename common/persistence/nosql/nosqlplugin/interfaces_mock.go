@@ -1377,22 +1377,6 @@ func (mr *MockDBMockRecorder) SelectSemaphoreOwnershipByToken(ctx, domainID, sem
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreOwnershipByToken", reflect.TypeOf((*MockDB)(nil).SelectSemaphoreOwnershipByToken), ctx, domainID, semaphoreName, bucket, tokenID)
 }
 
-// SelectSemaphoreOwnershipsByBucket mocks base method.
-func (m *MockDB) SelectSemaphoreOwnershipsByBucket(ctx context.Context, filter *SemaphoreOwnershipFilter) ([]*SemaphoreOwnershipRow, []byte, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SelectSemaphoreOwnershipsByBucket", ctx, filter)
-	ret0, _ := ret[0].([]*SemaphoreOwnershipRow)
-	ret1, _ := ret[1].([]byte)
-	ret2, _ := ret[2].(error)
-	return ret0, ret1, ret2
-}
-
-// SelectSemaphoreOwnershipsByBucket indicates an expected call of SelectSemaphoreOwnershipsByBucket.
-func (mr *MockDBMockRecorder) SelectSemaphoreOwnershipsByBucket(ctx, filter any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreOwnershipsByBucket", reflect.TypeOf((*MockDB)(nil).SelectSemaphoreOwnershipsByBucket), ctx, filter)
-}
-
 // SelectSemaphoreTaskControlRow mocks base method.
 func (m *MockDB) SelectSemaphoreTaskControlRow(ctx context.Context, filter *SemaphoreTaskControlFilter) (*SemaphoreTaskControlRow, error) {
 	m.ctrl.T.Helper()
@@ -1421,6 +1405,22 @@ func (m *MockDB) SelectSemaphoreTasks(ctx context.Context, filter *SemaphoreTask
 func (mr *MockDBMockRecorder) SelectSemaphoreTasks(ctx, filter any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreTasks", reflect.TypeOf((*MockDB)(nil).SelectSemaphoreTasks), ctx, filter)
+}
+
+// SelectSemaphoreTokenRowsByBucket mocks base method.
+func (m *MockDB) SelectSemaphoreTokenRowsByBucket(ctx context.Context, filter *SemaphoreOwnershipFilter) ([]*SemaphoreOwnershipRow, []byte, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SelectSemaphoreTokenRowsByBucket", ctx, filter)
+	ret0, _ := ret[0].([]*SemaphoreOwnershipRow)
+	ret1, _ := ret[1].([]byte)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// SelectSemaphoreTokenRowsByBucket indicates an expected call of SelectSemaphoreTokenRowsByBucket.
+func (mr *MockDBMockRecorder) SelectSemaphoreTokenRowsByBucket(ctx, filter any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreTokenRowsByBucket", reflect.TypeOf((*MockDB)(nil).SelectSemaphoreTokenRowsByBucket), ctx, filter)
 }
 
 // SelectShard mocks base method.
@@ -2907,22 +2907,6 @@ func (mr *MocktableCRUDMockRecorder) SelectSemaphoreOwnershipByToken(ctx, domain
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreOwnershipByToken", reflect.TypeOf((*MocktableCRUD)(nil).SelectSemaphoreOwnershipByToken), ctx, domainID, semaphoreName, bucket, tokenID)
 }
 
-// SelectSemaphoreOwnershipsByBucket mocks base method.
-func (m *MocktableCRUD) SelectSemaphoreOwnershipsByBucket(ctx context.Context, filter *SemaphoreOwnershipFilter) ([]*SemaphoreOwnershipRow, []byte, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SelectSemaphoreOwnershipsByBucket", ctx, filter)
-	ret0, _ := ret[0].([]*SemaphoreOwnershipRow)
-	ret1, _ := ret[1].([]byte)
-	ret2, _ := ret[2].(error)
-	return ret0, ret1, ret2
-}
-
-// SelectSemaphoreOwnershipsByBucket indicates an expected call of SelectSemaphoreOwnershipsByBucket.
-func (mr *MocktableCRUDMockRecorder) SelectSemaphoreOwnershipsByBucket(ctx, filter any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreOwnershipsByBucket", reflect.TypeOf((*MocktableCRUD)(nil).SelectSemaphoreOwnershipsByBucket), ctx, filter)
-}
-
 // SelectSemaphoreTaskControlRow mocks base method.
 func (m *MocktableCRUD) SelectSemaphoreTaskControlRow(ctx context.Context, filter *SemaphoreTaskControlFilter) (*SemaphoreTaskControlRow, error) {
 	m.ctrl.T.Helper()
@@ -2951,6 +2935,22 @@ func (m *MocktableCRUD) SelectSemaphoreTasks(ctx context.Context, filter *Semaph
 func (mr *MocktableCRUDMockRecorder) SelectSemaphoreTasks(ctx, filter any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreTasks", reflect.TypeOf((*MocktableCRUD)(nil).SelectSemaphoreTasks), ctx, filter)
+}
+
+// SelectSemaphoreTokenRowsByBucket mocks base method.
+func (m *MocktableCRUD) SelectSemaphoreTokenRowsByBucket(ctx context.Context, filter *SemaphoreOwnershipFilter) ([]*SemaphoreOwnershipRow, []byte, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SelectSemaphoreTokenRowsByBucket", ctx, filter)
+	ret0, _ := ret[0].([]*SemaphoreOwnershipRow)
+	ret1, _ := ret[1].([]byte)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// SelectSemaphoreTokenRowsByBucket indicates an expected call of SelectSemaphoreTokenRowsByBucket.
+func (mr *MocktableCRUDMockRecorder) SelectSemaphoreTokenRowsByBucket(ctx, filter any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreTokenRowsByBucket", reflect.TypeOf((*MocktableCRUD)(nil).SelectSemaphoreTokenRowsByBucket), ctx, filter)
 }
 
 // SelectShard mocks base method.
@@ -4805,20 +4805,20 @@ func (mr *MockSemaphoreTokenCRUDMockRecorder) SelectSemaphoreOwnershipByToken(ct
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreOwnershipByToken", reflect.TypeOf((*MockSemaphoreTokenCRUD)(nil).SelectSemaphoreOwnershipByToken), ctx, domainID, semaphoreName, bucket, tokenID)
 }
 
-// SelectSemaphoreOwnershipsByBucket mocks base method.
-func (m *MockSemaphoreTokenCRUD) SelectSemaphoreOwnershipsByBucket(ctx context.Context, filter *SemaphoreOwnershipFilter) ([]*SemaphoreOwnershipRow, []byte, error) {
+// SelectSemaphoreTokenRowsByBucket mocks base method.
+func (m *MockSemaphoreTokenCRUD) SelectSemaphoreTokenRowsByBucket(ctx context.Context, filter *SemaphoreOwnershipFilter) ([]*SemaphoreOwnershipRow, []byte, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SelectSemaphoreOwnershipsByBucket", ctx, filter)
+	ret := m.ctrl.Call(m, "SelectSemaphoreTokenRowsByBucket", ctx, filter)
 	ret0, _ := ret[0].([]*SemaphoreOwnershipRow)
 	ret1, _ := ret[1].([]byte)
 	ret2, _ := ret[2].(error)
 	return ret0, ret1, ret2
 }
 
-// SelectSemaphoreOwnershipsByBucket indicates an expected call of SelectSemaphoreOwnershipsByBucket.
-func (mr *MockSemaphoreTokenCRUDMockRecorder) SelectSemaphoreOwnershipsByBucket(ctx, filter any) *gomock.Call {
+// SelectSemaphoreTokenRowsByBucket indicates an expected call of SelectSemaphoreTokenRowsByBucket.
+func (mr *MockSemaphoreTokenCRUDMockRecorder) SelectSemaphoreTokenRowsByBucket(ctx, filter any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreOwnershipsByBucket", reflect.TypeOf((*MockSemaphoreTokenCRUD)(nil).SelectSemaphoreOwnershipsByBucket), ctx, filter)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreTokenRowsByBucket", reflect.TypeOf((*MockSemaphoreTokenCRUD)(nil).SelectSemaphoreTokenRowsByBucket), ctx, filter)
 }
 
 // MockSemaphoreTaskCRUD is a mock of SemaphoreTaskCRUD interface.

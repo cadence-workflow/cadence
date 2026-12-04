@@ -1940,13 +1940,24 @@ func newSemaphoreMetadata(t *testing.T) persistence.SemaphoreMetadataManager {
 	return md
 }
 
-// newSemaphoreTasks returns a task store on which every bucket claims its queue.
+// newSemaphoreTasks returns a task store that accepts every claim, ack level save and delete of
+// finished tasks.
 func newSemaphoreTasks(t *testing.T) persistence.SemaphoreTaskManager {
 	t.Helper()
 	tasks := persistence.NewMockSemaphoreTaskManager(gomock.NewController(t))
 	tasks.EXPECT().ClaimSemaphoreTaskBucket(gomock.Any(), gomock.Any()).AnyTimes().
 		Return(&persistence.ClaimSemaphoreTaskBucketResponse{RangeID: 1}, nil)
+	expectAckLevelSavesAndDeletes(tasks)
 	return tasks
+}
+
+// expectAckLevelSavesAndDeletes accepts any number of ack level saves and deletes of finished
+// tasks.
+func expectAckLevelSavesAndDeletes(tasks *persistence.MockSemaphoreTaskManager) {
+	tasks.EXPECT().UpdateSemaphoreTaskBucketState(gomock.Any(), gomock.Any()).AnyTimes().
+		Return(&persistence.UpdateSemaphoreTaskBucketStateResponse{}, nil)
+	tasks.EXPECT().RangeCompleteSemaphoreTasks(gomock.Any(), gomock.Any()).AnyTimes().
+		Return(&persistence.RangeCompleteSemaphoreTasksResponse{}, nil)
 }
 
 // mustNewSemaphoreIdentifier returns the id of one bucket of the test semaphore.
@@ -1976,6 +1987,7 @@ func newEngineWithSemaphores(t *testing.T, bucketOwner membership.HostInfo) (*ma
 		semaphoreTokenManager:    tokens,
 		semaphoreMetadataManager: newSemaphoreMetadata(t),
 		semaphoreTaskManager:     newSemaphoreTasks(t),
+		historyService:           history.NewMockClient(ctrl),
 		domainCache:              domainCache,
 		membershipResolver:       resolver,
 		taskListRouter:           newTestTaskListRouter(resolver),
@@ -1984,9 +1996,10 @@ func newEngineWithSemaphores(t *testing.T, bucketOwner membership.HostInfo) (*ma
 		// A clock that only moves when a test moves it, so no bucket is evicted mid-test.
 		timeSource: clock.NewMockedTimeSource(),
 		config: &config.Config{
-			EnableDistributedSemaphore: func(string) bool { return true },
-			SemaphoreIdleTime:          func(string) time.Duration { return time.Minute },
-			SemaphoreUpdateAckInterval: func(string) time.Duration { return time.Minute },
+			EnableDistributedSemaphore:     func(string) bool { return true },
+			SemaphoreIdleTime:              func(string) time.Duration { return time.Minute },
+			SemaphoreUpdateAckInterval:     func(string) time.Duration { return time.Minute },
+			RecordSemaphoreAcquiredTimeout: func(string) time.Duration { return time.Second },
 		},
 	}
 
@@ -2003,14 +2016,16 @@ func newEngineWithSemaphores(t *testing.T, bucketOwner membership.HostInfo) (*ma
 func newUnstartedSemaphoreManager(t *testing.T, id semaphore.Identifier, tokens persistence.SemaphoreTokenManager) semaphore.Manager {
 	t.Helper()
 	mgr, err := semaphore.NewManager(semaphore.ManagerParams{
-		ID:       id,
-		Tokens:   tokens,
-		Metadata: newSemaphoreMetadata(t),
-		Tasks:    newSemaphoreTasks(t),
-		Logger:   log.NewNoop(),
+		ID:             id,
+		Tokens:         tokens,
+		Metadata:       newSemaphoreMetadata(t),
+		Tasks:          newSemaphoreTasks(t),
+		HistoryService: history.NewMockClient(gomock.NewController(t)),
+		Logger:         log.NewNoop(),
 		Cfg: &config.Config{
-			SemaphoreIdleTime:          func(string) time.Duration { return time.Minute },
-			SemaphoreUpdateAckInterval: func(string) time.Duration { return time.Minute },
+			SemaphoreIdleTime:              func(string) time.Duration { return time.Minute },
+			SemaphoreUpdateAckInterval:     func(string) time.Duration { return time.Minute },
+			RecordSemaphoreAcquiredTimeout: func(string) time.Duration { return time.Second },
 		},
 		DomainName: testDomain,
 		OnStopFn:   func(semaphore.Manager) {},
@@ -2205,7 +2220,6 @@ func TestAcquireSemaphore(t *testing.T) {
 				expectBucketLoad(m, []*persistence.SemaphoreOwnership{
 					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 1},
 					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 2, Holder: "owner-2"},
-					{RowType: persistence.SemaphoreRowTypeOwner, OwnerID: "owner-2", HeldToken: 2},
 				}...)
 				m.EXPECT().GrantSemaphoreToken(gomock.Any(), gomock.Any()).Times(1).Return(
 					&persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantApplied}, nil)
@@ -2223,9 +2237,7 @@ func TestAcquireSemaphore(t *testing.T) {
 				// Bucket 0 owns tokens 1 and 2, and other owners hold both.
 				expectBucketLoad(m, []*persistence.SemaphoreOwnership{
 					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 1, Holder: "owner-1"},
-					{RowType: persistence.SemaphoreRowTypeOwner, OwnerID: "owner-1", HeldToken: 1},
 					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 2, Holder: "owner-2"},
-					{RowType: persistence.SemaphoreRowTypeOwner, OwnerID: "owner-2", HeldToken: 2},
 				}...)
 			},
 			tasksSetup: func(t *testing.T, tasks *persistence.MockSemaphoreTaskManager) {
@@ -2279,6 +2291,7 @@ func TestAcquireSemaphore(t *testing.T) {
 				tasks := persistence.NewMockSemaphoreTaskManager(gomock.NewController(t))
 				tasks.EXPECT().ClaimSemaphoreTaskBucket(gomock.Any(), gomock.Any()).
 					Return(&persistence.ClaimSemaphoreTaskBucketResponse{RangeID: 1}, nil)
+				expectAckLevelSavesAndDeletes(tasks)
 				tc.tasksSetup(t, tasks)
 				e.semaphoreTaskManager = tasks
 			}
@@ -2403,7 +2416,6 @@ func TestGetSemaphoreTokenByOwner(t *testing.T) {
 				rows := []*persistence.SemaphoreOwnership{
 					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 1},
 					{RowType: persistence.SemaphoreRowTypeToken, TokenID: 2, Holder: testSemaphoreOwnerID},
-					{RowType: persistence.SemaphoreRowTypeOwner, OwnerID: testSemaphoreOwnerID, HeldToken: 2},
 				}
 				expectBucketLoad(m, rows...)
 			},

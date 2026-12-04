@@ -1086,3 +1086,25 @@ func TestGenerateHTMLReport_RowSpanLogic(t *testing.T) {
 func removeWhitespace(input string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(input, "\n", ""), "\t", "")
 }
+
+func TestAdminBulkDocType(t *testing.T) {
+	tests := map[string]struct {
+		include  bool
+		wantType string
+	}{
+		"default omits doc type":  {include: false, wantType: ""},
+		"include flag keeps type": {include: true, wantType: elasticsearch.GetESDocType()},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			set := flag.NewFlagSet("test", 0)
+			set.Bool(FlagIncludeDocType, tc.include, "")
+			c := cli.NewContext(nil, set, nil)
+			assert.Equal(t, tc.wantType, bulkDocType(c))
+
+			src, err := elastic.NewBulkDeleteRequest().Index("idx").Type(bulkDocType(c)).Id("id").Source()
+			assert.NoError(t, err)
+			assert.Equal(t, tc.include, strings.Contains(strings.Join(src, ""), "_type"))
+		})
+	}
+}
