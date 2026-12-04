@@ -55,6 +55,7 @@ func newAsyncWorkflowQueueHarness(t *testing.T) *asyncWorkflowQueueHarness {
 			h.reads.Add(1)
 			return h.mgr.ReadAsyncWorkflowMessages(ctx, req)
 		}).AnyTimes()
+	m.EXPECT().ClaimAsyncWorkflowQueue(gomock.Any(), gomock.Any()).DoAndReturn(h.mgr.ClaimAsyncWorkflowQueue).AnyTimes()
 	m.EXPECT().GetAsyncWorkflowAckLevels(gomock.Any(), gomock.Any()).DoAndReturn(h.mgr.GetAsyncWorkflowAckLevels).AnyTimes()
 	m.EXPECT().UpdateAsyncWorkflowAckLevel(gomock.Any(), gomock.Any()).DoAndReturn(h.mgr.UpdateAsyncWorkflowAckLevel).AnyTimes()
 	m.EXPECT().EnqueueAsyncWorkflowMessageToDLQ(gomock.Any(), gomock.Any()).DoAndReturn(h.mgr.EnqueueAsyncWorkflowMessageToDLQ).AnyTimes()
@@ -121,6 +122,7 @@ func (h *asyncWorkflowQueueHarness) enqueue(t *testing.T, messageID int64, workf
 		ShardID:         h.eft.ShardCtx.GetShardID(),
 		SourceCluster:   cluster.TestCurrentClusterName,
 		MessageID:       messageID,
+		RangeID:         h.eft.ShardCtx.GetRangeID(), // the consumer claims the queue at the shard's range id
 		DomainName:      constants.TestDomainName,
 		WorkflowID:      workflowID,
 		RequestID:       requestID,

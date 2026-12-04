@@ -25,6 +25,7 @@ func NewConsumerFromShard(shard shard.Context, scheduler Scheduler, cfg *config.
 	return NewConsumer(ConsumerParams{
 		ShardID:        shard.GetShardID(),
 		CurrentCluster: currentCluster,
+		RangeID:        shard.GetRangeID,
 		Manager:        shard.GetService().GetAsyncWorkflowQueueManager(),
 		Scheduler:      scheduler,
 		Decoder:        NewDecoder(shard.GetDomainCache().GetDomainID),
