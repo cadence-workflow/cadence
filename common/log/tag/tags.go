@@ -737,6 +737,16 @@ func NumberDeleted(n int) Tag {
 	return newInt("number-deleted", n)
 }
 
+// NumberCancelled returns tag for NumberCancelled
+func NumberCancelled(n int) Tag {
+	return newInt("number-cancelled", n)
+}
+
+// NumberFailed returns tag for NumberFailed
+func NumberFailed(n int) Tag {
+	return newInt("number-failed", n)
+}
+
 // TimerTaskStatus returns tag for TimerTaskStatus
 func TimerTaskStatus(timerTaskStatus int32) Tag {
 	return newInt32("timer-task-status", timerTaskStatus)

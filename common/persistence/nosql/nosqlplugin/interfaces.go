@@ -615,8 +615,8 @@ type (
 		// SelectSemaphoreOwnershipByOwner reads a hold's reverse row (held token) by owner id.
 		SelectSemaphoreOwnershipByOwner(ctx context.Context, domainID, semaphoreName string, bucket int, ownerID string) (*SemaphoreOwnershipRow, error)
 
-		// SelectSemaphoreOwnershipsByBucket scans a bucket partition (both row kinds), paginated.
-		SelectSemaphoreOwnershipsByBucket(ctx context.Context, filter *SemaphoreOwnershipFilter) ([]*SemaphoreOwnershipRow, []byte, error)
+		// SelectSemaphoreTokenRowsByBucket scans a bucket's token rows, paginated.
+		SelectSemaphoreTokenRowsByBucket(ctx context.Context, filter *SemaphoreOwnershipFilter) ([]*SemaphoreOwnershipRow, []byte, error)
 	}
 
 	/***

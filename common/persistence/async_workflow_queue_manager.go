@@ -50,6 +50,19 @@ func (m *asyncWorkflowQueueManagerImpl) EnqueueAsyncWorkflowMessage(
 	})
 }
 
+func (m *asyncWorkflowQueueManagerImpl) ClaimAsyncWorkflowQueue(
+	ctx context.Context,
+	request *ClaimAsyncWorkflowQueueRequest,
+) error {
+	if err := validateAsyncWorkflowKey(request.ShardID, request.SourceCluster); err != nil {
+		return err
+	}
+	if request.RangeID < 0 {
+		return asyncWorkflowBadRequest("RangeID must be non-negative, got %d", request.RangeID)
+	}
+	return m.persistence.ClaimAsyncWorkflowQueue(ctx, request)
+}
+
 func (m *asyncWorkflowQueueManagerImpl) ReadAsyncWorkflowMessages(
 	ctx context.Context,
 	request *ReadAsyncWorkflowMessagesRequest,

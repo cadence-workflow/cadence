@@ -143,6 +143,11 @@ func (g ThriftHandler) ReplicateEventsV2(ctx context.Context, ReplicateV2Request
 	return mapper.FromError(err)
 }
 
+func (g ThriftHandler) ReplicateWorkflowPreparingEnded(ctx context.Context, ReplicateWorkflowPreparingEndedRequest *history.ReplicateWorkflowPreparingEndedRequest) (err error) {
+	err = g.h.ReplicateWorkflowPreparingEnded(ctx, mapper.ToHistoryReplicateWorkflowPreparingEndedRequest(ReplicateWorkflowPreparingEndedRequest))
+	return mapper.FromError(err)
+}
+
 func (g ThriftHandler) RequestCancelWorkflowExecution(ctx context.Context, CancelRequest *history.RequestCancelWorkflowExecutionRequest) (err error) {
 	err = g.h.RequestCancelWorkflowExecution(ctx, mapper.ToHistoryRequestCancelWorkflowExecutionRequest(CancelRequest))
 	return mapper.FromError(err)

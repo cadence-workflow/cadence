@@ -26,6 +26,12 @@ func TestUnimplementedAsyncWorkflowQueueStore_MethodsReturnNotImplemented(t *tes
 			},
 		},
 		{
+			name: "ClaimAsyncWorkflowQueue",
+			call: func() error {
+				return store.ClaimAsyncWorkflowQueue(ctx, &ClaimAsyncWorkflowQueueRequest{})
+			},
+		},
+		{
 			name: "ReadAsyncWorkflowMessages",
 			call: func() error {
 				resp, err := store.ReadAsyncWorkflowMessages(ctx, &ReadAsyncWorkflowMessagesRequest{})
