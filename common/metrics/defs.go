@@ -366,6 +366,8 @@ const (
 	HashringScope
 	// ShardManagerOnboardingScope is a metrics scope for the matching → shard-manager onboarding percentage gauge.
 	ShardManagerOnboardingScope
+	// ShardManagerHistoryOnboardingScope is a metrics scope for the history → shard-manager onboarding percentage gauge.
+	ShardManagerHistoryOnboardingScope
 	// ShardDistributorResolverScope is a metrics scope for matching routing decisions.
 	ShardDistributorResolverScope
 	// HistoryClientStartWorkflowExecutionScope tracks RPC calls to history service
@@ -430,6 +432,8 @@ const (
 	HistoryClientSyncShardStatusScope
 	// HistoryClientSyncActivityScope tracks RPC calls to history service
 	HistoryClientSyncActivityScope
+	// HistoryClientReplicateWorkflowPreparingEndedScope tracks RPC calls to history service
+	HistoryClientReplicateWorkflowPreparingEndedScope
 	// HistoryClientGetReplicationTasksScope tracks RPC calls to history service
 	HistoryClientGetReplicationTasksScope
 	// HistoryClientGetDLQReplicationTasksScope tracks RPC calls to history service
@@ -1321,6 +1325,8 @@ const (
 	HistorySyncShardStatusScope
 	// HistorySyncActivityScope tracks HistoryActivity API calls received by service
 	HistorySyncActivityScope
+	// HistoryReplicateWorkflowPreparingEndedScope tracks ReplicateWorkflowPreparingEnded API calls received by service
+	HistoryReplicateWorkflowPreparingEndedScope
 	// HistoryDescribeMutableStateScope tracks HistoryActivity API calls received by service
 	HistoryDescribeMutableStateScope
 	// GetReplicationMessages tracks GetReplicationMessages API calls received by service
@@ -1569,6 +1575,14 @@ const (
 	AsyncWorkflowQueueConsumerScope
 	// AsyncWorkflowQueueGCScope is the scope used by the history shard async workflow queue garbage collector
 	AsyncWorkflowQueueGCScope
+	// VisibilityQueueProcessorV2Scope is the scope used by all metric emitted by visibility queue processor
+	VisibilityQueueProcessorV2Scope
+	// VisibilityTaskRecordWorkflowStartedScope is the scope used for record workflow started task processing by visibility queue processor
+	VisibilityTaskRecordWorkflowStartedScope
+	// VisibilityTaskUpsertWorkflowSearchAttributesScope is the scope used for upsert search attributes task processing by visibility queue processor
+	VisibilityTaskUpsertWorkflowSearchAttributesScope
+	// VisibilityTaskRecordWorkflowClosedScope is the scope used for record workflow closed task processing by visibility queue processor
+	VisibilityTaskRecordWorkflowClosedScope
 	NumHistoryScopes
 )
 
@@ -1803,6 +1817,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		HistoryClientReplicateEventsV2Scope:                 {operation: "HistoryClientReplicateEventsV2", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientSyncShardStatusScope:                   {operation: "HistoryClientSyncShardStatus", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientSyncActivityScope:                      {operation: "HistoryClientSyncActivity", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
+		HistoryClientReplicateWorkflowPreparingEndedScope:   {operation: "HistoryClientReplicateWorkflowPreparingEnded", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientGetReplicationTasksScope:               {operation: "HistoryClientGetReplicationTasks", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientGetDLQReplicationTasksScope:            {operation: "HistoryClientGetDLQReplicationTasks", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientQueryWorkflowScope:                     {operation: "HistoryClientQueryWorkflow", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
@@ -2070,13 +2085,14 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 
 		GetAvailableIsolationGroupsScope: {operation: "GetAvailableIsolationGroups"},
 
-		DomainFailoverScope:           {operation: "DomainFailover"},
-		TaskValidatorScope:            {operation: "TaskValidation"},
-		DomainReplicationQueueScope:   {operation: "DomainReplicationQueue"},
-		ClusterMetadataScope:          {operation: "ClusterMetadata"},
-		HashringScope:                 {operation: "Hashring"},
-		ShardManagerOnboardingScope:   {operation: "ShardManagerOnboarding"},
-		ShardDistributorResolverScope: {operation: "ShardDistributorResolver"},
+		DomainFailoverScope:                {operation: "DomainFailover"},
+		TaskValidatorScope:                 {operation: "TaskValidation"},
+		DomainReplicationQueueScope:        {operation: "DomainReplicationQueue"},
+		ClusterMetadataScope:               {operation: "ClusterMetadata"},
+		HashringScope:                      {operation: "Hashring"},
+		ShardManagerOnboardingScope:        {operation: "ShardManagerOnboarding"},
+		ShardManagerHistoryOnboardingScope: {operation: "ShardManagerHistoryOnboarding"},
+		ShardDistributorResolverScope:      {operation: "ShardDistributorResolver"},
 
 		// currently used by both frontend and history, but may grow to other limiting-host-services.
 		GlobalRatelimiter:           {operation: "GlobalRatelimiter"},
@@ -2248,6 +2264,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		HistoryReplicateEventsV2Scope:                                   {operation: "ReplicateEventsV2"},
 		HistorySyncShardStatusScope:                                     {operation: "SyncShardStatus"},
 		HistorySyncActivityScope:                                        {operation: "SyncActivity"},
+		HistoryReplicateWorkflowPreparingEndedScope:                     {operation: "ReplicateWorkflowPreparingEnded"},
 		HistoryDescribeMutableStateScope:                                {operation: "DescribeMutableState"},
 		HistoryGetReplicationMessagesScope:                              {operation: "GetReplicationMessages"},
 		HistoryGetDLQReplicationMessagesScope:                           {operation: "GetDLQReplicationMessages"},
@@ -2369,6 +2386,10 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		HistoryTaskDLQProcessorScope:                                    {operation: "HistoryTaskDLQProcessor"},
 		AsyncWorkflowQueueConsumerScope:                                 {operation: "AsyncWorkflowQueueConsumer"},
 		AsyncWorkflowQueueGCScope:                                       {operation: "AsyncWorkflowQueueGC"},
+		VisibilityQueueProcessorV2Scope:                                 {operation: "VisibilityQueueProcessorV2"},
+		VisibilityTaskRecordWorkflowStartedScope:                        {operation: "VisibilityTaskRecordWorkflowStarted"},
+		VisibilityTaskUpsertWorkflowSearchAttributesScope:               {operation: "VisibilityTaskUpsertWorkflowSearchAttributes"},
+		VisibilityTaskRecordWorkflowClosedScope:                         {operation: "VisibilityTaskRecordWorkflowClosed"},
 	},
 	// Matching Scope Names
 	Matching: {
@@ -2682,6 +2703,7 @@ const (
 
 	AsyncRequestPayloadSize
 	AsyncRequestPayloadSizeHistogram
+	AsyncRequestMissingRequestID
 
 	// limiter-side metrics
 	GlobalRatelimiterStartupUsageHistogram
@@ -3732,6 +3754,7 @@ var MetricDefs = map[ServiceIdx]map[MetricIdx]metricDefinition{
 
 		AsyncRequestPayloadSize:          {metricName: "async_request_payload_size_per_domain", metricRollupName: "async_request_payload_size", metricType: Timer},
 		AsyncRequestPayloadSizeHistogram: {metricName: "async_request_payload_size_per_domain_counts", metricRollupName: "async_request_payload_size_counts", metricType: Histogram, intExponentialBuckets: Mid8B16MB},
+		AsyncRequestMissingRequestID:     {metricName: "async_request_missing_request_id_per_domain", metricRollupName: "async_request_missing_request_id", metricType: Counter},
 
 		GlobalRatelimiterStartupUsageHistogram:  {metricName: "global_ratelimiter_startup_usage_histogram", metricType: Histogram, buckets: GlobalRatelimiterUsageHistogram},
 		GlobalRatelimiterFailingUsageHistogram:  {metricName: "global_ratelimiter_failing_usage_histogram", metricType: Histogram, buckets: GlobalRatelimiterUsageHistogram},

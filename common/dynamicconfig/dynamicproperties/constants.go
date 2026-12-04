@@ -2514,7 +2514,7 @@ const (
 	// Read from the primary database-backed operational dynamic config store.
 	// KeyName: matching.shardTaskListsByHashForShardManager
 	// Value type: Bool
-	// Default value: false
+	// Default value: true
 	// Allowed filters: N/A
 	MatchingShardTaskListsByHashForShardManager
 
@@ -2527,7 +2527,7 @@ const (
 	// Read from the primary database-backed operational dynamic config store.
 	// KeyName: matching.hashDomainIDForShardManager
 	// Value type: Bool
-	// Default value: false
+	// Default value: true
 	// Allowed filters: N/A
 	MatchingHashDomainIDForShardManager
 
@@ -2756,6 +2756,15 @@ const (
 	// Default value: 0
 	// Allowed filters: DomainName, TaskListName, TaskType
 	MatchingOverrideTaskListRPS
+
+	// ShardDistributorClientHedgeShare is the share of calls to the shard distributor that may be hedged.
+	// 0 turns hedging off.
+	// Read from the primary database-backed operational dynamic config store.
+	// KeyName: system.shardDistributorClientHedgeShare
+	// Value type: Float64
+	// Default value: 0.1
+	// Allowed filters: N/A
+	ShardDistributorClientHedgeShare
 
 	// LastFloatKey must be the last one in this const group
 	LastFloatKey
@@ -2996,6 +3005,12 @@ const (
 	// Default value: 1m (1*time.Minute)
 	// Allowed filters: DomainName
 	MatchingSemaphoreUpdateAckInterval
+	// MatchingRecordSemaphoreAcquiredTimeout is the timeout of each History call a semaphore bucket makes: RecordSemaphoreAcquired, and RefreshWorkflowTasks when the domain has failed over to another region
+	// KeyName: matching.recordSemaphoreAcquiredTimeout
+	// Value type: Duration
+	// Default value: 5s (5*time.Second)
+	// Allowed filters: DomainName
+	MatchingRecordSemaphoreAcquiredTimeout
 	// MatchingShutdownDrainDuration is the duration of traffic drain during shutdown
 	// KeyName: matching.shutdownDrainDuration
 	// Value type: Duration
@@ -5548,12 +5563,12 @@ var BoolKeys = map[BoolKey]DynamicBool{
 	MatchingShardTaskListsByHashForShardManager: {
 		KeyName:      "matching.shardTaskListsByHashForShardManager",
 		Description:  "MatchingShardTaskListsByHashForShardManager hashes task lists into a fixed set of shards in the shard manager",
-		DefaultValue: false,
+		DefaultValue: true,
 	},
 	MatchingHashDomainIDForShardManager: {
 		KeyName:      "matching.hashDomainIDForShardManager",
 		Description:  "MatchingHashDomainIDForShardManager adds the domain ID to the task list hash, so task lists that share a name across domains land on different shards",
-		DefaultValue: false,
+		DefaultValue: true,
 	},
 	EnableHierarchicalWeightedRoundRobinTaskScheduler: {
 		KeyName:      "history.enableHierarchicalWeightedRoundRobinTaskScheduler",
@@ -5739,6 +5754,11 @@ var FloatKeys = map[FloatKey]DynamicFloat{
 		Description:  "MatchingOverrideTaskListRPS is the RPS override for a specific TaskList. When set to a non-zero value, this overrides the RPS value that pollers specify. By default (0), the pollers' specified RPS is respected.",
 		Filters:      []Filter{DomainName, TaskListName, TaskType},
 		DefaultValue: 0,
+	},
+	ShardDistributorClientHedgeShare: {
+		KeyName:      "system.shardDistributorClientHedgeShare",
+		Description:  "ShardDistributorClientHedgeShare is the share of calls to the shard distributor that may be hedged, 0 turns hedging off",
+		DefaultValue: 0.1,
 	},
 }
 
@@ -5959,6 +5979,12 @@ var DurationKeys = map[DurationKey]DynamicDuration{
 		Filters:      []Filter{DomainName},
 		Description:  "MatchingSemaphoreUpdateAckInterval is how often a semaphore bucket saves its waiter queue's ack level",
 		DefaultValue: time.Minute,
+	},
+	MatchingRecordSemaphoreAcquiredTimeout: {
+		KeyName:      "matching.recordSemaphoreAcquiredTimeout",
+		Filters:      []Filter{DomainName},
+		Description:  "MatchingRecordSemaphoreAcquiredTimeout is the timeout of each History call a semaphore bucket makes: RecordSemaphoreAcquired, and RefreshWorkflowTasks when the domain has failed over to another region",
+		DefaultValue: time.Second * 5,
 	},
 	MatchingShutdownDrainDuration: {
 		KeyName:      "matching.shutdownDrainDuration",

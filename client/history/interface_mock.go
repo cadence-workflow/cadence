@@ -614,6 +614,25 @@ func (mr *MockClientMockRecorder) ReplicateEventsV2(arg0, arg1 any, arg2 ...any)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReplicateEventsV2", reflect.TypeOf((*MockClient)(nil).ReplicateEventsV2), varargs...)
 }
 
+// ReplicateWorkflowPreparingEnded mocks base method.
+func (m *MockClient) ReplicateWorkflowPreparingEnded(arg0 context.Context, arg1 *types.ReplicateWorkflowPreparingEndedRequest, arg2 ...yarpc.CallOption) error {
+	m.ctrl.T.Helper()
+	varargs := []any{arg0, arg1}
+	for _, a := range arg2 {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "ReplicateWorkflowPreparingEnded", varargs...)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ReplicateWorkflowPreparingEnded indicates an expected call of ReplicateWorkflowPreparingEnded.
+func (mr *MockClientMockRecorder) ReplicateWorkflowPreparingEnded(arg0, arg1 any, arg2 ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{arg0, arg1}, arg2...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReplicateWorkflowPreparingEnded", reflect.TypeOf((*MockClient)(nil).ReplicateWorkflowPreparingEnded), varargs...)
+}
+
 // RequestCancelWorkflowExecution mocks base method.
 func (m *MockClient) RequestCancelWorkflowExecution(arg0 context.Context, arg1 *types.HistoryRequestCancelWorkflowExecutionRequest, arg2 ...yarpc.CallOption) error {
 	m.ctrl.T.Helper()

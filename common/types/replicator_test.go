@@ -836,6 +836,50 @@ func TestSemaphoreMetadataTaskAttributes_Getters(t *testing.T) {
 	assert.Greater(t, attributes.ByteSize(), nilStruct.ByteSize())
 }
 
+func TestReplicationTask_GetWorkflowPreparingEndedTaskAttributes(t *testing.T) {
+	attributes := &WorkflowPreparingEndedTaskAttributes{DomainID: "domain-id"}
+	testStruct := ReplicationTask{
+		WorkflowPreparingEndedTaskAttributes: attributes,
+	}
+
+	res := testStruct.GetWorkflowPreparingEndedTaskAttributes()
+	assert.Equal(t, attributes, res)
+
+	var nilStruct *ReplicationTask
+	res = nilStruct.GetWorkflowPreparingEndedTaskAttributes()
+	assert.Nil(t, res)
+}
+
+func TestWorkflowPreparingEndedTaskAttributes_Getters(t *testing.T) {
+	versionHistory := &VersionHistory{
+		BranchToken: []byte("branch-token"),
+		Items:       []*VersionHistoryItem{{EventID: 10, Version: 1}},
+	}
+	attributes := &WorkflowPreparingEndedTaskAttributes{
+		DomainID:       "domain-id",
+		WorkflowID:     "workflow-id",
+		RunID:          "run-id",
+		VersionHistory: versionHistory,
+	}
+	assert.Equal(t, "domain-id", attributes.GetDomainID())
+	assert.Equal(t, "workflow-id", attributes.GetWorkflowID())
+	assert.Equal(t, "run-id", attributes.GetRunID())
+	assert.Equal(t, versionHistory, attributes.GetVersionHistory())
+
+	var nilStruct *WorkflowPreparingEndedTaskAttributes
+	assert.Equal(t, "", nilStruct.GetDomainID())
+	assert.Equal(t, "", nilStruct.GetWorkflowID())
+	assert.Equal(t, "", nilStruct.GetRunID())
+	assert.Nil(t, nilStruct.GetVersionHistory())
+	assert.Equal(t, uint64(0), nilStruct.ByteSize())
+	assert.Greater(t, attributes.ByteSize(), (&WorkflowPreparingEndedTaskAttributes{}).ByteSize())
+}
+
+func TestWorkflowPreparingEndedTaskAttributes_ByteSize(t *testing.T) {
+	AssertReachablesImplementByteSize(t, (*WorkflowPreparingEndedTaskAttributes)(nil))
+	AssertByteSizeMatchesReflect(t, &WorkflowPreparingEndedTaskAttributes{})
+}
+
 func TestReplicationTask_GetCreationTime(t *testing.T) {
 	creationTime := int64(123456)
 	testStruct := ReplicationTask{
@@ -1040,6 +1084,9 @@ func TestReplicationTaskType_String(t *testing.T) {
 	taskType = ReplicationTaskTypeSemaphoreMetadata
 	assert.Equal(t, "SemaphoreMetadata", taskType.String())
 
+	taskType = ReplicationTaskTypeWorkflowPreparingEnded
+	assert.Equal(t, "WorkflowPreparingEnded", taskType.String())
+
 	// Test unknown task type
 	taskType = ReplicationTaskType(10)
 	assert.Equal(t, "ReplicationTaskType(10)", taskType.String())
@@ -1079,6 +1126,10 @@ func TestReplicationTaskType_UnmarshalText(t *testing.T) {
 	err = taskType.UnmarshalText([]byte("SEMAPHOREMETADATA"))
 	assert.NoError(t, err)
 	assert.Equal(t, ReplicationTaskTypeSemaphoreMetadata, taskType)
+
+	err = taskType.UnmarshalText([]byte("WORKFLOWPREPARINGENDED"))
+	assert.NoError(t, err)
+	assert.Equal(t, ReplicationTaskTypeWorkflowPreparingEnded, taskType)
 
 	// Test unknown string value
 	err = taskType.UnmarshalText([]byte("UNKNOWN"))

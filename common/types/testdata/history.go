@@ -619,6 +619,7 @@ var (
 		SemaphoreName:                "semaphore-name",
 		WaitTimeoutSeconds:           common.Int32Ptr(Duration1),
 		DecisionTaskCompletedEventID: EventID1,
+		Control:                      Control,
 	}
 	SemaphoreAcquiredEventAttributes = types.SemaphoreAcquiredEventAttributes{
 		TokenID:          17,
@@ -634,6 +635,7 @@ var (
 		InitiatedEventID: EventID2,
 	}
 	SemaphoreTokenLostEventAttributes = types.SemaphoreTokenLostEventAttributes{
+		Cause:            types.SemaphoreTokenLostCauseNotHeld.Ptr(),
 		TokenID:          17,
 		InitiatedEventID: EventID2,
 	}

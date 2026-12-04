@@ -616,8 +616,8 @@ type (
 		// SelectSemaphoreOwnershipByOwner reads a hold's reverse row (held token) by owner id.
 		SelectSemaphoreOwnershipByOwner(ctx context.Context, domainID, semaphoreName string, bucket int, ownerID string) (*SemaphoreOwnershipRow, error)
 
-		// SelectSemaphoreOwnershipsByBucket scans a bucket partition (both row kinds), paginated.
-		SelectSemaphoreOwnershipsByBucket(ctx context.Context, filter *SemaphoreOwnershipFilter) ([]*SemaphoreOwnershipRow, []byte, error)
+		// SelectSemaphoreTokenRowsByBucket scans a bucket's token rows, paginated.
+		SelectSemaphoreTokenRowsByBucket(ctx context.Context, filter *SemaphoreOwnershipFilter) ([]*SemaphoreOwnershipRow, []byte, error)
 	}
 
 	/***
@@ -691,12 +691,17 @@ type (
 	 *
 	 * Significant columns:
 	 * async_workflow_queue partition key: shard_id; range key: (type, source_cluster, message_id)
-	 * message rows: type=0; control rows: type=1, message_id=-12345, condition column: ack_level
+	 * message rows: type=0; control rows: type=1, message_id=-12345, condition columns: ack_level, range_id
 	 */
 	AsyncWorkflowQueueCRUD interface {
-		// InsertAsyncWorkflowMessage inserts one message row. Returns ConditionFailure if a row with the same
-		// (shard, source cluster, message id) already exists; the existing row is not changed.
-		InsertAsyncWorkflowMessage(ctx context.Context, row *AsyncWorkflowMessageRow) error
+		// InsertAsyncWorkflowMessage inserts one message row and claims the queue for rangeID in the same
+		// conditional write. Returns *ShardOperationConditionFailure, carrying the queue's range id, if the
+		// queue is already claimed by a higher range id; nothing is written. Returns ConditionFailure if a row
+		// with the same (shard, source cluster, message id) already exists; the existing row is not changed.
+		InsertAsyncWorkflowMessage(ctx context.Context, row *AsyncWorkflowMessageRow, rangeID int64) error
+		// ClaimAsyncWorkflowQueue raises the range id of the (shard, source cluster) queue to rangeID without
+		// writing a message. Returns *ShardOperationConditionFailure if the queue holds a higher one.
+		ClaimAsyncWorkflowQueue(ctx context.Context, shardID int, sourceCluster string, rangeID int64) error
 		// SelectAsyncWorkflowMessages returns up to pageSize message rows of one source cluster with
 		// message_id > exclusiveMinMessageID, ascending.
 		SelectAsyncWorkflowMessages(ctx context.Context, shardID int, sourceCluster string, exclusiveMinMessageID int64, pageSize int) ([]*AsyncWorkflowMessageRow, error)

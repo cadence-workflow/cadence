@@ -114,6 +114,20 @@ func (m *MockDB) EXPECT() *MockDBMockRecorder {
 	return m.recorder
 }
 
+// ClaimAsyncWorkflowQueue mocks base method.
+func (m *MockDB) ClaimAsyncWorkflowQueue(ctx context.Context, shardID int, sourceCluster string, rangeID int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClaimAsyncWorkflowQueue", ctx, shardID, sourceCluster, rangeID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ClaimAsyncWorkflowQueue indicates an expected call of ClaimAsyncWorkflowQueue.
+func (mr *MockDBMockRecorder) ClaimAsyncWorkflowQueue(ctx, shardID, sourceCluster, rangeID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimAsyncWorkflowQueue", reflect.TypeOf((*MockDB)(nil).ClaimAsyncWorkflowQueue), ctx, shardID, sourceCluster, rangeID)
+}
+
 // Close mocks base method.
 func (m *MockDB) Close() {
 	m.ctrl.T.Helper()
@@ -411,17 +425,17 @@ func (mr *MockDBMockRecorder) GrantSemaphoreToken(ctx, row any) *gomock.Call {
 }
 
 // InsertAsyncWorkflowMessage mocks base method.
-func (m *MockDB) InsertAsyncWorkflowMessage(ctx context.Context, row *AsyncWorkflowMessageRow) error {
+func (m *MockDB) InsertAsyncWorkflowMessage(ctx context.Context, row *AsyncWorkflowMessageRow, rangeID int64) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "InsertAsyncWorkflowMessage", ctx, row)
+	ret := m.ctrl.Call(m, "InsertAsyncWorkflowMessage", ctx, row, rangeID)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // InsertAsyncWorkflowMessage indicates an expected call of InsertAsyncWorkflowMessage.
-func (mr *MockDBMockRecorder) InsertAsyncWorkflowMessage(ctx, row any) *gomock.Call {
+func (mr *MockDBMockRecorder) InsertAsyncWorkflowMessage(ctx, row, rangeID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertAsyncWorkflowMessage", reflect.TypeOf((*MockDB)(nil).InsertAsyncWorkflowMessage), ctx, row)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertAsyncWorkflowMessage", reflect.TypeOf((*MockDB)(nil).InsertAsyncWorkflowMessage), ctx, row, rangeID)
 }
 
 // InsertConfig mocks base method.
@@ -1377,22 +1391,6 @@ func (mr *MockDBMockRecorder) SelectSemaphoreOwnershipByToken(ctx, domainID, sem
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreOwnershipByToken", reflect.TypeOf((*MockDB)(nil).SelectSemaphoreOwnershipByToken), ctx, domainID, semaphoreName, bucket, tokenID)
 }
 
-// SelectSemaphoreOwnershipsByBucket mocks base method.
-func (m *MockDB) SelectSemaphoreOwnershipsByBucket(ctx context.Context, filter *SemaphoreOwnershipFilter) ([]*SemaphoreOwnershipRow, []byte, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SelectSemaphoreOwnershipsByBucket", ctx, filter)
-	ret0, _ := ret[0].([]*SemaphoreOwnershipRow)
-	ret1, _ := ret[1].([]byte)
-	ret2, _ := ret[2].(error)
-	return ret0, ret1, ret2
-}
-
-// SelectSemaphoreOwnershipsByBucket indicates an expected call of SelectSemaphoreOwnershipsByBucket.
-func (mr *MockDBMockRecorder) SelectSemaphoreOwnershipsByBucket(ctx, filter any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreOwnershipsByBucket", reflect.TypeOf((*MockDB)(nil).SelectSemaphoreOwnershipsByBucket), ctx, filter)
-}
-
 // SelectSemaphoreTaskControlRow mocks base method.
 func (m *MockDB) SelectSemaphoreTaskControlRow(ctx context.Context, filter *SemaphoreTaskControlFilter) (*SemaphoreTaskControlRow, error) {
 	m.ctrl.T.Helper()
@@ -1421,6 +1419,22 @@ func (m *MockDB) SelectSemaphoreTasks(ctx context.Context, filter *SemaphoreTask
 func (mr *MockDBMockRecorder) SelectSemaphoreTasks(ctx, filter any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreTasks", reflect.TypeOf((*MockDB)(nil).SelectSemaphoreTasks), ctx, filter)
+}
+
+// SelectSemaphoreTokenRowsByBucket mocks base method.
+func (m *MockDB) SelectSemaphoreTokenRowsByBucket(ctx context.Context, filter *SemaphoreOwnershipFilter) ([]*SemaphoreOwnershipRow, []byte, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SelectSemaphoreTokenRowsByBucket", ctx, filter)
+	ret0, _ := ret[0].([]*SemaphoreOwnershipRow)
+	ret1, _ := ret[1].([]byte)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// SelectSemaphoreTokenRowsByBucket indicates an expected call of SelectSemaphoreTokenRowsByBucket.
+func (mr *MockDBMockRecorder) SelectSemaphoreTokenRowsByBucket(ctx, filter any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreTokenRowsByBucket", reflect.TypeOf((*MockDB)(nil).SelectSemaphoreTokenRowsByBucket), ctx, filter)
 }
 
 // SelectShard mocks base method.
@@ -1726,6 +1740,20 @@ func (m *MocktableCRUD) EXPECT() *MocktableCRUDMockRecorder {
 	return m.recorder
 }
 
+// ClaimAsyncWorkflowQueue mocks base method.
+func (m *MocktableCRUD) ClaimAsyncWorkflowQueue(ctx context.Context, shardID int, sourceCluster string, rangeID int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClaimAsyncWorkflowQueue", ctx, shardID, sourceCluster, rangeID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ClaimAsyncWorkflowQueue indicates an expected call of ClaimAsyncWorkflowQueue.
+func (mr *MocktableCRUDMockRecorder) ClaimAsyncWorkflowQueue(ctx, shardID, sourceCluster, rangeID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimAsyncWorkflowQueue", reflect.TypeOf((*MocktableCRUD)(nil).ClaimAsyncWorkflowQueue), ctx, shardID, sourceCluster, rangeID)
+}
+
 // DeleteActiveClusterSelectionPolicy mocks base method.
 func (m *MocktableCRUD) DeleteActiveClusterSelectionPolicy(ctx context.Context, shardID int, domainID, workflowID, runID string) error {
 	m.ctrl.T.Helper()
@@ -2011,17 +2039,17 @@ func (mr *MocktableCRUDMockRecorder) GrantSemaphoreToken(ctx, row any) *gomock.C
 }
 
 // InsertAsyncWorkflowMessage mocks base method.
-func (m *MocktableCRUD) InsertAsyncWorkflowMessage(ctx context.Context, row *AsyncWorkflowMessageRow) error {
+func (m *MocktableCRUD) InsertAsyncWorkflowMessage(ctx context.Context, row *AsyncWorkflowMessageRow, rangeID int64) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "InsertAsyncWorkflowMessage", ctx, row)
+	ret := m.ctrl.Call(m, "InsertAsyncWorkflowMessage", ctx, row, rangeID)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // InsertAsyncWorkflowMessage indicates an expected call of InsertAsyncWorkflowMessage.
-func (mr *MocktableCRUDMockRecorder) InsertAsyncWorkflowMessage(ctx, row any) *gomock.Call {
+func (mr *MocktableCRUDMockRecorder) InsertAsyncWorkflowMessage(ctx, row, rangeID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertAsyncWorkflowMessage", reflect.TypeOf((*MocktableCRUD)(nil).InsertAsyncWorkflowMessage), ctx, row)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertAsyncWorkflowMessage", reflect.TypeOf((*MocktableCRUD)(nil).InsertAsyncWorkflowMessage), ctx, row, rangeID)
 }
 
 // InsertConfig mocks base method.
@@ -2907,22 +2935,6 @@ func (mr *MocktableCRUDMockRecorder) SelectSemaphoreOwnershipByToken(ctx, domain
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreOwnershipByToken", reflect.TypeOf((*MocktableCRUD)(nil).SelectSemaphoreOwnershipByToken), ctx, domainID, semaphoreName, bucket, tokenID)
 }
 
-// SelectSemaphoreOwnershipsByBucket mocks base method.
-func (m *MocktableCRUD) SelectSemaphoreOwnershipsByBucket(ctx context.Context, filter *SemaphoreOwnershipFilter) ([]*SemaphoreOwnershipRow, []byte, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SelectSemaphoreOwnershipsByBucket", ctx, filter)
-	ret0, _ := ret[0].([]*SemaphoreOwnershipRow)
-	ret1, _ := ret[1].([]byte)
-	ret2, _ := ret[2].(error)
-	return ret0, ret1, ret2
-}
-
-// SelectSemaphoreOwnershipsByBucket indicates an expected call of SelectSemaphoreOwnershipsByBucket.
-func (mr *MocktableCRUDMockRecorder) SelectSemaphoreOwnershipsByBucket(ctx, filter any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreOwnershipsByBucket", reflect.TypeOf((*MocktableCRUD)(nil).SelectSemaphoreOwnershipsByBucket), ctx, filter)
-}
-
 // SelectSemaphoreTaskControlRow mocks base method.
 func (m *MocktableCRUD) SelectSemaphoreTaskControlRow(ctx context.Context, filter *SemaphoreTaskControlFilter) (*SemaphoreTaskControlRow, error) {
 	m.ctrl.T.Helper()
@@ -2951,6 +2963,22 @@ func (m *MocktableCRUD) SelectSemaphoreTasks(ctx context.Context, filter *Semaph
 func (mr *MocktableCRUDMockRecorder) SelectSemaphoreTasks(ctx, filter any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreTasks", reflect.TypeOf((*MocktableCRUD)(nil).SelectSemaphoreTasks), ctx, filter)
+}
+
+// SelectSemaphoreTokenRowsByBucket mocks base method.
+func (m *MocktableCRUD) SelectSemaphoreTokenRowsByBucket(ctx context.Context, filter *SemaphoreOwnershipFilter) ([]*SemaphoreOwnershipRow, []byte, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SelectSemaphoreTokenRowsByBucket", ctx, filter)
+	ret0, _ := ret[0].([]*SemaphoreOwnershipRow)
+	ret1, _ := ret[1].([]byte)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// SelectSemaphoreTokenRowsByBucket indicates an expected call of SelectSemaphoreTokenRowsByBucket.
+func (mr *MocktableCRUDMockRecorder) SelectSemaphoreTokenRowsByBucket(ctx, filter any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreTokenRowsByBucket", reflect.TypeOf((*MocktableCRUD)(nil).SelectSemaphoreTokenRowsByBucket), ctx, filter)
 }
 
 // SelectShard mocks base method.
@@ -4805,20 +4833,20 @@ func (mr *MockSemaphoreTokenCRUDMockRecorder) SelectSemaphoreOwnershipByToken(ct
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreOwnershipByToken", reflect.TypeOf((*MockSemaphoreTokenCRUD)(nil).SelectSemaphoreOwnershipByToken), ctx, domainID, semaphoreName, bucket, tokenID)
 }
 
-// SelectSemaphoreOwnershipsByBucket mocks base method.
-func (m *MockSemaphoreTokenCRUD) SelectSemaphoreOwnershipsByBucket(ctx context.Context, filter *SemaphoreOwnershipFilter) ([]*SemaphoreOwnershipRow, []byte, error) {
+// SelectSemaphoreTokenRowsByBucket mocks base method.
+func (m *MockSemaphoreTokenCRUD) SelectSemaphoreTokenRowsByBucket(ctx context.Context, filter *SemaphoreOwnershipFilter) ([]*SemaphoreOwnershipRow, []byte, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SelectSemaphoreOwnershipsByBucket", ctx, filter)
+	ret := m.ctrl.Call(m, "SelectSemaphoreTokenRowsByBucket", ctx, filter)
 	ret0, _ := ret[0].([]*SemaphoreOwnershipRow)
 	ret1, _ := ret[1].([]byte)
 	ret2, _ := ret[2].(error)
 	return ret0, ret1, ret2
 }
 
-// SelectSemaphoreOwnershipsByBucket indicates an expected call of SelectSemaphoreOwnershipsByBucket.
-func (mr *MockSemaphoreTokenCRUDMockRecorder) SelectSemaphoreOwnershipsByBucket(ctx, filter any) *gomock.Call {
+// SelectSemaphoreTokenRowsByBucket indicates an expected call of SelectSemaphoreTokenRowsByBucket.
+func (mr *MockSemaphoreTokenCRUDMockRecorder) SelectSemaphoreTokenRowsByBucket(ctx, filter any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreOwnershipsByBucket", reflect.TypeOf((*MockSemaphoreTokenCRUD)(nil).SelectSemaphoreOwnershipsByBucket), ctx, filter)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectSemaphoreTokenRowsByBucket", reflect.TypeOf((*MockSemaphoreTokenCRUD)(nil).SelectSemaphoreTokenRowsByBucket), ctx, filter)
 }
 
 // MockSemaphoreTaskCRUD is a mock of SemaphoreTaskCRUD interface.
@@ -5082,18 +5110,32 @@ func (m *MockAsyncWorkflowQueueCRUD) EXPECT() *MockAsyncWorkflowQueueCRUDMockRec
 	return m.recorder
 }
 
-// InsertAsyncWorkflowMessage mocks base method.
-func (m *MockAsyncWorkflowQueueCRUD) InsertAsyncWorkflowMessage(ctx context.Context, row *AsyncWorkflowMessageRow) error {
+// ClaimAsyncWorkflowQueue mocks base method.
+func (m *MockAsyncWorkflowQueueCRUD) ClaimAsyncWorkflowQueue(ctx context.Context, shardID int, sourceCluster string, rangeID int64) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "InsertAsyncWorkflowMessage", ctx, row)
+	ret := m.ctrl.Call(m, "ClaimAsyncWorkflowQueue", ctx, shardID, sourceCluster, rangeID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ClaimAsyncWorkflowQueue indicates an expected call of ClaimAsyncWorkflowQueue.
+func (mr *MockAsyncWorkflowQueueCRUDMockRecorder) ClaimAsyncWorkflowQueue(ctx, shardID, sourceCluster, rangeID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimAsyncWorkflowQueue", reflect.TypeOf((*MockAsyncWorkflowQueueCRUD)(nil).ClaimAsyncWorkflowQueue), ctx, shardID, sourceCluster, rangeID)
+}
+
+// InsertAsyncWorkflowMessage mocks base method.
+func (m *MockAsyncWorkflowQueueCRUD) InsertAsyncWorkflowMessage(ctx context.Context, row *AsyncWorkflowMessageRow, rangeID int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InsertAsyncWorkflowMessage", ctx, row, rangeID)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // InsertAsyncWorkflowMessage indicates an expected call of InsertAsyncWorkflowMessage.
-func (mr *MockAsyncWorkflowQueueCRUDMockRecorder) InsertAsyncWorkflowMessage(ctx, row any) *gomock.Call {
+func (mr *MockAsyncWorkflowQueueCRUDMockRecorder) InsertAsyncWorkflowMessage(ctx, row, rangeID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertAsyncWorkflowMessage", reflect.TypeOf((*MockAsyncWorkflowQueueCRUD)(nil).InsertAsyncWorkflowMessage), ctx, row)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertAsyncWorkflowMessage", reflect.TypeOf((*MockAsyncWorkflowQueueCRUD)(nil).InsertAsyncWorkflowMessage), ctx, row, rangeID)
 }
 
 // RangeDeleteAsyncWorkflowMessages mocks base method.

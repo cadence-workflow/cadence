@@ -1410,7 +1410,7 @@ func (s *transferStandbyTaskExecutorSuite) TestProcessAcquireSemaphore_Pending()
 	workflowExecution, mutableState, decisionCompletionID, err := test.SetupWorkflowWithCompletedDecision(s.T(), s.mockShard, s.domainID)
 	s.NoError(err)
 
-	event, _, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, "some random semaphore", 30)
+	event, _, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "some random semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)})
 	s.NoError(err)
 	nextEventID := event.ID
 
@@ -1463,7 +1463,7 @@ func (s *transferStandbyTaskExecutorSuite) TestProcessAcquireSemaphore_Success()
 	workflowExecution, mutableState, decisionCompletionID, err := test.SetupWorkflowWithCompletedDecision(s.T(), s.mockShard, s.domainID)
 	s.NoError(err)
 
-	initiatedEvent, _, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, "some random semaphore", 30)
+	initiatedEvent, _, err := mutableState.AddSemaphoreAcquireInitiatedEvent(decisionCompletionID, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "some random semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)})
 	s.NoError(err)
 	event, err := mutableState.AddSemaphoreAcquiredEvent(initiatedEvent.ID, 3)
 	s.NoError(err)

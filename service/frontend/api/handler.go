@@ -378,24 +378,22 @@ func (wh *WorkflowHandler) PollForActivityTask(
 
 	err = wh.throttleRetry.Do(ctx, op)
 	if err != nil {
-		err = wh.cancelOutstandingPoll(ctx, err, domainID, persistence.TaskListTypeActivity, pollRequest.TaskList, pollerID)
-		if err != nil {
-			// For all other errors log an error and return it back to client.
-			ctxTimeout := "not-set"
-			ctxDeadline, ok := ctx.Deadline()
-			if ok {
-				ctxTimeout = ctxDeadline.Sub(callTime).String()
-			}
-			peerHostname, origErr := cadenceerrors.ExtractPeerHostname(err)
-			wh.GetLogger().Error("PollForActivityTask failed.",
-				tag.WorkflowTaskListName(pollRequest.GetTaskList().GetName()),
-				tag.Value(ctxTimeout),
-				tag.Error(origErr),
-				tag.PeerHostname(peerHostname))
-			return nil, err
+		if errors.Is(ctx.Err(), context.Canceled) {
+			// The worker closed its connection, nobody waits for the result. It must not count against our SLA.
+			return nil, nil
 		}
-		// Must be cancellation error.  Doesn't matter what we return here.  Client already went away.
-		return nil, nil
+		ctxTimeout := "not-set"
+		ctxDeadline, ok := ctx.Deadline()
+		if ok {
+			ctxTimeout = ctxDeadline.Sub(callTime).String()
+		}
+		peerHostname, origErr := cadenceerrors.ExtractPeerHostname(err)
+		wh.GetLogger().Error("PollForActivityTask failed.",
+			tag.WorkflowTaskListName(pollRequest.GetTaskList().GetName()),
+			tag.Value(ctxTimeout),
+			tag.Error(origErr),
+			tag.PeerHostname(peerHostname))
+		return nil, err
 	}
 
 	return &types.PollForActivityTaskResponse{
@@ -519,25 +517,22 @@ func (wh *WorkflowHandler) PollForDecisionTask(
 
 	err = wh.throttleRetry.Do(ctx, op)
 	if err != nil {
-		err = wh.cancelOutstandingPoll(ctx, err, domainID, persistence.TaskListTypeDecision, pollRequest.TaskList, pollerID)
-		if err != nil {
-			// For all other errors log an error and return it back to client.
-			ctxTimeout := "not-set"
-			ctxDeadline, ok := ctx.Deadline()
-			if ok {
-				ctxTimeout = ctxDeadline.Sub(callTime).String()
-			}
-			peerHostname, origErr := cadenceerrors.ExtractPeerHostname(err)
-			wh.GetLogger().Error("PollForDecisionTask failed.",
-				tag.WorkflowTaskListName(pollRequest.GetTaskList().GetName()),
-				tag.Value(ctxTimeout),
-				tag.Error(origErr),
-				tag.PeerHostname(peerHostname))
-			return nil, err
+		if errors.Is(ctx.Err(), context.Canceled) {
+			// The worker closed its connection, nobody waits for the result. It must not count against our SLA.
+			return nil, nil
 		}
-
-		// Must be cancellation error.  Doesn't matter what we return here.  Client already went away.
-		return nil, nil
+		ctxTimeout := "not-set"
+		ctxDeadline, ok := ctx.Deadline()
+		if ok {
+			ctxTimeout = ctxDeadline.Sub(callTime).String()
+		}
+		peerHostname, origErr := cadenceerrors.ExtractPeerHostname(err)
+		wh.GetLogger().Error("PollForDecisionTask failed.",
+			tag.WorkflowTaskListName(pollRequest.GetTaskList().GetName()),
+			tag.Value(ctxTimeout),
+			tag.Error(origErr),
+			tag.PeerHostname(peerHostname))
+		return nil, err
 	}
 
 	tags = append(tags, []tag.Tag{tag.WorkflowID(
@@ -608,31 +603,6 @@ func (wh *WorkflowHandler) checkBadBinary(domainEntry *cache.DomainCacheEntry, b
 		}
 	}
 	return nil
-}
-
-func (wh *WorkflowHandler) cancelOutstandingPoll(ctx context.Context, err error, domainID string, taskListType int32,
-	taskList *types.TaskList, pollerID string) error {
-	// First check if this err is due to context cancellation.  This means client connection to frontend is closed.
-	if ctx.Err() == context.Canceled {
-		// Our rpc stack does not propagates context cancellation to the other service.  Lets make an explicit
-		// call to matching to notify this poller is gone to prevent any tasks being dispatched to zombie pollers.
-		err = wh.GetMatchingClient().CancelOutstandingPoll(context.Background(), &types.CancelOutstandingPollRequest{
-			DomainUUID:   domainID,
-			TaskListType: common.Int32Ptr(taskListType),
-			TaskList:     taskList,
-			PollerID:     pollerID,
-		})
-		// We can not do much if this call fails.  Just log the error and move on
-		if err != nil {
-			wh.GetLogger().Warn("Failed to cancel outstanding poller.",
-				tag.WorkflowTaskListName(taskList.GetName()), tag.Error(err))
-		}
-
-		// Clear error as we don't want to report context cancellation error to count against our SLA
-		return nil
-	}
-
-	return err
 }
 
 // RecordActivityTaskHeartbeat - Record Activity Task Heart beat.
@@ -2242,6 +2212,11 @@ func (wh *WorkflowHandler) SignalWithStartWorkflowExecutionAsync(
 	err := wh.validateSignalWithStartWorkflowExecutionRequest(ctx, signalWithStartRequest.SignalWithStartWorkflowExecutionRequest, scope)
 	if err != nil {
 		return nil, err
+	}
+	if signalWithStartRequest.GetRequestID() == "" {
+		// TODO(c-warren): Remove this once we've validated history backed queues
+		// Count signalWithStartRequests with an empty requestID for history backed queues
+		scope.IncCounter(metrics.AsyncRequestMissingRequestID)
 	}
 	producer, err := wh.producerManager.GetProducerByDomain(signalWithStartRequest.GetDomain())
 	if err != nil {

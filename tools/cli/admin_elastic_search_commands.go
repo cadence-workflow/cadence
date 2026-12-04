@@ -155,7 +155,7 @@ func AdminIndex(c *cli.Context) error {
 			}
 			req = elastic.NewBulkIndexRequest().
 				Index(indexName).
-				Type(elasticsearch.GetESDocType()).
+				Type(bulkDocType(c)).
 				Id(docID).
 				VersionType(versionTypeExternal).
 				Version(message.GetVersion()).
@@ -163,7 +163,7 @@ func AdminIndex(c *cli.Context) error {
 		case indexer.MessageTypeDelete:
 			req = elastic.NewBulkDeleteRequest().
 				Index(indexName).
-				Type(elasticsearch.GetESDocType()).
+				Type(bulkDocType(c)).
 				Id(docID).
 				VersionType(versionTypeExternal).
 				Version(message.GetVersion())
@@ -171,7 +171,7 @@ func AdminIndex(c *cli.Context) error {
 			req = elastic.NewBulkIndexRequest().
 				OpType("create").
 				Index(indexName).
-				Type(elasticsearch.GetESDocType()).
+				Type(bulkDocType(c)).
 				Id(docID).
 				VersionType("internal")
 		default:
@@ -248,7 +248,7 @@ func AdminDelete(c *cli.Context) error {
 		docID := strings.TrimSpace(line[1]) + elasticsearch.GetESDocDelimiter() + strings.TrimSpace(line[2])
 		req := elastic.NewBulkDeleteRequest().
 			Index(indexName).
-			Type(elasticsearch.GetESDocType()).
+			Type(bulkDocType(c)).
 			Id(docID).
 			VersionType(versionTypeExternal).
 			Version(math.MaxInt64)
@@ -583,4 +583,14 @@ func wrapWithTag(content string, tag string, property string) string {
 		content = "\n" + content
 	}
 	return "<" + tag + property + ">" + content + "</" + tag + ">\n"
+}
+
+// bulkDocType returns the document type to put in bulk action lines.
+// It is omitted by default because OpenSearch rejects _type and ES 7+ does not need it.
+// ES 6 requires _type, so it can be re-enabled via a flag.
+func bulkDocType(c *cli.Context) string {
+	if c.Bool(FlagIncludeDocType) {
+		return elasticsearch.GetESDocType()
+	}
+	return ""
 }

@@ -150,9 +150,10 @@ func TestTaskStoreWithBudgetManager(t *testing.T) {
 	t.Run("Budget manager enforces capacity limits", func(t *testing.T) {
 		maxCount := 5
 
+		// the byte limit is large, so that only the count limit applies
 		budgetManager := cache.NewBudgetManager(
 			"test-replication-cache",
-			dynamicproperties.GetIntPropertyFn(1000),
+			dynamicproperties.GetIntPropertyFn(10000),
 			dynamicproperties.GetIntPropertyFn(maxCount),
 			cache.AdmissionOptimistic,
 			0,

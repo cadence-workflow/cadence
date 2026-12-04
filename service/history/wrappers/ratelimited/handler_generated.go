@@ -189,6 +189,10 @@ func (h *historyHandler) ReplicateEventsV2(ctx context.Context, rp1 *types.Repli
 	return h.wrapped.ReplicateEventsV2(ctx, rp1)
 }
 
+func (h *historyHandler) ReplicateWorkflowPreparingEnded(ctx context.Context, rp1 *types.ReplicateWorkflowPreparingEndedRequest) (err error) {
+	return h.wrapped.ReplicateWorkflowPreparingEnded(ctx, rp1)
+}
+
 func (h *historyHandler) RequestCancelWorkflowExecution(ctx context.Context, hp1 *types.HistoryRequestCancelWorkflowExecutionRequest) (err error) {
 	return h.wrapped.RequestCancelWorkflowExecution(ctx, hp1)
 }

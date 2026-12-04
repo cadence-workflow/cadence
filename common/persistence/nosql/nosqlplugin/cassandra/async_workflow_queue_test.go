@@ -188,46 +188,136 @@ func TestSelectAsyncWorkflowMessages(t *testing.T) {
 	}
 }
 
+var (
+	asyncControlRowNull = map[string]any{"type": 1, "range_id": nil}
+	asyncMessageRow     = map[string]any{"type": 0}
+)
+
+func asyncControlRow(rangeID int64) map[string]any {
+	return map[string]any{"type": 1, "range_id": rangeID}
+}
+
+// A single conditional update that is not applied returns only its condition column, without the key.
+var asyncClaimResultNull = map[string]any{"range_id": nil}
+
+func asyncClaimResult(rangeID int64) map[string]any {
+	return map[string]any{"range_id": rangeID}
+}
+
+func wantAsyncClaimQuery(rangeID int64) string {
+	return sanitizedRenderedQuery(templateClaimAsyncWorkflowQueueQuery, rangeID, 3, 1, "c1", -12345, rangeID)
+}
+
+func wantAsyncFirstClaimQuery(rangeID int64) string {
+	return sanitizedRenderedQuery(templateFirstClaimAsyncWorkflowQueueQuery, rangeID, 3, 1, "c1", -12345)
+}
+
 func TestInsertAsyncWorkflowMessage(t *testing.T) {
 	created := time.Date(2025, 1, 6, 15, 0, 0, 0, time.UTC)
-	const wantQuery = `INSERT INTO async_workflow_queue ` +
+	const wantInsert = `INSERT INTO async_workflow_queue ` +
 		`(shard_id, type, source_cluster, message_id, message_payload, message_payload_encoding, domain_name, workflow_id, request_id, request_type, created_time) ` +
 		`VALUES (3, 0, c1, 11, [112 97 121 108 111 97 100], thriftrw, domain, wf, req, 1, 2025-01-06T15:00:00Z) IF NOT EXISTS`
-	insertErr := errors.New("insert failed")
+	const rangeID = int64(7)
+	sessionErr := errors.New("batch failed")
 
 	tests := []struct {
-		name    string
-		applied bool
-		casErr  error
-		assert  func(t *testing.T, err error)
+		name string
+		// results are the scripted MapExecuteBatchCAS results, one per attempt.
+		results []fakeBatchCASResult
+		// wantClaims is the claim statement used by each attempt.
+		wantClaims []string
+		assert     func(t *testing.T, err error)
 	}{
 		{
-			name:    "new message id: insert applies",
-			applied: true,
-			assert:  func(t *testing.T, err error) { require.NoError(t, err) },
+			name:       "applied on the first attempt",
+			results:    []fakeBatchCASResult{{applied: true}},
+			wantClaims: []string{wantAsyncClaimQuery(rangeID)},
+			assert:     func(t *testing.T, err error) { require.NoError(t, err) },
 		},
 		{
-			name:    "message id already exists: condition failure",
-			applied: false,
+			name:       "control row claimed by a higher range id: shard condition failure, one attempt",
+			results:    []fakeBatchCASResult{{rows: []map[string]any{asyncControlRow(9)}}},
+			wantClaims: []string{wantAsyncClaimQuery(rangeID)},
 			assert: func(t *testing.T, err error) {
-				var conditionFailure *nosqlplugin.ConditionFailure
-				require.ErrorAs(t, err, &conditionFailure)
+				var failure *nosqlplugin.ShardOperationConditionFailure
+				require.ErrorAs(t, err, &failure)
+				assert.Equal(t, int64(9), failure.RangeID)
 			},
 		},
 		{
-			name:   "query error is returned",
-			casErr: insertErr,
-			assert: func(t *testing.T, err error) { require.ErrorIs(t, err, insertErr) },
+			name:       "message id exists and range id fine: condition failure, one attempt",
+			results:    []fakeBatchCASResult{{rows: []map[string]any{asyncMessageRow, asyncControlRow(7)}}},
+			wantClaims: []string{wantAsyncClaimQuery(rangeID)},
+			assert: func(t *testing.T, err error) {
+				var failure *nosqlplugin.ConditionFailure
+				require.ErrorAs(t, err, &failure)
+			},
+		},
+		{
+			name:       "message id exists and range id above the request: the fence wins",
+			results:    []fakeBatchCASResult{{rows: []map[string]any{asyncMessageRow, asyncControlRow(9)}}},
+			wantClaims: []string{wantAsyncClaimQuery(rangeID)},
+			assert: func(t *testing.T, err error) {
+				var failure *nosqlplugin.ShardOperationConditionFailure
+				require.ErrorAs(t, err, &failure)
+				assert.Equal(t, int64(9), failure.RangeID)
+			},
+		},
+		{
+			name: "no control row yet: second attempt uses the first-claim statement",
+			results: []fakeBatchCASResult{
+				{},
+				{applied: true},
+			},
+			wantClaims: []string{wantAsyncClaimQuery(rangeID), wantAsyncFirstClaimQuery(rangeID)},
+			assert:     func(t *testing.T, err error) { require.NoError(t, err) },
+		},
+		{
+			name: "control row with null range id: second attempt uses the first-claim statement",
+			results: []fakeBatchCASResult{
+				{rows: []map[string]any{asyncControlRowNull}},
+				{applied: true},
+			},
+			wantClaims: []string{wantAsyncClaimQuery(rangeID), wantAsyncFirstClaimQuery(rangeID)},
+			assert:     func(t *testing.T, err error) { require.NoError(t, err) },
+		},
+		{
+			name: "lower range id claimed between attempts: third attempt uses the claim statement",
+			results: []fakeBatchCASResult{
+				{},
+				{rows: []map[string]any{asyncControlRow(5)}},
+				{applied: true},
+			},
+			wantClaims: []string{wantAsyncClaimQuery(rangeID), wantAsyncFirstClaimQuery(rangeID), wantAsyncClaimQuery(rangeID)},
+			assert:     func(t *testing.T, err error) { require.NoError(t, err) },
+		},
+		{
+			name: "three attempts never resolve: plain error",
+			results: []fakeBatchCASResult{
+				{},
+				{rows: []map[string]any{asyncControlRow(5)}},
+				{},
+			},
+			wantClaims: []string{wantAsyncClaimQuery(rangeID), wantAsyncFirstClaimQuery(rangeID), wantAsyncClaimQuery(rangeID)},
+			assert: func(t *testing.T, err error) {
+				require.Error(t, err)
+				var shardFailure *nosqlplugin.ShardOperationConditionFailure
+				var conditionFailure *nosqlplugin.ConditionFailure
+				assert.False(t, errors.As(err, &shardFailure))
+				assert.False(t, errors.As(err, &conditionFailure))
+			},
+		},
+		{
+			name:       "session error is returned unchanged",
+			results:    []fakeBatchCASResult{{err: sessionErr}},
+			wantClaims: []string{wantAsyncClaimQuery(rangeID)},
+			assert:     func(t *testing.T, err error) { require.Equal(t, sessionErr, err) },
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			ctrl := gomock.NewController(t)
-			query := gocql.NewMockQuery(ctrl)
-			query.EXPECT().WithContext(gomock.Any()).Return(query).Times(1)
-			query.EXPECT().MapScanCAS(gomock.Any()).Return(tc.applied, tc.casErr).Times(1)
-			session := &fakeSession{query: query}
+			session := &fakeSession{mapExecuteBatchCASResults: tc.results}
 			db := newTestCDB(t, session)
 
 			err := db.InsertAsyncWorkflowMessage(context.Background(), &nosqlplugin.AsyncWorkflowMessageRow{
@@ -241,10 +331,125 @@ func TestInsertAsyncWorkflowMessage(t *testing.T) {
 				Payload:         []byte("payload"),
 				PayloadEncoding: "thriftrw",
 				CreatedTime:     created,
-			})
+			}, rangeID)
 
-			assert.Equal(t, []string{wantQuery}, session.queries)
 			tc.assert(t, err)
+			require.Len(t, session.batches, len(tc.wantClaims))
+			for i, batch := range session.batches {
+				assert.Equal(t, []string{wantInsert, tc.wantClaims[i]}, batch.queries)
+			}
+			assert.Equal(t, len(tc.wantClaims), session.mapExecuteBatchCASCalls)
+			for _, res := range session.mapExecuteBatchCASResults[:session.mapExecuteBatchCASCalls] {
+				assert.True(t, res.iter.closed)
+			}
+		})
+	}
+}
+
+func TestClaimAsyncWorkflowQueue(t *testing.T) {
+	const rangeID = int64(7)
+	claimErr := errors.New("claim failed")
+	applied := func(map[string]interface{}) (bool, error) { return true, nil }
+	notAppliedWith := func(row map[string]any) func(map[string]interface{}) (bool, error) {
+		return func(prev map[string]interface{}) (bool, error) {
+			for k, v := range row {
+				prev[k] = v
+			}
+			return false, nil
+		}
+	}
+
+	tests := []struct {
+		name        string
+		casResults  []func(map[string]interface{}) (bool, error)
+		wantQueries []string
+		assert      func(t *testing.T, err error)
+	}{
+		{
+			name:        "applied first time",
+			casResults:  []func(map[string]interface{}) (bool, error){applied},
+			wantQueries: []string{wantAsyncClaimQuery(rangeID)},
+			assert:      func(t *testing.T, err error) { require.NoError(t, err) },
+		},
+		{
+			name:        "higher stored range id: shard condition failure",
+			casResults:  []func(map[string]interface{}) (bool, error){notAppliedWith(asyncClaimResult(9))},
+			wantQueries: []string{wantAsyncClaimQuery(rangeID)},
+			assert: func(t *testing.T, err error) {
+				var failure *nosqlplugin.ShardOperationConditionFailure
+				require.ErrorAs(t, err, &failure)
+				assert.Equal(t, int64(9), failure.RangeID)
+			},
+		},
+		{
+			name: "missing row falls back to the first-claim statement",
+			casResults: []func(map[string]interface{}) (bool, error){
+				func(map[string]interface{}) (bool, error) { return false, nil },
+				applied,
+			},
+			wantQueries: []string{wantAsyncClaimQuery(rangeID), wantAsyncFirstClaimQuery(rangeID)},
+			assert:      func(t *testing.T, err error) { require.NoError(t, err) },
+		},
+		{
+			name: "null range id falls back to the first-claim statement",
+			casResults: []func(map[string]interface{}) (bool, error){
+				notAppliedWith(asyncClaimResultNull),
+				applied,
+			},
+			wantQueries: []string{wantAsyncClaimQuery(rangeID), wantAsyncFirstClaimQuery(rangeID)},
+			assert:      func(t *testing.T, err error) { require.NoError(t, err) },
+		},
+		{
+			name: "lower range id claimed between attempts: third attempt uses the claim statement",
+			casResults: []func(map[string]interface{}) (bool, error){
+				notAppliedWith(asyncClaimResultNull),
+				notAppliedWith(asyncClaimResult(5)),
+				applied,
+			},
+			wantQueries: []string{wantAsyncClaimQuery(rangeID), wantAsyncFirstClaimQuery(rangeID), wantAsyncClaimQuery(rangeID)},
+			assert:      func(t *testing.T, err error) { require.NoError(t, err) },
+		},
+		{
+			name: "three attempts never resolve: plain error",
+			casResults: []func(map[string]interface{}) (bool, error){
+				notAppliedWith(asyncClaimResultNull),
+				notAppliedWith(asyncClaimResult(5)),
+				notAppliedWith(asyncClaimResultNull),
+			},
+			wantQueries: []string{wantAsyncClaimQuery(rangeID), wantAsyncFirstClaimQuery(rangeID), wantAsyncClaimQuery(rangeID)},
+			assert: func(t *testing.T, err error) {
+				require.Error(t, err)
+				var shardFailure *nosqlplugin.ShardOperationConditionFailure
+				assert.False(t, errors.As(err, &shardFailure))
+			},
+		},
+		{
+			name: "session error is returned unchanged",
+			casResults: []func(map[string]interface{}) (bool, error){
+				func(map[string]interface{}) (bool, error) { return false, claimErr },
+			},
+			wantQueries: []string{wantAsyncClaimQuery(rangeID)},
+			assert:      func(t *testing.T, err error) { require.Equal(t, claimErr, err) },
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			query := gocql.NewMockQuery(ctrl)
+			query.EXPECT().WithContext(gomock.Any()).Return(query).Times(len(tc.casResults))
+			var calls []any
+			for _, fn := range tc.casResults {
+				calls = append(calls, query.EXPECT().MapScanCAS(gomock.Any()).DoAndReturn(fn).Times(1))
+			}
+			gomock.InOrder(calls...)
+			session := &fakeSession{query: query}
+			db := newTestCDB(t, session)
+
+			err := db.ClaimAsyncWorkflowQueue(context.Background(), 3, "c1", rangeID)
+
+			tc.assert(t, err)
+			assert.Equal(t, tc.wantQueries, session.queries)
 		})
 	}
 }
