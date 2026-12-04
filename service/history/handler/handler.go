@@ -196,7 +196,7 @@ func (h *handlerImpl) Start() {
 	h.queueTaskProcessor = task.NewRateLimitedProcessor(taskProcessor, taskRateLimiter)
 	h.queueTaskProcessor.Start()
 
-	h.visibilityTaskProcessor, err = newVisibilityTaskProcessor(h.Resource, h.config)
+	h.visibilityTaskProcessor, err = newVisibilityTaskProcessor(h.Resource, h.config, taskRateLimiter)
 	if err != nil {
 		h.GetLogger().Fatal("Creating visibility task processor failed", tag.Error(err))
 	}
@@ -243,9 +243,11 @@ func (h *handlerImpl) Start() {
 // newVisibilityTaskProcessor creates the task processor of the visibility queue.
 // The visibility queue has its own task processor, so a visibility backlog doesn't take workers from transfer and timer tasks.
 // It also has its own priority assigner, so visibility tasks don't use up the per-domain priority budget of the shared processor.
-func newVisibilityTaskProcessor(res resource.Resource, config *config.Config) (task.Processor, error) {
+// It shares the rate limiter of the shared processor, so visibility tasks still count against the domain's task scheduling budget,
+// as they did when they were transfer tasks.
+func newVisibilityTaskProcessor(res resource.Resource, config *config.Config, rateLimiter task.RateLimiter) (task.Processor, error) {
 	logger := res.GetLogger().WithTags(tag.ComponentVisibilityQueue)
-	return task.NewProcessor(
+	processor, err := task.NewProcessor(
 		task.NewPriorityAssigner(
 			res.GetClusterMetadata().GetCurrentClusterName(),
 			res.GetDomainCache(),
@@ -261,6 +263,10 @@ func newVisibilityTaskProcessor(res resource.Resource, config *config.Config) (t
 		res.GetTimeSource(),
 		res.GetDomainCache(),
 	)
+	if err != nil {
+		return nil, err
+	}
+	return task.NewRateLimitedProcessor(processor, rateLimiter), nil
 }
 
 // Stop stops the handler

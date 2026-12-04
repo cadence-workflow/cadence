@@ -56,6 +56,7 @@ import (
 	"github.com/uber/cadence/service/history/failover"
 	"github.com/uber/cadence/service/history/resource"
 	"github.com/uber/cadence/service/history/shard"
+	"github.com/uber/cadence/service/history/task"
 	"github.com/uber/cadence/service/history/workflowcache"
 )
 
@@ -4174,10 +4175,17 @@ func TestNewVisibilityTaskProcessor(t *testing.T) {
 	cfg := config.NewForTest()
 	cfg.VisibilityTaskSchedulerWorkerCount = dynamicproperties.GetIntPropertyFn(2)
 
-	processor, err := newVisibilityTaskProcessor(res, cfg)
+	rateLimiter := task.NewMockRateLimiter(ctrl)
+	// the visibility processor must go through the rate limiter it is given, so it can't submit a task the limiter rejects
+	rateLimiter.EXPECT().Allow(gomock.Any()).Return(false).Times(1)
+
+	processor, err := newVisibilityTaskProcessor(res, cfg, rateLimiter)
 	require.NoError(t, err)
 	require.NotNil(t, processor)
 
 	processor.Start()
-	processor.Stop()
+	defer processor.Stop()
+	submitted, err := processor.TrySubmit(task.NewMockTask(ctrl))
+	require.NoError(t, err)
+	assert.False(t, submitted)
 }
