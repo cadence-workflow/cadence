@@ -58,8 +58,12 @@ func (sh *nosqlAsyncWorkflowQueueStore) EnqueueAsyncWorkflowMessage(ctx context.
 		Payload:         request.Payload,
 		PayloadEncoding: string(request.PayloadEncoding),
 		CreatedTime:     request.CurrentTimeStamp,
-	})
+	}, request.RangeID)
 	if err != nil {
+		var shardFailure *nosqlplugin.ShardOperationConditionFailure
+		if errors.As(err, &shardFailure) {
+			return asyncWorkflowQueueOwnershipLostError(request.ShardID, request.SourceCluster, request.RangeID, shardFailure)
+		}
 		var conditionFailure *nosqlplugin.ConditionFailure
 		if errors.As(err, &conditionFailure) {
 			return &persistence.ConditionFailedError{
@@ -69,6 +73,32 @@ func (sh *nosqlAsyncWorkflowQueueStore) EnqueueAsyncWorkflowMessage(ctx context.
 		return convertCommonErrors(storeShard.db, "EnqueueAsyncWorkflowMessage", err)
 	}
 	return nil
+}
+
+func (sh *nosqlAsyncWorkflowQueueStore) ClaimAsyncWorkflowQueue(ctx context.Context, request *persistence.ClaimAsyncWorkflowQueueRequest) error {
+	storeShard, err := sh.GetStoreShardByHistoryShard(request.ShardID)
+	if err != nil {
+		return err
+	}
+
+	err = storeShard.db.ClaimAsyncWorkflowQueue(ctx, request.ShardID, request.SourceCluster, request.RangeID)
+	if err != nil {
+		var shardFailure *nosqlplugin.ShardOperationConditionFailure
+		if errors.As(err, &shardFailure) {
+			return asyncWorkflowQueueOwnershipLostError(request.ShardID, request.SourceCluster, request.RangeID, shardFailure)
+		}
+		return convertCommonErrors(storeShard.db, "ClaimAsyncWorkflowQueue", err)
+	}
+	return nil
+}
+
+// asyncWorkflowQueueOwnershipLostError reports that the queue is claimed by a higher range id than the caller's.
+func asyncWorkflowQueueOwnershipLostError(shardID int, sourceCluster string, requestRangeID int64, failure *nosqlplugin.ShardOperationConditionFailure) error {
+	return &persistence.ShardOwnershipLostError{
+		ShardID: shardID,
+		Msg: fmt.Sprintf("async workflow queue for shard %d source %q is claimed by range id %d, request has %d",
+			shardID, sourceCluster, failure.RangeID, requestRangeID),
+	}
 }
 
 func (sh *nosqlAsyncWorkflowQueueStore) ReadAsyncWorkflowMessages(ctx context.Context, request *persistence.ReadAsyncWorkflowMessagesRequest) (*persistence.ReadAsyncWorkflowMessagesResponse, error) {

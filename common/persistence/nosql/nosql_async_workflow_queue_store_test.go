@@ -45,11 +45,12 @@ func TestNoSQLAsyncWorkflowQueueStoreMappings(t *testing.T) {
 	t.Run("enqueue", func(t *testing.T) {
 		store, db, sharded, storeShard := newTestAsyncWorkflowQueueStore(t)
 		sharded.EXPECT().GetStoreShardByHistoryShard(3).Return(storeShard, nil)
-		db.EXPECT().InsertAsyncWorkflowMessage(ctx, row).Return(nil)
+		db.EXPECT().InsertAsyncWorkflowMessage(ctx, row, int64(7)).Return(nil)
 
 		err := store.EnqueueAsyncWorkflowMessage(ctx, &persistence.InternalEnqueueAsyncWorkflowMessageRequest{
 			EnqueueAsyncWorkflowMessageRequest: &persistence.EnqueueAsyncWorkflowMessageRequest{
 				ShardID:         3,
+				RangeID:         7,
 				SourceCluster:   "c1",
 				MessageID:       11,
 				DomainName:      "domain",
@@ -127,7 +128,7 @@ func TestNoSQLAsyncWorkflowQueueStoreDuplicateMessage(t *testing.T) {
 	ctx := context.Background()
 	store, db, sharded, storeShard := newTestAsyncWorkflowQueueStore(t)
 	sharded.EXPECT().GetStoreShardByHistoryShard(3).Return(storeShard, nil)
-	db.EXPECT().InsertAsyncWorkflowMessage(ctx, gomock.Any()).Return(nosqlplugin.NewConditionFailure("asyncWorkflowQueue"))
+	db.EXPECT().InsertAsyncWorkflowMessage(ctx, gomock.Any(), gomock.Any()).Return(nosqlplugin.NewConditionFailure("asyncWorkflowQueue"))
 
 	err := store.EnqueueAsyncWorkflowMessage(ctx, &persistence.InternalEnqueueAsyncWorkflowMessageRequest{
 		EnqueueAsyncWorkflowMessageRequest: &persistence.EnqueueAsyncWorkflowMessageRequest{ShardID: 3, SourceCluster: "c1", MessageID: 7},
@@ -161,7 +162,7 @@ func TestNoSQLAsyncWorkflowQueueStoreErrors(t *testing.T) {
 		{
 			name: "EnqueueAsyncWorkflowMessage",
 			expectDB: func(db *nosqlplugin.MockDB, err error) {
-				db.EXPECT().InsertAsyncWorkflowMessage(ctx, gomock.Any()).Return(err)
+				db.EXPECT().InsertAsyncWorkflowMessage(ctx, gomock.Any(), gomock.Any()).Return(err)
 			},
 			call: func(store *nosqlAsyncWorkflowQueueStore) error {
 				return store.EnqueueAsyncWorkflowMessage(ctx, &persistence.InternalEnqueueAsyncWorkflowMessageRequest{
@@ -239,4 +240,86 @@ func TestNoSQLAsyncWorkflowQueueStoreErrors(t *testing.T) {
 			assert.Contains(t, internalErr.Message, "boom")
 		})
 	}
+}
+
+func TestNoSQLAsyncWorkflowQueueStoreFence(t *testing.T) {
+	ctx := context.Background()
+	enqueueRequest := &persistence.InternalEnqueueAsyncWorkflowMessageRequest{
+		EnqueueAsyncWorkflowMessageRequest: &persistence.EnqueueAsyncWorkflowMessageRequest{ShardID: 3, SourceCluster: "c1", MessageID: 1, RangeID: 7},
+	}
+	claimRequest := &persistence.ClaimAsyncWorkflowQueueRequest{ShardID: 3, SourceCluster: "c1", RangeID: 7}
+
+	tests := []struct {
+		name     string
+		expectDB func(db *nosqlplugin.MockDB)
+		call     func(store *nosqlAsyncWorkflowQueueStore) error
+	}{
+		{
+			name: "enqueue fenced",
+			expectDB: func(db *nosqlplugin.MockDB) {
+				db.EXPECT().InsertAsyncWorkflowMessage(ctx, gomock.Any(), int64(7)).Return(&nosqlplugin.ShardOperationConditionFailure{RangeID: 9})
+			},
+			call: func(store *nosqlAsyncWorkflowQueueStore) error {
+				return store.EnqueueAsyncWorkflowMessage(ctx, enqueueRequest)
+			},
+		},
+		{
+			name: "claim fenced",
+			expectDB: func(db *nosqlplugin.MockDB) {
+				db.EXPECT().ClaimAsyncWorkflowQueue(ctx, 3, "c1", int64(7)).Return(&nosqlplugin.ShardOperationConditionFailure{RangeID: 9})
+			},
+			call: func(store *nosqlAsyncWorkflowQueueStore) error {
+				return store.ClaimAsyncWorkflowQueue(ctx, claimRequest)
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store, db, sharded, storeShard := newTestAsyncWorkflowQueueStore(t)
+			sharded.EXPECT().GetStoreShardByHistoryShard(3).Return(storeShard, nil)
+			tc.expectDB(db)
+
+			err := tc.call(store)
+			var lost *persistence.ShardOwnershipLostError
+			require.ErrorAs(t, err, &lost)
+			assert.Equal(t, 3, lost.ShardID)
+		})
+	}
+}
+
+func TestNoSQLAsyncWorkflowQueueStoreClaim(t *testing.T) {
+	ctx := context.Background()
+	request := &persistence.ClaimAsyncWorkflowQueueRequest{ShardID: 3, SourceCluster: "c1", RangeID: 7}
+
+	t.Run("success", func(t *testing.T) {
+		store, db, sharded, storeShard := newTestAsyncWorkflowQueueStore(t)
+		sharded.EXPECT().GetStoreShardByHistoryShard(3).Return(storeShard, nil)
+		db.EXPECT().ClaimAsyncWorkflowQueue(ctx, 3, "c1", int64(7)).Return(nil)
+
+		require.NoError(t, store.ClaimAsyncWorkflowQueue(ctx, request))
+	})
+
+	t.Run("shard lookup error", func(t *testing.T) {
+		store, _, sharded, _ := newTestAsyncWorkflowQueueStore(t)
+		lookupErr := errors.New("no such shard")
+		sharded.EXPECT().GetStoreShardByHistoryShard(3).Return(nil, lookupErr)
+
+		assert.Same(t, lookupErr, store.ClaimAsyncWorkflowQueue(ctx, request))
+	})
+
+	t.Run("db error is converted", func(t *testing.T) {
+		store, db, sharded, storeShard := newTestAsyncWorkflowQueueStore(t)
+		sharded.EXPECT().GetStoreShardByHistoryShard(3).Return(storeShard, nil)
+		db.EXPECT().ClaimAsyncWorkflowQueue(ctx, 3, "c1", int64(7)).Return(errors.New("boom"))
+		db.EXPECT().IsNotFoundError(gomock.Any()).Return(false)
+		db.EXPECT().IsTimeoutError(gomock.Any()).Return(false)
+		db.EXPECT().IsThrottlingError(gomock.Any()).Return(false)
+		db.EXPECT().IsDBUnavailableError(gomock.Any()).Return(false)
+
+		err := store.ClaimAsyncWorkflowQueue(ctx, request)
+		var internalErr *types.InternalServiceError
+		require.ErrorAs(t, err, &internalErr)
+		assert.Contains(t, internalErr.Message, "ClaimAsyncWorkflowQueue")
+		assert.Contains(t, internalErr.Message, "boom")
+	})
 }
