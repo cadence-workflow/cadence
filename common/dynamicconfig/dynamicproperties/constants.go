@@ -2514,7 +2514,7 @@ const (
 	// Read from the primary database-backed operational dynamic config store.
 	// KeyName: matching.shardTaskListsByHashForShardManager
 	// Value type: Bool
-	// Default value: false
+	// Default value: true
 	// Allowed filters: N/A
 	MatchingShardTaskListsByHashForShardManager
 
@@ -2527,7 +2527,7 @@ const (
 	// Read from the primary database-backed operational dynamic config store.
 	// KeyName: matching.hashDomainIDForShardManager
 	// Value type: Bool
-	// Default value: false
+	// Default value: true
 	// Allowed filters: N/A
 	MatchingHashDomainIDForShardManager
 
@@ -5563,12 +5563,12 @@ var BoolKeys = map[BoolKey]DynamicBool{
 	MatchingShardTaskListsByHashForShardManager: {
 		KeyName:      "matching.shardTaskListsByHashForShardManager",
 		Description:  "MatchingShardTaskListsByHashForShardManager hashes task lists into a fixed set of shards in the shard manager",
-		DefaultValue: false,
+		DefaultValue: true,
 	},
 	MatchingHashDomainIDForShardManager: {
 		KeyName:      "matching.hashDomainIDForShardManager",
 		Description:  "MatchingHashDomainIDForShardManager adds the domain ID to the task list hash, so task lists that share a name across domains land on different shards",
-		DefaultValue: false,
+		DefaultValue: true,
 	},
 	EnableHierarchicalWeightedRoundRobinTaskScheduler: {
 		KeyName:      "history.enableHierarchicalWeightedRoundRobinTaskScheduler",

@@ -99,9 +99,9 @@ func TestGrantTokenToTask(t *testing.T) {
 	ownerID := testTaskOwner.String()
 	applied := &persistence.GrantSemaphoreTokenResponse{Outcome: persistence.SemaphoreGrantApplied}
 	// heldByOwner is the bucket's only token, held by the task's owner since before the load.
-	heldByOwner := []*persistence.SemaphoreOwnership{tokenRow(1, ownerID), ownerRow(ownerID, 1)}
+	heldByOwner := []*persistence.SemaphoreOwnership{tokenRow(1, ownerID)}
 	// fullBucket is the bucket's only token, held by another owner.
-	fullBucket := []*persistence.SemaphoreOwnership{tokenRow(1, "other-owner"), ownerRow("other-owner", 1)}
+	fullBucket := []*persistence.SemaphoreOwnership{tokenRow(1, "other-owner")}
 
 	testCases := []struct {
 		name string
@@ -355,7 +355,7 @@ func TestGrantTokenToTask_StaleCacheWaitsForReload(t *testing.T) {
 
 func TestGrantTokenToTask_WokenByARelease(t *testing.T) {
 	ownerID := testTaskOwner.String()
-	mgr, deps := startGranterTestManager(t, 1, []*persistence.SemaphoreOwnership{tokenRow(1, "other-owner"), ownerRow("other-owner", 1)})
+	mgr, deps := startGranterTestManager(t, 1, []*persistence.SemaphoreOwnership{tokenRow(1, "other-owner")})
 	gomock.InOrder(
 		expectReleaseToken(deps.mockTokenManager, 1, "other-owner").Return(releaseApplied, nil),
 		expectGrantToken(deps.mockTokenManager, 1, ownerID).
@@ -388,7 +388,7 @@ func TestGrantTokenToTask_ContextEnds(t *testing.T) {
 	}{
 		{
 			name: "waiting for a free token",
-			rows: []*persistence.SemaphoreOwnership{tokenRow(1, "other-owner"), ownerRow("other-owner", 1)},
+			rows: []*persistence.SemaphoreOwnership{tokenRow(1, "other-owner")},
 			setupMocks: func(*mockDeps) <-chan struct{} {
 				called := make(chan struct{})
 				close(called)

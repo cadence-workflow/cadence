@@ -378,6 +378,26 @@ describe("run", () => {
     );
   });
 
+  it("applies the detected type label before the needs-info label", async () => {
+    const { github, calls } = fakeGitHub();
+    const body = "### Steps to Reproduce\n1. Start the server\n";
+
+    await run({ github, context: contextFor(body, []) });
+
+    const labels = calls
+      .filter(([name]) => name === "addLabels")
+      .flatMap(([, args]) => args.labels);
+    assert.deepEqual(labels, ["kind/bug", "triage/needs-info"]);
+  });
+
+  it("does not write labels or comments for a complete, already typed issue", async () => {
+    const { github, calls } = fakeGitHub();
+
+    await run({ github, context: contextFor(COMPLETE_BODY, ["kind/bug"]) });
+
+    assert.deepEqual(calls, []);
+  });
+
   it("reports needsInfo separately from the label transition", () => {
     const result = evaluateIssue({
       title: "Server crashes",

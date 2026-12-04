@@ -9,10 +9,9 @@ import (
 	"github.com/uber/cadence/common/types"
 )
 
-// scanPageSize is one larger than a full bucket -- one token row per token plus one owner row
-// per owner -- so the startup scan takes a single round trip. An optimization only: paging
-// runs to the end whatever the size.
-const scanPageSize = 2*persistence.MaxSemaphoreBucketSize + 1
+// scanPageSize is one larger than a full bucket's token rows, so a scan takes a single round
+// trip. An optimization only: paging runs to the end whatever the size.
+const scanPageSize = persistence.MaxSemaphoreBucketSize + 1
 
 // bucketDB makes one bucket's persistence calls, with the bucket's identity filled in. Each method
 // is one call, and its name says the table: Metadata for semaphore_metadata, Token for
@@ -38,8 +37,7 @@ func (db *bucketDB) getMetadata(ctx context.Context) (*persistence.SemaphoreMeta
 	return resp.Semaphore, nil
 }
 
-// scanTokenRows pages through the bucket's partition of semaphore_tokens and returns every row,
-// token rows and owner rows.
+// scanTokenRows pages through the bucket's token rows in semaphore_tokens and returns them all.
 func (db *bucketDB) scanTokenRows(ctx context.Context) ([]*persistence.SemaphoreOwnership, error) {
 	var rows []*persistence.SemaphoreOwnership
 	var pageToken []byte

@@ -439,7 +439,7 @@ func TestSelectSemaphoreOwnershipByOwner(t *testing.T) {
 	}
 }
 
-func TestSelectSemaphoreOwnershipsByBucket(t *testing.T) {
+func TestSelectSemaphoreTokenRowsByBucket(t *testing.T) {
 	now := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
 
 	tests := []struct {
@@ -453,7 +453,7 @@ func TestSelectSemaphoreOwnershipsByBucket(t *testing.T) {
 		wantErr     bool
 	}{
 		{
-			name:   "token and owner rows: both returned, sentinels read back as zero values",
+			name:   "a held and a FREE token row: both returned, the FREE one with an empty holder",
 			filter: &nosqlplugin.SemaphoreOwnershipFilter{DomainID: testSemaphoreDomainID, SemaphoreName: testSemaphoreName, Bucket: 0},
 			queryMockFn: func(query *gocql.MockQuery) {
 				query.EXPECT().WithContext(gomock.Any()).Return(query).Times(1)
@@ -473,17 +473,17 @@ func TestSelectSemaphoreOwnershipsByBucket(t *testing.T) {
 						*args[8].(*time.Time) = now
 						return true
 					}).Times(1)
-				// the matching owner row
+				// a FREE token row
 				iter.EXPECT().Scan(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 					DoAndReturn(func(args ...interface{}) bool {
 						*args[0].(*string) = testSemaphoreDomainID
 						*args[1].(*string) = testSemaphoreName
 						*args[2].(*int) = 0
-						*args[3].(*persistence.SemaphoreRowType) = persistence.SemaphoreRowTypeOwner
-						*args[4].(*int) = emptyTokenID
-						*args[5].(*string) = "owner-abc"
-						*args[6].(*string) = ""
-						*args[7].(*int) = 5
+						*args[3].(*persistence.SemaphoreRowType) = persistence.SemaphoreRowTypeToken
+						*args[4].(*int) = 6
+						*args[5].(*string) = ownerNoneSentinel
+						*args[6].(*string) = freeSentinel
+						*args[7].(*int) = 0
 						*args[8].(*time.Time) = now
 						return true
 					}).Times(1)
@@ -494,7 +494,7 @@ func TestSelectSemaphoreOwnershipsByBucket(t *testing.T) {
 			},
 			wantRows: []*nosqlplugin.SemaphoreOwnershipRow{
 				{RowType: persistence.SemaphoreRowTypeToken, DomainID: testSemaphoreDomainID, SemaphoreName: testSemaphoreName, Bucket: 0, TokenID: 5, OwnerID: "", Holder: "owner-abc", HeldToken: 0, UpdatedTime: now},
-				{RowType: persistence.SemaphoreRowTypeOwner, DomainID: testSemaphoreDomainID, SemaphoreName: testSemaphoreName, Bucket: 0, TokenID: 0, OwnerID: "owner-abc", Holder: "", HeldToken: 5, UpdatedTime: now},
+				{RowType: persistence.SemaphoreRowTypeToken, DomainID: testSemaphoreDomainID, SemaphoreName: testSemaphoreName, Bucket: 0, TokenID: 6, OwnerID: "", Holder: "", HeldToken: 0, UpdatedTime: now},
 			},
 			wantToken: nil,
 		},
@@ -569,7 +569,13 @@ func TestSelectSemaphoreOwnershipsByBucket(t *testing.T) {
 			session := &fakeSession{query: query}
 			db := newTestSemaphoreTokenDB(t, session)
 
-			rows, token, err := db.SelectSemaphoreOwnershipsByBucket(context.Background(), tc.filter)
+			rows, token, err := db.SelectSemaphoreTokenRowsByBucket(context.Background(), tc.filter)
+			// type = 1 keeps the read to token rows, away from the owner rows' tombstones.
+			assert.Equal(t, []string{
+				`SELECT domain_id, semaphore_name, bucket, type, token_id, owner_id, holder, held_token, updated_time ` +
+					`FROM semaphore_tokens WHERE domain_id = 10000000-1000-f000-f000-000000000000 ` +
+					`AND semaphore_name = sem-1 AND bucket = 0 AND type = 1`,
+			}, session.queries)
 			if tc.wantErr {
 				assert.Error(t, err)
 				return
