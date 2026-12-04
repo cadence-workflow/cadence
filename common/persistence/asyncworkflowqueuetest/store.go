@@ -2,6 +2,7 @@
 // Only _test.go files and test helpers may import it; production code must not.
 //
 // Duplicate message ids return *persistence.ConditionFailedError, matching the other queue stores.
+// Each queue remembers the highest range id that claimed it, and a lower one gets *persistence.ShardOwnershipLostError.
 package asyncworkflowqueuetest
 
 import (
@@ -24,7 +25,9 @@ type Store struct {
 	mu   sync.Mutex
 	rows map[queueKey][]*persistence.AsyncWorkflowMessage
 	acks map[queueKey]int64
-	dlq  map[queueKey][]*persistence.AsyncWorkflowDLQMessage
+	// claims holds the highest range id that has claimed each queue; absent means 0.
+	claims map[queueKey]int64
+	dlq    map[queueKey][]*persistence.AsyncWorkflowDLQMessage
 }
 
 var _ persistence.AsyncWorkflowQueueStore = (*Store)(nil)
@@ -32,9 +35,10 @@ var _ persistence.AsyncWorkflowQueueStore = (*Store)(nil)
 // NewStore returns an empty in-memory store.
 func NewStore() *Store {
 	return &Store{
-		rows: make(map[queueKey][]*persistence.AsyncWorkflowMessage),
-		acks: make(map[queueKey]int64),
-		dlq:  make(map[queueKey][]*persistence.AsyncWorkflowDLQMessage),
+		rows:   make(map[queueKey][]*persistence.AsyncWorkflowMessage),
+		acks:   make(map[queueKey]int64),
+		claims: make(map[queueKey]int64),
+		dlq:    make(map[queueKey][]*persistence.AsyncWorkflowDLQMessage),
 	}
 }
 
@@ -108,6 +112,9 @@ func (s *Store) EnqueueAsyncWorkflowMessage(ctx context.Context, request *persis
 
 	r := request.EnqueueAsyncWorkflowMessageRequest
 	key := queueKey{r.ShardID, r.SourceCluster}
+	if r.RangeID < s.claims[key] {
+		return staleRangeIDError(r.ShardID, r.SourceCluster, r.RangeID, s.claims[key])
+	}
 	msg := &persistence.AsyncWorkflowMessage{
 		ShardID:         r.ShardID,
 		SourceCluster:   r.SourceCluster,
@@ -125,7 +132,31 @@ func (s *Store) EnqueueAsyncWorkflowMessage(ctx context.Context, request *persis
 		return &persistence.ConditionFailedError{Msg: fmt.Sprintf("async workflow message %d already exists for shard %d source %q", r.MessageID, r.ShardID, r.SourceCluster)}
 	}
 	s.rows[key] = rows
+	s.claims[key] = r.RangeID
 	return nil
+}
+
+// ClaimAsyncWorkflowQueue raises the queue's range id without writing a message.
+func (s *Store) ClaimAsyncWorkflowQueue(ctx context.Context, request *persistence.ClaimAsyncWorkflowQueueRequest) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	key := queueKey{request.ShardID, request.SourceCluster}
+	if request.RangeID < s.claims[key] {
+		return staleRangeIDError(request.ShardID, request.SourceCluster, request.RangeID, s.claims[key])
+	}
+	s.claims[key] = request.RangeID
+	return nil
+}
+
+func staleRangeIDError(shardID int, source string, got, held int64) error {
+	return &persistence.ShardOwnershipLostError{
+		ShardID: shardID,
+		Msg:     fmt.Sprintf("async workflow queue for source %q is claimed at range id %d, request has %d", source, held, got),
+	}
 }
 
 // ReadAsyncWorkflowMessages reads a page of messages in ascending id order.

@@ -32,6 +32,14 @@ func NewAsyncWorkflowQueueManager(
 	}
 }
 
+func (c *ratelimitedAsyncWorkflowQueueManager) ClaimAsyncWorkflowQueue(ctx context.Context, request *_sourcePersistence.ClaimAsyncWorkflowQueueRequest) (err error) {
+	if !c.callerBypass.AllowLimiter(ctx, c.rateLimiter) {
+		err = ErrPersistenceLimitExceeded
+		return
+	}
+	return c.wrapped.ClaimAsyncWorkflowQueue(ctx, request)
+}
+
 func (c *ratelimitedAsyncWorkflowQueueManager) Close() {
 	c.wrapped.Close()
 	return

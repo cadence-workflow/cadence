@@ -261,6 +261,7 @@ var (
 	StoreOperationReadAsyncWorkflowMessages               = storeOperation("read-async-workflow-messages")
 	StoreOperationGetAsyncWorkflowAckLevels               = storeOperation("get-async-workflow-ack-levels")
 	StoreOperationUpdateAsyncWorkflowAckLevel             = storeOperation("update-async-workflow-ack-level")
+	StoreOperationClaimAsyncWorkflowQueue                 = storeOperation("claim-async-workflow-queue")
 	StoreOperationRangeDeleteAsyncWorkflowMessages        = storeOperation("range-delete-async-workflow-messages")
 	StoreOperationEnqueueAsyncWorkflowMessageToDLQ        = storeOperation("enqueue-async-workflow-message-to-dlq")
 	StoreOperationReadAsyncWorkflowMessagesFromDLQ        = storeOperation("read-async-workflow-messages-from-dlq")
