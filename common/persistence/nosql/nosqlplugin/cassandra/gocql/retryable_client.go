@@ -25,6 +25,10 @@ type retryableClient struct {
 // NewRetryableClient wraps a gocql.Client so CreateSession retries on failure
 // with exponential backoff.
 func NewRetryableClient(client Client, logger log.Logger, opts ...backoff.ThrottleRetryOption) Client {
+	if logger == nil {
+		logger = log.NewNoop()
+	}
+
 	policy := backoff.NewExponentialRetryPolicy(defaultSessionCreationRetryInitialInterval)
 	policy.SetExpirationInterval(defaultSessionCreationRetryExpirationInterval)
 	policy.SetMaximumAttempts(defaultSessionCreationRetryMaximumAttempts)
@@ -44,14 +48,12 @@ func NewRetryableClient(client Client, logger log.Logger, opts ...backoff.Thrott
 
 func (c *retryableClient) CreateSession(cfg ClusterConfig) (Session, error) {
 	var session Session
-	attempt := 0
-	err := c.throttleRetry.Do(context.Background(), func(_ context.Context) error {
-		attempt++
+	err := c.throttleRetry.Do(context.Background(), func(ctx context.Context) error {
 		var createErr error
 		session, createErr = c.Client.CreateSession(cfg)
-		if createErr != nil && c.logger != nil {
+		if createErr != nil {
 			c.logger.Warn("failed to create cassandra session",
-				tag.Attempt(int32(attempt)),
+				tag.Attempt(int32(backoff.GetRetryCountFromContext(ctx)+1)),
 				tag.Error(createErr),
 			)
 		}

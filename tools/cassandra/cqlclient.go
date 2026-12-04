@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/uber/cadence/common/config"
+	clog "github.com/uber/cadence/common/log"
 	"github.com/uber/cadence/common/persistence/nosql/nosqlplugin/cassandra/gocql"
 	"github.com/uber/cadence/tools/common/schema"
 )
@@ -114,7 +115,7 @@ var _ schema.SchemaClient = (*CqlClientImpl)(nil)
 
 // NewCQLClient returns a new instance of CQLClient
 func NewCQLClient(cfg *CQLClientConfig, expectedConsistency gocql.Consistency) (CqlClient, error) {
-	cassClient := gocql.NewRetryableClient(gocql.GetRegisteredClient(), nil)
+	cassClient := gocql.NewRetryableClient(gocql.GetRegisteredClient(), clog.NewNoop())
 	return newCQLClient(cfg, expectedConsistency, cassClient)
 }
 
