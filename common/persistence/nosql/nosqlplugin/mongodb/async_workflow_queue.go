@@ -8,8 +8,12 @@ import (
 	"github.com/uber/cadence/common/persistence/nosql/nosqlplugin"
 )
 
-func (db *mdb) InsertAsyncWorkflowMessage(ctx context.Context, row *nosqlplugin.AsyncWorkflowMessageRow) error {
+func (db *mdb) InsertAsyncWorkflowMessage(ctx context.Context, row *nosqlplugin.AsyncWorkflowMessageRow, rangeID int64) error {
 	return fmt.Errorf("InsertAsyncWorkflowMessage not implemented for MongoDB")
+}
+
+func (db *mdb) ClaimAsyncWorkflowQueue(ctx context.Context, shardID int, sourceCluster string, rangeID int64) error {
+	return fmt.Errorf("ClaimAsyncWorkflowQueue not implemented for MongoDB")
 }
 
 func (db *mdb) SelectAsyncWorkflowMessages(ctx context.Context, shardID int, sourceCluster string, exclusiveMinMessageID int64, pageSize int) ([]*nosqlplugin.AsyncWorkflowMessageRow, error) {

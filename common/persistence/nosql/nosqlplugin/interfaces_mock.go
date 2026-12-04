@@ -114,6 +114,20 @@ func (m *MockDB) EXPECT() *MockDBMockRecorder {
 	return m.recorder
 }
 
+// ClaimAsyncWorkflowQueue mocks base method.
+func (m *MockDB) ClaimAsyncWorkflowQueue(ctx context.Context, shardID int, sourceCluster string, rangeID int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClaimAsyncWorkflowQueue", ctx, shardID, sourceCluster, rangeID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ClaimAsyncWorkflowQueue indicates an expected call of ClaimAsyncWorkflowQueue.
+func (mr *MockDBMockRecorder) ClaimAsyncWorkflowQueue(ctx, shardID, sourceCluster, rangeID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimAsyncWorkflowQueue", reflect.TypeOf((*MockDB)(nil).ClaimAsyncWorkflowQueue), ctx, shardID, sourceCluster, rangeID)
+}
+
 // Close mocks base method.
 func (m *MockDB) Close() {
 	m.ctrl.T.Helper()
@@ -411,17 +425,17 @@ func (mr *MockDBMockRecorder) GrantSemaphoreToken(ctx, row any) *gomock.Call {
 }
 
 // InsertAsyncWorkflowMessage mocks base method.
-func (m *MockDB) InsertAsyncWorkflowMessage(ctx context.Context, row *AsyncWorkflowMessageRow) error {
+func (m *MockDB) InsertAsyncWorkflowMessage(ctx context.Context, row *AsyncWorkflowMessageRow, rangeID int64) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "InsertAsyncWorkflowMessage", ctx, row)
+	ret := m.ctrl.Call(m, "InsertAsyncWorkflowMessage", ctx, row, rangeID)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // InsertAsyncWorkflowMessage indicates an expected call of InsertAsyncWorkflowMessage.
-func (mr *MockDBMockRecorder) InsertAsyncWorkflowMessage(ctx, row any) *gomock.Call {
+func (mr *MockDBMockRecorder) InsertAsyncWorkflowMessage(ctx, row, rangeID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertAsyncWorkflowMessage", reflect.TypeOf((*MockDB)(nil).InsertAsyncWorkflowMessage), ctx, row)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertAsyncWorkflowMessage", reflect.TypeOf((*MockDB)(nil).InsertAsyncWorkflowMessage), ctx, row, rangeID)
 }
 
 // InsertConfig mocks base method.
@@ -1726,6 +1740,20 @@ func (m *MocktableCRUD) EXPECT() *MocktableCRUDMockRecorder {
 	return m.recorder
 }
 
+// ClaimAsyncWorkflowQueue mocks base method.
+func (m *MocktableCRUD) ClaimAsyncWorkflowQueue(ctx context.Context, shardID int, sourceCluster string, rangeID int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClaimAsyncWorkflowQueue", ctx, shardID, sourceCluster, rangeID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ClaimAsyncWorkflowQueue indicates an expected call of ClaimAsyncWorkflowQueue.
+func (mr *MocktableCRUDMockRecorder) ClaimAsyncWorkflowQueue(ctx, shardID, sourceCluster, rangeID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimAsyncWorkflowQueue", reflect.TypeOf((*MocktableCRUD)(nil).ClaimAsyncWorkflowQueue), ctx, shardID, sourceCluster, rangeID)
+}
+
 // DeleteActiveClusterSelectionPolicy mocks base method.
 func (m *MocktableCRUD) DeleteActiveClusterSelectionPolicy(ctx context.Context, shardID int, domainID, workflowID, runID string) error {
 	m.ctrl.T.Helper()
@@ -2011,17 +2039,17 @@ func (mr *MocktableCRUDMockRecorder) GrantSemaphoreToken(ctx, row any) *gomock.C
 }
 
 // InsertAsyncWorkflowMessage mocks base method.
-func (m *MocktableCRUD) InsertAsyncWorkflowMessage(ctx context.Context, row *AsyncWorkflowMessageRow) error {
+func (m *MocktableCRUD) InsertAsyncWorkflowMessage(ctx context.Context, row *AsyncWorkflowMessageRow, rangeID int64) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "InsertAsyncWorkflowMessage", ctx, row)
+	ret := m.ctrl.Call(m, "InsertAsyncWorkflowMessage", ctx, row, rangeID)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // InsertAsyncWorkflowMessage indicates an expected call of InsertAsyncWorkflowMessage.
-func (mr *MocktableCRUDMockRecorder) InsertAsyncWorkflowMessage(ctx, row any) *gomock.Call {
+func (mr *MocktableCRUDMockRecorder) InsertAsyncWorkflowMessage(ctx, row, rangeID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertAsyncWorkflowMessage", reflect.TypeOf((*MocktableCRUD)(nil).InsertAsyncWorkflowMessage), ctx, row)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertAsyncWorkflowMessage", reflect.TypeOf((*MocktableCRUD)(nil).InsertAsyncWorkflowMessage), ctx, row, rangeID)
 }
 
 // InsertConfig mocks base method.
@@ -5082,18 +5110,32 @@ func (m *MockAsyncWorkflowQueueCRUD) EXPECT() *MockAsyncWorkflowQueueCRUDMockRec
 	return m.recorder
 }
 
-// InsertAsyncWorkflowMessage mocks base method.
-func (m *MockAsyncWorkflowQueueCRUD) InsertAsyncWorkflowMessage(ctx context.Context, row *AsyncWorkflowMessageRow) error {
+// ClaimAsyncWorkflowQueue mocks base method.
+func (m *MockAsyncWorkflowQueueCRUD) ClaimAsyncWorkflowQueue(ctx context.Context, shardID int, sourceCluster string, rangeID int64) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "InsertAsyncWorkflowMessage", ctx, row)
+	ret := m.ctrl.Call(m, "ClaimAsyncWorkflowQueue", ctx, shardID, sourceCluster, rangeID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ClaimAsyncWorkflowQueue indicates an expected call of ClaimAsyncWorkflowQueue.
+func (mr *MockAsyncWorkflowQueueCRUDMockRecorder) ClaimAsyncWorkflowQueue(ctx, shardID, sourceCluster, rangeID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimAsyncWorkflowQueue", reflect.TypeOf((*MockAsyncWorkflowQueueCRUD)(nil).ClaimAsyncWorkflowQueue), ctx, shardID, sourceCluster, rangeID)
+}
+
+// InsertAsyncWorkflowMessage mocks base method.
+func (m *MockAsyncWorkflowQueueCRUD) InsertAsyncWorkflowMessage(ctx context.Context, row *AsyncWorkflowMessageRow, rangeID int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "InsertAsyncWorkflowMessage", ctx, row, rangeID)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // InsertAsyncWorkflowMessage indicates an expected call of InsertAsyncWorkflowMessage.
-func (mr *MockAsyncWorkflowQueueCRUDMockRecorder) InsertAsyncWorkflowMessage(ctx, row any) *gomock.Call {
+func (mr *MockAsyncWorkflowQueueCRUDMockRecorder) InsertAsyncWorkflowMessage(ctx, row, rangeID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertAsyncWorkflowMessage", reflect.TypeOf((*MockAsyncWorkflowQueueCRUD)(nil).InsertAsyncWorkflowMessage), ctx, row)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertAsyncWorkflowMessage", reflect.TypeOf((*MockAsyncWorkflowQueueCRUD)(nil).InsertAsyncWorkflowMessage), ctx, row, rangeID)
 }
 
 // RangeDeleteAsyncWorkflowMessages mocks base method.
