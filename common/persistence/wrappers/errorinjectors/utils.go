@@ -220,6 +220,8 @@ func asyncWorkflowQueueManagerTags(op string) *tag.Tag {
 		return &tag.StoreOperationGetAsyncWorkflowAckLevels
 	case "AsyncWorkflowQueueManager.UpdateAsyncWorkflowAckLevel":
 		return &tag.StoreOperationUpdateAsyncWorkflowAckLevel
+	case "AsyncWorkflowQueueManager.ClaimAsyncWorkflowQueue":
+		return &tag.StoreOperationClaimAsyncWorkflowQueue
 	case "AsyncWorkflowQueueManager.RangeDeleteAsyncWorkflowMessages":
 		return &tag.StoreOperationRangeDeleteAsyncWorkflowMessages
 	case "AsyncWorkflowQueueManager.EnqueueAsyncWorkflowMessageToDLQ":

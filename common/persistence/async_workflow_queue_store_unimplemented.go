@@ -27,6 +27,10 @@ func (s *unimplementedAsyncWorkflowQueueStore) EnqueueAsyncWorkflowMessage(_ con
 	return ErrAsyncWorkflowQueueNotImplemented
 }
 
+func (s *unimplementedAsyncWorkflowQueueStore) ClaimAsyncWorkflowQueue(_ context.Context, _ *ClaimAsyncWorkflowQueueRequest) error {
+	return ErrAsyncWorkflowQueueNotImplemented
+}
+
 func (s *unimplementedAsyncWorkflowQueueStore) ReadAsyncWorkflowMessages(_ context.Context, _ *ReadAsyncWorkflowMessagesRequest) (*ReadAsyncWorkflowMessagesResponse, error) {
 	return nil, ErrAsyncWorkflowQueueNotImplemented
 }
