@@ -36,7 +36,7 @@ import (
 	"github.com/uber/cadence/common/types"
 )
 
-const cancelOutstandingPollTimeout = 10 * time.Second
+const cancelOutstandingPollTimeout = 2 * time.Second
 
 var _ Client = (*clientImpl)(nil)
 
@@ -173,7 +173,7 @@ func (c *clientImpl) PollForActivityTask(
 	resp, err := c.client.PollForActivityTask(ctx, request, append(opts, yarpc.WithShardKey(peer))...)
 	request.PollRequest.TaskList = originalTaskList
 	if err != nil {
-		if isCallerGone(ctx) {
+		if errors.Is(ctx.Err(), context.Canceled) {
 			c.cancelPoll(cancelRequest)
 		}
 		return nil, cadence_errors.NewPeerHostnameError(err, peer)
@@ -224,7 +224,7 @@ func (c *clientImpl) PollForDecisionTask(
 	resp, err := c.client.PollForDecisionTask(ctx, request, append(opts, yarpc.WithShardKey(peer))...)
 	request.PollRequest.TaskList = originalTaskList
 	if err != nil {
-		if isCallerGone(ctx) {
+		if errors.Is(ctx.Err(), context.Canceled) {
 			c.cancelPoll(cancelRequest)
 		}
 		return nil, cadence_errors.NewPeerHostnameError(err, peer)
@@ -244,12 +244,7 @@ func (c *clientImpl) PollForDecisionTask(
 	return resp, nil
 }
 
-// isCallerGone tells whether the caller cancelled the poll, e.g. the worker closed its connection to frontend
-func isCallerGone(ctx context.Context) bool {
-	return errors.Is(ctx.Err(), context.Canceled)
-}
-
-// cancelPoll tells matching that the poller is gone. Our rpc stack does not always propagate context
+// cancelPoll tells matching that the poller is gone, e.g. the worker closed its connection to frontend. Our rpc stack does not always propagate context
 // cancellation to matching, so without it matching could dispatch a task to a poller which no longer exists.
 func (c *clientImpl) cancelPoll(cancelRequest *types.CancelOutstandingPollRequest) {
 	cancelCtx, cancel := context.WithTimeout(context.Background(), cancelOutstandingPollTimeout)

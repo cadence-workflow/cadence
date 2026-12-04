@@ -25,7 +25,7 @@ type poller struct {
 
 var pollers = []poller{
 	{
-		name:         "activity",
+		name:         "PollForActivityTask",
 		taskListType: persistence.TaskListTypeActivity,
 		mockPoll: func(raw *matching.MockClient, pollErr error) {
 			var resp *types.MatchingPollForActivityTaskResponse
@@ -45,7 +45,7 @@ var pollers = []poller{
 		},
 	},
 	{
-		name:         "decision",
+		name:         "PollForDecisionTask",
 		taskListType: persistence.TaskListTypeDecision,
 		mockPoll: func(raw *matching.MockClient, pollErr error) {
 			var resp *types.MatchingPollForDecisionTaskResponse
@@ -67,25 +67,28 @@ var pollers = []poller{
 }
 
 func TestPollKeepsCallerTaskList(t *testing.T) {
-	outcomes := []struct {
-		name    string
-		pollErr error
-	}{
-		{name: "poll succeeded", pollErr: nil},
-		{name: "poll failed", pollErr: &types.ServiceBusyError{}},
-	}
 	for _, p := range pollers {
-		for _, outcome := range outcomes {
-			t.Run(p.name+"/"+outcome.name, func(t *testing.T) {
-				ctrl := gomock.NewController(t)
-				rawClient := matching.NewMockClient(ctrl)
-				p.mockPoll(rawClient, outcome.pollErr)
+		t.Run(p.name+" succeeded", func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			rawClient := matching.NewMockClient(ctrl)
+			p.mockPoll(rawClient, nil)
 
-				taskList, _ := p.poll(context.Background(), newTestClient(ctrl, rawClient, matching.NewNoopPollTracker()))
+			taskList, err := p.poll(context.Background(), newTestClient(ctrl, rawClient, matching.NewNoopPollTracker()))
 
-				assert.Equal(t, newRootTaskList(), taskList)
-			})
-		}
+			assert.NoError(t, err)
+			assert.Equal(t, newRootTaskList(), taskList)
+		})
+
+		t.Run(p.name+" failed", func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			rawClient := matching.NewMockClient(ctrl)
+			p.mockPoll(rawClient, &types.ServiceBusyError{})
+
+			taskList, err := p.poll(context.Background(), newTestClient(ctrl, rawClient, matching.NewNoopPollTracker()))
+
+			assert.Error(t, err)
+			assert.Equal(t, newRootTaskList(), taskList)
+		})
 	}
 }
 
