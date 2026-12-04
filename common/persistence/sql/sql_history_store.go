@@ -400,8 +400,10 @@ func (m *sqlHistoryStore) DeleteHistoryBranch(
 		return err
 	}
 
-	// validBRsMaxEndNode is to for each branch range that is being used, we want to know what is the max nodeID referred by other valid branch
-	validBRsMaxEndNode := persistenceutils.GetBranchesMaxReferredNodeIDs(rsp.Branches)
+	// usedNodes records nodes still referenced by other live branches (excluding the
+	// branch being deleted). Live branches themselves are marked fully in use so that
+	// deleting a forked/reset branch cannot trim a live ancestor branch's nodes.
+	usedNodes := persistenceutils.GetBranchesUsedNodeIDs(rsp.Branches, branch.BranchID)
 
 	treeUUID := serialization.MustParseUUID(treeID)
 	dbShardID := sqlplugin.GetDBShardIDFromTreeID(treeUUID, m.db.GetTotalNumDBShards())
@@ -418,10 +420,10 @@ func (m *sqlHistoryStore) DeleteHistoryBranch(
 		}
 
 		done := false
-		// for each branch range to delete, we iterate from bottom to up, and delete up to the point according to validBRsEndNode
+		// for each branch range to delete, we iterate from bottom to up, and delete up to the point according to usedNodes
 		for i := len(brsToDelete) - 1; i >= 0; i-- {
 			br := brsToDelete[i]
-			maxReferredEndNodeID, ok := validBRsMaxEndNode[br.BranchID]
+			maxReferredEndNodeID, ok := usedNodes[br.BranchID]
 			batchSize := _defaultHistoryNodeDeleteBatch
 			if m.dc != nil {
 				batchSize = m.dc.HistoryNodeDeleteBatchSize()
@@ -434,6 +436,10 @@ func (m *sqlHistoryStore) DeleteHistoryBranch(
 			}
 
 			if ok {
+				if maxReferredEndNodeID == persistenceutils.HistoryBranchFullyInUseNodeID {
+					// A live branch still owns these nodes; do not trim them.
+					break
+				}
 				// we can only delete from the maxEndNode and stop here
 				nodeFilter.MinNodeID = &maxReferredEndNodeID
 				done = true

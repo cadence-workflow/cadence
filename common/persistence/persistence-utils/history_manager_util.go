@@ -23,6 +23,7 @@ package persistenceutils
 import (
 	"context"
 	"errors"
+	"math"
 
 	"github.com/uber/cadence/common/cache"
 	"github.com/uber/cadence/common/persistence"
@@ -157,7 +158,12 @@ func PaginateHistory(
 	return historyEvents, historyBatches, tokenOut, historySize, nil
 }
 
-// Get the maximum referenced node id of each branch
+// HistoryBranchFullyInUseNodeID marks a live history branch as fully referenced so
+// DeleteHistoryBranch must not trim any of that branch's own nodes.
+const HistoryBranchFullyInUseNodeID = int64(math.MaxInt64)
+
+// GetBranchesMaxReferredNodeIDs returns the max end node ID referenced via ancestor
+// ranges across all branches. Prefer GetBranchesUsedNodeIDs for DeleteHistoryBranch.
 func GetBranchesMaxReferredNodeIDs(branches []*types.HistoryBranch) map[string]int64 {
 	validBRsMaxEndNode := map[string]int64{}
 	for _, b := range branches {
@@ -169,4 +175,28 @@ func GetBranchesMaxReferredNodeIDs(branches []*types.HistoryBranch) map[string]i
 		}
 	}
 	return validBRsMaxEndNode
+}
+
+// GetBranchesUsedNodeIDs returns node IDs still in use by live branches other than
+// excludeBranchID. Each other live branch is marked HistoryBranchFullyInUseNodeID so
+// deleting a forked/reset branch cannot trim nodes still owned by a live ancestor.
+// Ancestor ranges from those other branches contribute their max EndNodeID.
+func GetBranchesUsedNodeIDs(branches []*types.HistoryBranch, excludeBranchID string) map[string]int64 {
+	used := map[string]int64{}
+	for _, b := range branches {
+		if b.BranchID == excludeBranchID {
+			continue
+		}
+		used[b.BranchID] = HistoryBranchFullyInUseNodeID
+		for _, br := range b.Ancestors {
+			curr, ok := used[br.BranchID]
+			if ok && curr == HistoryBranchFullyInUseNodeID {
+				continue
+			}
+			if !ok || curr < br.EndNodeID {
+				used[br.BranchID] = br.EndNodeID
+			}
+		}
+	}
+	return used
 }
