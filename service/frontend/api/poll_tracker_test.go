@@ -31,6 +31,30 @@ func TestPollTrackerCancelsEveryPollInFlight(t *testing.T) {
 	tracker.cancelAll(context.Background(), client)
 }
 
+func TestPollTrackerLogsCancellationSummary(t *testing.T) {
+	client := matching.NewMockClient(gomock.NewController(t))
+	logger, logs := testlogger.NewObserved(t)
+	tracker := NewPollTracker(logger)
+	tracker.PollStarted(newCancelRequest("poller-1"))
+	tracker.PollStarted(newCancelRequest("poller-2"))
+	tracker.PollStarted(newCancelRequest("poller-3"))
+
+	gomock.InOrder(
+		client.EXPECT().CancelOutstandingPoll(gomock.Any(), gomock.Any()).Return(errors.New("matching is restarting")),
+		client.EXPECT().CancelOutstandingPoll(gomock.Any(), gomock.Any()).Return(nil).Times(2),
+	)
+
+	tracker.cancelAll(context.Background(), client)
+
+	summary := logs.FilterMessage("Finished cancelling outstanding polls").FilterLevelExact(zapcore.InfoLevel).All()
+	if assert.Len(t, summary, 1) {
+		fields := summary[0].ContextMap()
+		assert.EqualValues(t, 2, fields["number-cancelled"])
+		assert.EqualValues(t, 1, fields["number-failed"])
+		assert.Contains(t, fields, "duration")
+	}
+}
+
 func TestPollTrackerForgetsFinishedPolls(t *testing.T) {
 	client := matching.NewMockClient(gomock.NewController(t))
 	tracker := NewPollTracker(log.NewNoop())
