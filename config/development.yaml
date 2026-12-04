@@ -140,5 +140,4 @@ shard-distributor-matching:
   namespaces:
     - namespace: cadence-matching-dev
       heartbeat_interval: 1s
-      ttl_shard: 5m
       ttl_report: 1m

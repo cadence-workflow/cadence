@@ -276,7 +276,7 @@ func TestShardDistributorHistoryConfig(t *testing.T) {
 			name: "unset is valid",
 		},
 		{
-			name:       "one namespace with ttl_shard 0 is valid",
+			name:       "one namespace is valid",
 			namespaces: []clientcommon.NamespaceConfig{validNamespace},
 		},
 		{
@@ -286,13 +286,6 @@ func TestShardDistributorHistoryConfig(t *testing.T) {
 				{Namespace: "cadence-history-2", HeartBeatInterval: time.Second},
 			},
 			wantErr: "shard-distributor-history: exactly one namespace must be configured, got 2",
-		},
-		{
-			name: "non-zero ttl_shard is rejected",
-			namespaces: []clientcommon.NamespaceConfig{
-				{Namespace: "cadence-history", HeartBeatInterval: time.Second, TTLShard: 5 * time.Minute},
-			},
-			wantErr: "shard-distributor-history: ttl_shard must be 0 because history shards are permanent, got 5m0s",
 		},
 		{
 			name: "zero heartbeat_interval is rejected",
@@ -322,7 +315,6 @@ shard-distributor-history:
   namespaces:
     - namespace: cadence-history
       heartbeat_interval: 1s
-      ttl_shard: 0
       ttl_report: 1m
 `)))
 		require.NoError(t, err)
