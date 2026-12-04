@@ -125,9 +125,12 @@ func (db *CDB) executeAsyncWorkflowBatch(
 // inspectAsyncWorkflowCASResult interprets the rows Cassandra returns for a not-applied conditional
 // write on the queue. It returns an error when the write must not be retried (the queue is claimed by
 // a higher range id, or the message id already exists). Otherwise it reports whether the queue is
-// still unclaimed (no control row, or a null range_id), in which case the retry must use the
-// first-claim statement; if not, another writer claimed it with a lower range id in between and the
-// retry uses the regular claim statement. The fence takes precedence over a duplicate message id.
+// still unclaimed (no control row), in which case the retry must use the first-claim statement; if
+// not, another writer created the control row in between and the retry uses the regular claim
+// statement. The fence takes precedence over a duplicate message id.
+//
+// gocql scans a null bigint as 0, so a null range_id cannot be told apart from 0 here. Every write
+// that creates a control row therefore sets range_id, and only a missing row counts as unclaimed.
 func inspectAsyncWorkflowCASResult(
 	first map[string]interface{},
 	iter gocql.Iter,
@@ -149,14 +152,12 @@ func inspectAsyncWorkflowCASResult(
 		case asyncWorkflowRowTypeMessage:
 			messageExists = true
 		case asyncWorkflowRowTypeControl:
-			if stored, ok := row["range_id"].(int64); ok {
-				unclaimed = false
-				if stored > rangeID {
-					return false, &nosqlplugin.ShardOperationConditionFailure{
-						RangeID: stored,
-						Details: fmt.Sprintf("async workflow queue for shard %d, source cluster %q is claimed by range id %d, request range id %d",
-							shardID, sourceCluster, stored, rangeID),
-					}
+			unclaimed = false
+			if stored, _ := row["range_id"].(int64); stored > rangeID {
+				return false, &nosqlplugin.ShardOperationConditionFailure{
+					RangeID: stored,
+					Details: fmt.Sprintf("async workflow queue for shard %d, source cluster %q is claimed by range id %d, request range id %d",
+						shardID, sourceCluster, stored, rangeID),
 				}
 			}
 		}

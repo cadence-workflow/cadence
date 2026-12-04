@@ -20,8 +20,8 @@ import (
 
 const (
 	wantInsertAckLevelQuery = `INSERT INTO async_workflow_queue ` +
-		`(shard_id, type, source_cluster, message_id, ack_level, created_time, last_updated_time) ` +
-		`VALUES (3, 1, c1, -12345, 40, 2025-01-06T15:00:00Z, 2025-01-06T15:00:00Z) IF NOT EXISTS`
+		`(shard_id, type, source_cluster, message_id, ack_level, range_id, created_time, last_updated_time) ` +
+		`VALUES (3, 1, c1, -12345, 40, 0, 2025-01-06T15:00:00Z, 2025-01-06T15:00:00Z) IF NOT EXISTS`
 	wantUpdateAckLevelQuery = `UPDATE async_workflow_queue SET ack_level = 40, last_updated_time = 2025-01-06T15:00:00Z ` +
 		`WHERE shard_id = 3 AND type = 1 AND source_cluster = c1 AND message_id = -12345 ` +
 		`IF ack_level < 40`
@@ -188,18 +188,14 @@ func TestSelectAsyncWorkflowMessages(t *testing.T) {
 	}
 }
 
-var (
-	asyncControlRowNull = map[string]any{"type": 1, "range_id": nil}
-	asyncMessageRow     = map[string]any{"type": 0}
-)
+var asyncMessageRow = map[string]any{"type": 0}
 
 func asyncControlRow(rangeID int64) map[string]any {
 	return map[string]any{"type": 1, "range_id": rangeID}
 }
 
 // A single conditional update that is not applied returns only its condition column, without the key.
-var asyncClaimResultNull = map[string]any{"range_id": nil}
-
+// A missing row returns nothing.
 func asyncClaimResult(rangeID int64) map[string]any {
 	return map[string]any{"range_id": rangeID}
 }
@@ -267,15 +263,6 @@ func TestInsertAsyncWorkflowMessage(t *testing.T) {
 			name: "no control row yet: second attempt uses the first-claim statement",
 			results: []fakeBatchCASResult{
 				{},
-				{applied: true},
-			},
-			wantClaims: []string{wantAsyncClaimQuery(rangeID), wantAsyncFirstClaimQuery(rangeID)},
-			assert:     func(t *testing.T, err error) { require.NoError(t, err) },
-		},
-		{
-			name: "control row with null range id: second attempt uses the first-claim statement",
-			results: []fakeBatchCASResult{
-				{rows: []map[string]any{asyncControlRowNull}},
 				{applied: true},
 			},
 			wantClaims: []string{wantAsyncClaimQuery(rangeID), wantAsyncFirstClaimQuery(rangeID)},
@@ -350,6 +337,7 @@ func TestClaimAsyncWorkflowQueue(t *testing.T) {
 	const rangeID = int64(7)
 	claimErr := errors.New("claim failed")
 	applied := func(map[string]interface{}) (bool, error) { return true, nil }
+	missingRow := func(map[string]interface{}) (bool, error) { return false, nil }
 	notAppliedWith := func(row map[string]any) func(map[string]interface{}) (bool, error) {
 		return func(prev map[string]interface{}) (bool, error) {
 			for k, v := range row {
@@ -384,16 +372,7 @@ func TestClaimAsyncWorkflowQueue(t *testing.T) {
 		{
 			name: "missing row falls back to the first-claim statement",
 			casResults: []func(map[string]interface{}) (bool, error){
-				func(map[string]interface{}) (bool, error) { return false, nil },
-				applied,
-			},
-			wantQueries: []string{wantAsyncClaimQuery(rangeID), wantAsyncFirstClaimQuery(rangeID)},
-			assert:      func(t *testing.T, err error) { require.NoError(t, err) },
-		},
-		{
-			name: "null range id falls back to the first-claim statement",
-			casResults: []func(map[string]interface{}) (bool, error){
-				notAppliedWith(asyncClaimResultNull),
+				missingRow,
 				applied,
 			},
 			wantQueries: []string{wantAsyncClaimQuery(rangeID), wantAsyncFirstClaimQuery(rangeID)},
@@ -402,7 +381,7 @@ func TestClaimAsyncWorkflowQueue(t *testing.T) {
 		{
 			name: "lower range id claimed between attempts: third attempt uses the claim statement",
 			casResults: []func(map[string]interface{}) (bool, error){
-				notAppliedWith(asyncClaimResultNull),
+				missingRow,
 				notAppliedWith(asyncClaimResult(5)),
 				applied,
 			},
@@ -412,9 +391,9 @@ func TestClaimAsyncWorkflowQueue(t *testing.T) {
 		{
 			name: "three attempts never resolve: plain error",
 			casResults: []func(map[string]interface{}) (bool, error){
-				notAppliedWith(asyncClaimResultNull),
+				missingRow,
 				notAppliedWith(asyncClaimResult(5)),
-				notAppliedWith(asyncClaimResultNull),
+				missingRow,
 			},
 			wantQueries: []string{wantAsyncClaimQuery(rangeID), wantAsyncFirstClaimQuery(rangeID), wantAsyncClaimQuery(rangeID)},
 			assert: func(t *testing.T, err error) {
