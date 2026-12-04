@@ -305,6 +305,13 @@ type (
 		TaskData
 		DomainID string
 	}
+
+	// WorkflowPreparingEndedTask is the replication task that tells the standby clusters that the
+	// preparing phase of a run ended
+	WorkflowPreparingEndedTask struct {
+		WorkflowIdentifier
+		TaskData
+	}
 )
 
 // assert all task types implements Task interface
@@ -333,6 +340,7 @@ var (
 	_ Task = (*HistoryReplicationTask)(nil)
 	_ Task = (*SyncActivityTask)(nil)
 	_ Task = (*FailoverMarkerTask)(nil)
+	_ Task = (*WorkflowPreparingEndedTask)(nil)
 
 	immediateTaskKeyScheduleTime = time.Unix(0, 0).UTC()
 )
@@ -1766,4 +1774,55 @@ func (a *FailoverMarkerTask) GetWorkflowID() string {
 
 func (a *FailoverMarkerTask) GetRunID() string {
 	return ""
+}
+
+// GetTaskType returns the type of the workflow preparing ended task
+func (a *WorkflowPreparingEndedTask) GetTaskType() int {
+	return ReplicationTaskTypeWorkflowPreparingEnded
+}
+
+func (a *WorkflowPreparingEndedTask) GetTaskCategory() HistoryTaskCategory {
+	return HistoryTaskCategoryReplication
+}
+
+func (a *WorkflowPreparingEndedTask) GetTaskKey() HistoryTaskKey {
+	return NewImmediateTaskKey(a.TaskID)
+}
+
+func (a *WorkflowPreparingEndedTask) GetTaskList() string {
+	return ""
+}
+
+func (a *WorkflowPreparingEndedTask) GetOriginalTaskList() string {
+	return ""
+}
+
+func (a *WorkflowPreparingEndedTask) GetOriginalTaskListKind() types.TaskListKind {
+	return types.TaskListKindNormal
+}
+
+func (a *WorkflowPreparingEndedTask) ByteSize() uint64 {
+	return a.WorkflowIdentifier.ByteSize() + a.TaskData.ByteSize()
+}
+
+func (a *WorkflowPreparingEndedTask) ToInternalReplicationTaskInfo() (*types.ReplicationTaskInfo, error) {
+	return &types.ReplicationTaskInfo{
+		DomainID:     a.DomainID,
+		WorkflowID:   a.WorkflowID,
+		RunID:        a.RunID,
+		TaskType:     ReplicationTaskTypeWorkflowPreparingEnded,
+		TaskID:       a.TaskID,
+		Version:      a.Version,
+		FirstEventID: constants.EmptyEventID,
+		NextEventID:  constants.EmptyEventID,
+		ScheduledID:  constants.EmptyEventID,
+	}, nil
+}
+
+func (a *WorkflowPreparingEndedTask) ToTransferTaskInfo() (*TransferTaskInfo, error) {
+	return nil, fmt.Errorf("workflow preparing ended task is not transfer task")
+}
+
+func (a *WorkflowPreparingEndedTask) ToTimerTaskInfo() (*TimerTaskInfo, error) {
+	return nil, fmt.Errorf("workflow preparing ended task is not timer task")
 }
