@@ -1667,6 +1667,54 @@ func (h *handlerImpl) SyncActivity(
 	return nil
 }
 
+// ReplicateWorkflowPreparingEnded is called by processor to replicate the end of the preparing phase of a workflow from a remote cluster
+func (h *handlerImpl) ReplicateWorkflowPreparingEnded(
+	ctx context.Context,
+	request *types.ReplicateWorkflowPreparingEndedRequest,
+) (retError error) {
+
+	defer func() { log.CapturePanic(recover(), h.GetLogger(), &retError) }()
+	h.startWG.Wait()
+
+	scope, sw := h.startRequestProfile(ctx, metrics.HistoryReplicateWorkflowPreparingEndedScope)
+	defer sw.Stop()
+
+	if h.isShuttingDown() {
+		return constants.ErrShuttingDown
+	}
+
+	domainID := request.GetDomainID()
+	if domainID == "" || uuid.Parse(domainID) == nil {
+		return h.error(constants.ErrDomainNotSet, scope, domainID, "", "")
+	}
+
+	if ok := h.rateLimiter.Allow(); !ok {
+		return h.error(constants.ErrHistoryHostThrottle, scope, domainID, "", "")
+	}
+
+	workflowID := request.GetWorkflowID()
+	if workflowID == "" {
+		return h.error(constants.ErrWorkflowIDNotSet, scope, domainID, "", "")
+	}
+
+	runID := request.GetRunID()
+	if runID == "" || uuid.Parse(runID) == nil {
+		return h.error(constants.ErrRunIDNotValid, scope, domainID, workflowID, "")
+	}
+
+	engine, err := h.controller.GetEngine(workflowID)
+	if err != nil {
+		return h.error(err, scope, domainID, workflowID, runID)
+	}
+
+	err = engine.ReplicateWorkflowPreparingEnded(ctx, request)
+	if err != nil {
+		return h.error(err, scope, domainID, workflowID, runID)
+	}
+
+	return nil
+}
+
 // GetReplicationMessages is called by remote peers to get replicated messages for cross DC replication
 func (h *handlerImpl) GetReplicationMessages(
 	ctx context.Context,

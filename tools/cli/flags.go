@@ -81,6 +81,7 @@ const (
 	FlagContextTimeout                 = "context_timeout"
 	FlagInput                          = "input"
 	FlagInputFile                      = "input_file"
+	FlagIncludeDocType                 = "include_doc_type"
 	FlagInputEncoding                  = "encoding"
 	FlagSignalInput                    = "signal_input"
 	FlagSignalInputFile                = "signal_input_file"

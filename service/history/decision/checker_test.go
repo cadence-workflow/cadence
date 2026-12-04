@@ -1082,10 +1082,13 @@ func TestValidateContinueAsNewWorkflowExecutionAttributes_ActiveClusterSelection
 
 func TestValidateAcquireSemaphoreAttributes(t *testing.T) {
 	tests := []struct {
-		name          string
-		nameMaxLength int
-		attributes    *types.AcquireSemaphoreDecisionAttributes
-		wantErr       error
+		name               string
+		nameMaxLength      int
+		defaultWaitTimeout time.Duration
+		maxWaitTimeout     time.Duration
+		attributes         *types.AcquireSemaphoreDecisionAttributes
+		wantErr            error
+		wantWaitTimeout    int32
 	}{
 		{
 			name:    "attributes not set",
@@ -1103,9 +1106,10 @@ func TestValidateAcquireSemaphoreAttributes(t *testing.T) {
 			wantErr:       &types.BadRequestError{Message: "SemaphoreName exceeds length limit."},
 		},
 		{
-			name:          "semaphore name at the length limit",
-			nameMaxLength: len("my-semaphore"),
-			attributes:    &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore"},
+			name:            "semaphore name at the length limit",
+			nameMaxLength:   len("my-semaphore"),
+			attributes:      &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore"},
+			wantWaitTimeout: 300,
 		},
 		{
 			name:       "negative wait timeout",
@@ -1113,16 +1117,46 @@ func TestValidateAcquireSemaphoreAttributes(t *testing.T) {
 			wantErr:    &types.BadRequestError{Message: "Invalid WaitTimeoutSeconds: -1"},
 		},
 		{
-			name:       "wait timeout not set",
-			attributes: &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore"},
+			name:            "wait timeout set: it is kept",
+			attributes:      &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)},
+			wantWaitTimeout: 30,
 		},
 		{
-			name:       "zero wait timeout",
-			attributes: &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(0)},
+			name:               "wait timeout not set: the domain default is used",
+			defaultWaitTimeout: 2 * time.Minute,
+			attributes:         &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore"},
+			wantWaitTimeout:    120,
 		},
 		{
-			name:       "positive wait timeout",
-			attributes: &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)},
+			name:               "zero wait timeout: the domain default is used",
+			defaultWaitTimeout: 2 * time.Minute,
+			attributes:         &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(0)},
+			wantWaitTimeout:    120,
+		},
+		{
+			name:            "wait timeout above the domain max: the domain max is used",
+			maxWaitTimeout:  time.Hour,
+			attributes:      &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(7200)},
+			wantWaitTimeout: 3600,
+		},
+		{
+			name:               "wait timeout not set and the domain default is above the domain max: the domain max is used",
+			defaultWaitTimeout: 2 * time.Hour,
+			maxWaitTimeout:     time.Hour,
+			attributes:         &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore"},
+			wantWaitTimeout:    3600,
+		},
+		{
+			name:            "domain max under one second: the built-in max is used",
+			maxWaitTimeout:  500 * time.Millisecond,
+			attributes:      &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)},
+			wantWaitTimeout: 30,
+		},
+		{
+			name:               "domain default under one second: the built-in default is used",
+			defaultWaitTimeout: 500 * time.Millisecond,
+			attributes:         &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore"},
+			wantWaitTimeout:    300,
 		},
 	}
 
@@ -1132,10 +1166,19 @@ func TestValidateAcquireSemaphoreAttributes(t *testing.T) {
 			if tc.nameMaxLength != 0 {
 				cfg.SemaphoreNameMaxLength = func(string) int { return tc.nameMaxLength }
 			}
+			if tc.defaultWaitTimeout != 0 {
+				cfg.SemaphoreAcquireDefaultWaitTimeout = func(string) time.Duration { return tc.defaultWaitTimeout }
+			}
+			if tc.maxWaitTimeout != 0 {
+				cfg.SemaphoreAcquireMaxWaitTimeout = func(string) time.Duration { return tc.maxWaitTimeout }
+			}
 			v := newAttrValidator(cache.NewMockDomainCache(gomock.NewController(t)), metrics.NewNoopMetricsClient(), cfg, log.NewNoop())
 
 			err := v.validateAcquireSemaphoreAttributes(tc.attributes, metrics.HistoryRespondDecisionTaskCompletedScope, "domain")
 			assert.Equal(t, tc.wantErr, err)
+			if tc.wantErr == nil {
+				assert.Equal(t, tc.wantWaitTimeout, tc.attributes.GetWaitTimeoutSeconds())
+			}
 		})
 	}
 }

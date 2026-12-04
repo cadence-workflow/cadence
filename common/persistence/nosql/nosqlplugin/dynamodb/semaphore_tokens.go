@@ -42,6 +42,6 @@ func (db *ddb) SelectSemaphoreOwnershipByOwner(ctx context.Context, domainID, se
 	panic("TODO: SelectSemaphoreOwnershipByOwner is not implemented")
 }
 
-func (db *ddb) SelectSemaphoreOwnershipsByBucket(ctx context.Context, filter *nosqlplugin.SemaphoreOwnershipFilter) ([]*nosqlplugin.SemaphoreOwnershipRow, []byte, error) {
-	panic("TODO: SelectSemaphoreOwnershipsByBucket is not implemented")
+func (db *ddb) SelectSemaphoreTokenRowsByBucket(ctx context.Context, filter *nosqlplugin.SemaphoreOwnershipFilter) ([]*nosqlplugin.SemaphoreOwnershipRow, []byte, error) {
+	panic("TODO: SelectSemaphoreTokenRowsByBucket is not implemented")
 }

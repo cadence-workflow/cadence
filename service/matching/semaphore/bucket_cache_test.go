@@ -2,7 +2,6 @@ package semaphore
 
 import (
 	"maps"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -98,7 +97,6 @@ func TestNewBucketCache(t *testing.T) {
 		rows            []*persistence.SemaphoreOwnership
 		wantFree        []int
 		wantOwnerTokens map[string]int
-		wantUnavailable []int
 		wantSkipped     skippedRows
 	}{
 		{
@@ -114,11 +112,11 @@ func TestNewBucketCache(t *testing.T) {
 			wantOwnerTokens: map[string]int{},
 		},
 		{
-			name:            "token row and owner row agree: held by that owner",
+			name:            "token row has a holder: held by that owner",
 			tokenRange:      testTokenRange,
-			rows:            []*persistence.SemaphoreOwnership{tokenRow(2, "owner-a"), ownerRow("owner-a", 2)},
-			wantFree:        []int{1, 3},
-			wantOwnerTokens: map[string]int{"owner-a": 2},
+			rows:            []*persistence.SemaphoreOwnership{tokenRow(2, "owner-a"), tokenRow(3, "owner-b")},
+			wantFree:        []int{1},
+			wantOwnerTokens: map[string]int{"owner-a": 2, "owner-b": 3},
 		},
 		{
 			name:            "token row is FREE: free",
@@ -128,41 +126,21 @@ func TestNewBucketCache(t *testing.T) {
 			wantOwnerTokens: map[string]int{},
 		},
 		{
-			name:            "owner row names a token whose token row is FREE: held by that owner",
+			name:            "owner row or nil row: skipped",
 			tokenRange:      testTokenRange,
-			rows:            []*persistence.SemaphoreOwnership{tokenRow(2, ""), ownerRow("owner-a", 2)},
-			wantFree:        []int{1, 3},
-			wantOwnerTokens: map[string]int{"owner-a": 2},
-		},
-		{
-			name:            "token row names another holder than the owner row: the owner row decides",
-			tokenRange:      testTokenRange,
-			rows:            []*persistence.SemaphoreOwnership{tokenRow(2, "owner-b"), ownerRow("owner-a", 2)},
-			wantFree:        []int{1, 3},
-			wantOwnerTokens: map[string]int{"owner-a": 2},
-		},
-		{
-			name:            "token row has a holder but no owner row was read: unavailable",
-			tokenRange:      testTokenRange,
-			rows:            []*persistence.SemaphoreOwnership{tokenRow(2, "owner-a")},
-			wantFree:        []int{1, 3},
-			wantOwnerTokens: map[string]int{},
-			wantUnavailable: []int{2},
-		},
-
-		{
-			// The range comes from the metadata, not the rows.
-			name:       "rows for tokens outside the range: skipped, and they hold nothing",
-			tokenRange: testTokenRange,
-			rows: []*persistence.SemaphoreOwnership{
-				tokenRow(0, "owner-a"),
-				tokenRow(4, "owner-b"),
-				ownerRow("owner-b", 4),
-				ownerRow("owner-c", 0),
-			},
+			rows:            []*persistence.SemaphoreOwnership{ownerRow("owner-a", 2), nil},
 			wantFree:        []int{1, 2, 3},
 			wantOwnerTokens: map[string]int{},
-			wantSkipped:     skippedRows{outOfRange: 4},
+			wantSkipped:     skippedRows{unreadable: 2},
+		},
+		{
+			// The range comes from the metadata, not the rows.
+			name:            "token rows outside the range: skipped, and they hold nothing",
+			tokenRange:      testTokenRange,
+			rows:            []*persistence.SemaphoreOwnership{tokenRow(0, "owner-a"), tokenRow(4, "owner-b")},
+			wantFree:        []int{1, 2, 3},
+			wantOwnerTokens: map[string]int{},
+			wantSkipped:     skippedRows{outOfRange: 2},
 		},
 	}
 
@@ -173,16 +151,8 @@ func TestNewBucketCache(t *testing.T) {
 			assertCacheConsistent(t, c)
 			assert.Equal(t, tc.wantFree, tokensInState(c, tokenFree))
 			assert.Equal(t, tc.wantOwnerTokens, copyTokenByOwner(c))
-			assert.Equal(t, tc.wantUnavailable, tokensInState(c, tokenUnavailable))
+			assert.Empty(t, tokensInState(c, tokenUnavailable))
 			assert.Equal(t, tc.wantSkipped, skipped)
-
-			// The result does not depend on the order of the rows.
-			reversedRows := slices.Clone(tc.rows)
-			slices.Reverse(reversedRows)
-			reversed, reversedSkipped := newBucketCache(tc.tokenRange, reversedRows)
-			assert.Equal(t, c.tokens, reversed.tokens)
-			assert.Equal(t, c.tokenByOwner, reversed.tokenByOwner)
-			assert.Equal(t, skipped, reversedSkipped)
 		})
 	}
 }
@@ -190,7 +160,7 @@ func TestNewBucketCache(t *testing.T) {
 // Tests that pickFreeToken returns only free tokens, can return each of them, changes nothing, and
 // reports none when no token is free.
 func TestPickFreeToken(t *testing.T) {
-	c := newCacheFromRows(tokenRow(2, "owner-a"), ownerRow("owner-a", 2))
+	c := newCacheFromRows(tokenRow(2, "owner-a"))
 
 	seen := map[int]bool{}
 	for range 200 {
@@ -276,7 +246,7 @@ func TestMarkToken(t *testing.T) {
 // an owner holds one token, so token 1 is no longer owner-a's, but the database has not said it is
 // free.
 func TestMarkTokenHeldMarksTheOwnersPreviousTokenUnavailable(t *testing.T) {
-	c := newCacheFromRows(tokenRow(1, "owner-a"), ownerRow("owner-a", 1))
+	c := newCacheFromRows(tokenRow(1, "owner-a"))
 
 	c.markTokenHeld(2, "owner-a")
 

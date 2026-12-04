@@ -13,14 +13,17 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/uber/cadence/common/clock"
+	"github.com/uber/cadence/common/constants"
 	"github.com/uber/cadence/common/log/testlogger"
 	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/persistence"
+	"github.com/uber/cadence/common/persistence/asyncworkflowqueuetest"
 	"github.com/uber/cadence/common/task"
 )
 
 const (
 	testShardID        = 1
+	testRangeID        = 7
 	testCluster        = "cluster-a"
 	testPollInterval   = time.Second
 	testCommitInterval = 5 * time.Second
@@ -69,7 +72,16 @@ type harness struct {
 	consumer Consumer
 }
 
+// newHarness builds a consumer whose queue claims always succeed.
 func newHarness(t *testing.T) *harness {
+	t.Helper()
+	h := newHarnessWithoutClaims(t)
+	h.mgr.EXPECT().ClaimAsyncWorkflowQueue(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	return h
+}
+
+// newHarnessWithoutClaims leaves ClaimAsyncWorkflowQueue expectations to the test.
+func newHarnessWithoutClaims(t *testing.T) *harness {
 	t.Helper()
 	ctrl := gomock.NewController(t)
 	h := &harness{
@@ -82,6 +94,7 @@ func newHarness(t *testing.T) *harness {
 	h.consumer = NewConsumer(ConsumerParams{
 		ShardID:        testShardID,
 		CurrentCluster: testCluster,
+		RangeID:        func() int64 { return testRangeID },
 		Manager:        h.mgr,
 		Scheduler:      h.sched,
 		Decoder:        NewMockDecoder(ctrl),
@@ -138,6 +151,14 @@ func (h *harness) expectRead(source string, minID int64, ids ...int64) *gomock.C
 		ExclusiveMinMessageID: minID,
 		PageSize:              testPageSize,
 	}).Return(&persistence.ReadAsyncWorkflowMessagesResponse{Messages: msgs}, nil)
+}
+
+func (h *harness) expectClaim(source string) *gomock.Call {
+	return h.mgr.EXPECT().ClaimAsyncWorkflowQueue(gomock.Any(), &persistence.ClaimAsyncWorkflowQueueRequest{
+		ShardID:       testShardID,
+		SourceCluster: source,
+		RangeID:       testRangeID,
+	})
 }
 
 func ackLevelRequest(source string, level int64) *persistence.UpdateAsyncWorkflowAckLevelRequest {
@@ -432,4 +453,113 @@ func TestConsumer_DisabledMidDrainStopsPaging(t *testing.T) {
 
 	require.NoError(t, h.consumer.Stop(context.Background()))
 	assert.Equal(t, 2, h.sched.submitted())
+}
+
+func TestConsumer_ClaimsEachSourceOnceBeforeItsFirstRead(t *testing.T) {
+	h := newHarnessWithoutClaims(t)
+	h.expectAckLevels(map[string]int64{"cluster-b": 10}).Times(2)
+	gomock.InOrder(
+		h.expectClaim(testCluster).Return(nil).Times(1),
+		h.expectRead(testCluster, 0).Times(2),
+	)
+	gomock.InOrder(
+		h.expectClaim("cluster-b").Return(nil).Times(1),
+		h.expectRead("cluster-b", 10).Times(2),
+	)
+	h.start(t)
+
+	h.tick(testPollInterval)
+	h.tick(testPollInterval) // the second poll reads again without claiming again
+
+	require.NoError(t, h.consumer.Stop(context.Background()))
+}
+
+func TestConsumer_ClaimRejectedForLostShardStopsTheLoopWithoutReading(t *testing.T) {
+	h := newHarnessWithoutClaims(t)
+	// No read, commit or second poll is expected: any of them fails the test.
+	h.expectAckLevels(map[string]int64{}).Times(1)
+	h.expectClaim(testCluster).Return(&persistence.ShardOwnershipLostError{ShardID: testShardID, Msg: "claimed at 8"}).Times(1)
+	require.NoError(t, h.consumer.Start(context.Background()))
+	h.ts.BlockUntil(2)
+
+	h.ts.Advance(testPollInterval)
+	<-h.consumer.(*consumer).done // the loop exits by itself, before Stop is called
+
+	require.NoError(t, h.consumer.Stop(context.Background()))
+	assert.Equal(t, 0, h.sched.submitted())
+}
+
+func TestConsumer_TransientClaimErrorIsRetriedAndNothingIsReadUntilItSucceeds(t *testing.T) {
+	h := newHarnessWithoutClaims(t)
+	h.expectAckLevels(map[string]int64{}).Times(2)
+	gomock.InOrder(
+		h.expectClaim(testCluster).Return(errors.New("timeout")).Times(1),
+		h.expectClaim(testCluster).Return(nil).Times(1),
+		h.expectRead(testCluster, 0, 1).Times(1),
+	)
+	h.start(t)
+
+	h.tick(testPollInterval) // claim fails: the source is not seeded and not read
+	assert.Equal(t, 0, h.sched.submitted())
+
+	h.tick(testPollInterval)
+	assert.Equal(t, 1, h.sched.submitted())
+
+	require.NoError(t, h.consumer.Stop(context.Background()))
+}
+
+func TestConsumer_StaleEnqueueAfterClaimIsRejectedAndNeverDelivered(t *testing.T) {
+	ctx := context.Background()
+	mgr := asyncworkflowqueuetest.NewManager(asyncworkflowqueuetest.NewStore())
+	enqueue := func(rangeID, messageID int64) error {
+		return mgr.EnqueueAsyncWorkflowMessage(ctx, &persistence.EnqueueAsyncWorkflowMessageRequest{
+			ShardID:         testShardID,
+			SourceCluster:   testCluster,
+			MessageID:       messageID,
+			RangeID:         rangeID,
+			DomainName:      "test-domain",
+			WorkflowID:      "test-wf",
+			RequestID:       "test-request",
+			RequestType:     persistence.AsyncWorkflowRequestTypeStartWorkflow,
+			Payload:         []byte("payload"),
+			PayloadEncoding: constants.EncodingTypeThriftRW,
+		})
+	}
+	// The previous owner (range id 6) wrote id 1 before this consumer started.
+	require.NoError(t, enqueue(testRangeID-1, 1))
+
+	h := newHarnessWithoutClaims(t)
+	h.consumer = NewConsumer(ConsumerParams{
+		ShardID:        testShardID,
+		CurrentCluster: testCluster,
+		RangeID:        func() int64 { return testRangeID },
+		Manager:        mgr,
+		Scheduler:      h.sched,
+		Enabled:        func(int) bool { return true },
+		PollInterval:   func(int) time.Duration { return testPollInterval },
+		CommitInterval: func(int) time.Duration { return testCommitInterval },
+		PageSize:       func(int) int { return testPageSize },
+		TimeSource:     h.ts,
+		MetricsClient:  metrics.NewNoopMetricsClient(),
+		Logger:         testlogger.New(t),
+	})
+	h.start(t)
+
+	h.tick(testPollInterval) // claims at range id 7, then reads id 1
+	require.Equal(t, 1, h.sched.submitted())
+
+	var ownershipLost *persistence.ShardOwnershipLostError
+	require.ErrorAs(t, enqueue(testRangeID-1, 2), &ownershipLost, "the previous owner's write must be rejected after the claim")
+	require.NoError(t, enqueue(testRangeID, 3))
+
+	h.tick(testPollInterval)
+	require.NoError(t, h.consumer.Stop(ctx))
+
+	h.sched.mu.Lock()
+	defer h.sched.mu.Unlock()
+	var delivered []int64
+	for _, tk := range h.sched.tasks {
+		delivered = append(delivered, tk.(*asyncWorkflowTask).p.Message.MessageID)
+	}
+	assert.Equal(t, []int64{1, 3}, delivered)
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"github.com/uber/cadence/common"
 	"github.com/uber/cadence/common/cluster"
 	commonconstants "github.com/uber/cadence/common/constants"
 	"github.com/uber/cadence/common/log/testlogger"
@@ -43,7 +44,7 @@ func TestRecordSemaphoreAcquired(t *testing.T) {
 		return state
 	}
 	waiting := func(t *testing.T, ms execution.MutableState) {
-		_, _, err := ms.AddSemaphoreAcquireInitiatedEvent(1, semaphoreName, 60)
+		_, _, err := ms.AddSemaphoreAcquireInitiatedEvent(1, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: semaphoreName, WaitTimeoutSeconds: common.Int32Ptr(60)})
 		require.NoError(t, err)
 	}
 	granted := func(token int32) addEvents {
@@ -54,7 +55,7 @@ func TestRecordSemaphoreAcquired(t *testing.T) {
 		}
 	}
 	otherSemaphore := func(t *testing.T, ms execution.MutableState) {
-		_, _, err := ms.AddSemaphoreAcquireInitiatedEvent(1, "other", 60)
+		_, _, err := ms.AddSemaphoreAcquireInitiatedEvent(1, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "other", WaitTimeoutSeconds: common.Int32Ptr(60)})
 		require.NoError(t, err)
 	}
 	failed := func(t *testing.T, ms execution.MutableState) {

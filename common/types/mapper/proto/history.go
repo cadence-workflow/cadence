@@ -1485,6 +1485,29 @@ func ToHistorySyncActivityRequest(t *historyv1.SyncActivityRequest) *types.SyncA
 	}
 }
 
+func FromHistoryReplicateWorkflowPreparingEndedRequest(t *types.ReplicateWorkflowPreparingEndedRequest) *historyv1.ReplicateWorkflowPreparingEndedRequest {
+	if t == nil {
+		return nil
+	}
+	return &historyv1.ReplicateWorkflowPreparingEndedRequest{
+		DomainId:          t.DomainID,
+		WorkflowExecution: FromWorkflowRunPair(t.WorkflowID, t.RunID),
+		VersionHistory:    FromVersionHistory(t.VersionHistory),
+	}
+}
+
+func ToHistoryReplicateWorkflowPreparingEndedRequest(t *historyv1.ReplicateWorkflowPreparingEndedRequest) *types.ReplicateWorkflowPreparingEndedRequest {
+	if t == nil {
+		return nil
+	}
+	return &types.ReplicateWorkflowPreparingEndedRequest{
+		DomainID:       t.DomainId,
+		WorkflowID:     ToWorkflowID(t.WorkflowExecution),
+		RunID:          ToRunID(t.WorkflowExecution),
+		VersionHistory: ToVersionHistory(t.VersionHistory),
+	}
+}
+
 func FromHistorySyncShardStatusRequest(t *types.SyncShardStatusRequest) *historyv1.SyncShardStatusRequest {
 	if t == nil {
 		return nil

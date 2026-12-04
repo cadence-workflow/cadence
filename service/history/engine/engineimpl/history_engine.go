@@ -430,6 +430,11 @@ func (e *historyEngineImpl) SyncActivity(ctx context.Context, request *types.Syn
 	return e.nDCActivityReplicator.SyncActivity(ctx, request)
 }
 
+// ReplicateWorkflowPreparingEnded is not supported yet. Nothing sends the workflow preparing ended task.
+func (e *historyEngineImpl) ReplicateWorkflowPreparingEnded(ctx context.Context, request *types.ReplicateWorkflowPreparingEndedRequest) error {
+	return &types.BadRequestError{Message: "workflow preparing ended replication is not supported yet"}
+}
+
 func (e *historyEngineImpl) newDomainNotActiveError(
 	domainEntry *cache.DomainCacheEntry,
 	failoverVersion int64,

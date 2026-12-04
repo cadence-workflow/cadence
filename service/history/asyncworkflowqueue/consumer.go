@@ -2,6 +2,7 @@ package asyncworkflowqueue
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"sync"
 	"time"
@@ -16,7 +17,10 @@ import (
 	"github.com/uber/cadence/common/persistence"
 )
 
-const commitTimeout = 5 * time.Second
+const (
+	commitTimeout = 5 * time.Second
+	claimTimeout  = 5 * time.Second
+)
 
 // Consumer is the per-history-shard daemon that reads async workflow queue rows and hands
 // them to the host-level Scheduler.
@@ -26,6 +30,8 @@ type Consumer interface{ common.DaemonV2 }
 type ConsumerParams struct {
 	ShardID        int
 	CurrentCluster string
+	// RangeID returns the shard's current range id. Each source's queue is claimed with it before the first read.
+	RangeID        func() int64
 	Manager        persistence.AsyncWorkflowQueueManager
 	Scheduler      Scheduler
 	Decoder        Decoder
@@ -50,6 +56,7 @@ type sourceState struct {
 type consumer struct {
 	shardID        int
 	currentCluster string
+	rangeID        func() int64
 	manager        persistence.AsyncWorkflowQueueManager
 	scheduler      Scheduler
 	decoder        Decoder
@@ -70,7 +77,10 @@ type consumer struct {
 
 	// Touched only by the loop goroutine (and by Stop after the loop exits).
 	states map[string]*sourceState
-	tick   int
+	// claimed holds the sources whose queue this consumer has claimed. A source gets no state, and so is
+	// never read or committed, until it is in here.
+	claimed map[string]struct{}
+	tick    int
 }
 
 var _ Consumer = (*consumer)(nil)
@@ -80,6 +90,7 @@ func NewConsumer(p ConsumerParams) Consumer {
 	return &consumer{
 		shardID:        p.ShardID,
 		currentCluster: p.CurrentCluster,
+		rangeID:        p.RangeID,
 		manager:        p.Manager,
 		scheduler:      p.Scheduler,
 		decoder:        p.Decoder,
@@ -92,6 +103,7 @@ func NewConsumer(p ConsumerParams) Consumer {
 		scope:          p.MetricsClient.Scope(metrics.AsyncWorkflowQueueConsumerScope, metrics.ShardIDTag(p.ShardID)),
 		logger:         p.Logger.WithTags(tag.ShardID(p.ShardID)),
 		states:         make(map[string]*sourceState),
+		claimed:        make(map[string]struct{}),
 		done:           make(chan struct{}),
 	}
 }
@@ -157,8 +169,8 @@ func (c *consumer) loop() {
 		case <-c.ctx.Done():
 			return
 		case <-pollTimer.Chan():
-			if c.enabled(c.shardID) {
-				c.pollAll(commitIfDue)
+			if c.enabled(c.shardID) && !c.pollAll(commitIfDue) {
+				return
 			}
 			pollTimer.Reset(c.pollInterval(c.shardID))
 		case <-commitTimer.Chan():
@@ -168,15 +180,16 @@ func (c *consumer) loop() {
 	}
 }
 
-func (c *consumer) pollAll(commitIfDue func()) {
+// pollAll returns false when a newer owner holds the shard and the loop must exit.
+func (c *consumer) pollAll(commitIfDue func()) bool {
 	resp, err := c.manager.GetAsyncWorkflowAckLevels(c.ctx, &persistence.GetAsyncWorkflowAckLevelsRequest{ShardID: c.shardID})
 	if err != nil {
 		if c.ctx.Err() == nil {
 			c.logger.Error("failed to get async workflow queue ack levels", tag.Error(err))
 			c.scope.IncCounter(metrics.AsyncWorkflowQueuePollFailuresCounter)
 		}
-	} else {
-		c.seed(resp.AckLevels)
+	} else if !c.seed(resp.AckLevels) {
+		return false
 	}
 
 	sources := make([]string, 0, len(c.states))
@@ -194,7 +207,7 @@ func (c *consumer) pollAll(commitIfDue func()) {
 	c.tick++
 	for i := range sources {
 		if c.ctx.Err() != nil {
-			return
+			return true
 		}
 		source := sources[(start+i)%len(sources)]
 		state, ok := c.states[source]
@@ -203,17 +216,29 @@ func (c *consumer) pollAll(commitIfDue func()) {
 		}
 		c.pollSource(source, state, commitIfDue)
 	}
+	return true
 }
 
-// seed creates state for every source (ack-level keys plus the current cluster) lacking one.
-func (c *consumer) seed(ackLevels map[string]int64) {
-	sources := map[string]struct{}{c.currentCluster: {}}
+// seed creates state for every source (ack-level keys plus the current cluster) lacking one, claiming
+// the source's queue first. It returns false when a claim finds a newer owner of the shard.
+func (c *consumer) seed(ackLevels map[string]int64) bool {
+	sources := []string{c.currentCluster}
 	for source := range ackLevels {
-		sources[source] = struct{}{}
+		if source != c.currentCluster {
+			sources = append(sources, source)
+		}
 	}
-	for source := range sources {
+	sort.Strings(sources)
+	for _, source := range sources {
 		if _, ok := c.states[source]; ok {
 			continue
+		}
+		claimed, lost := c.claim(source)
+		if lost {
+			return false
+		}
+		if !claimed {
+			continue // retried on the next poll
 		}
 		// Message ids are validated positive, so 0 means nothing acked.
 		level := ackLevels[source]
@@ -224,6 +249,39 @@ func (c *consumer) seed(ackLevels map[string]int64) {
 		ackMgr.SetAckLevel(level)
 		ackMgr.SetReadLevel(level)
 		c.states[source] = &sourceState{cursor: level, ackMgr: ackMgr, lastCommitted: level}
+	}
+	return true
+}
+
+// claim raises the source queue's range id to this shard's, once per consumer. A write to the queue under
+// a lower range id is rejected from then on, including one in flight during the claim, so every row that
+// shows up later was written by this owner or a newer one, and a previous owner's ids can no longer land
+// below the cursor. lost is true when the queue is already claimed at a higher range id.
+func (c *consumer) claim(source string) (claimed, lost bool) {
+	if _, ok := c.claimed[source]; ok {
+		return true, false
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, claimTimeout)
+	defer cancel()
+	err := c.manager.ClaimAsyncWorkflowQueue(ctx, &persistence.ClaimAsyncWorkflowQueueRequest{
+		ShardID:       c.shardID,
+		SourceCluster: source,
+		RangeID:       c.rangeID(),
+	})
+	var ownershipLost *persistence.ShardOwnershipLostError
+	switch {
+	case err == nil:
+		c.claimed[source] = struct{}{}
+		return true, false
+	case errors.As(err, &ownershipLost):
+		c.logger.Warn("async workflow queue is claimed by a newer shard owner, stopping consumer", tag.SourceCluster(source), tag.Error(err))
+		return false, true
+	default:
+		if c.ctx.Err() == nil {
+			c.logger.Error("failed to claim async workflow queue", tag.SourceCluster(source), tag.Error(err))
+			c.scope.Tagged(metrics.SourceClusterTag(source)).IncCounter(metrics.AsyncWorkflowQueuePollFailuresCounter)
+		}
+		return false, false
 	}
 }
 

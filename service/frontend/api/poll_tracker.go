@@ -4,6 +4,8 @@ import (
 	"context"
 	"maps"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/uber/cadence/client/matching"
 	"github.com/uber/cadence/common/log"
@@ -55,10 +57,12 @@ func (t *PollTracker) remove(pollerID string) {
 // cancelAll cancels every poll in flight. It is best-effort:
 // a poll which fails to cancel is logged and finishes on its own timeout.
 func (t *PollTracker) cancelAll(ctx context.Context, client matching.Client) {
+	start := time.Now()
 	t.mu.Lock()
 	polls := maps.Clone(t.polls)
 	t.mu.Unlock()
 
+	var failed atomic.Int64
 	var wg sync.WaitGroup
 	limiter := make(chan struct{}, cancelPollsConcurrency)
 	for _, poll := range polls {
@@ -66,6 +70,7 @@ func (t *PollTracker) cancelAll(ctx context.Context, client matching.Client) {
 		wg.Go(func() {
 			defer func() { <-limiter }()
 			if err := client.CancelOutstandingPoll(ctx, poll); err != nil {
+				failed.Add(1)
 				t.logger.Warn("Failed to cancel outstanding poll",
 					tag.WorkflowDomainID(poll.GetDomainUUID()),
 					tag.WorkflowTaskListName(poll.GetTaskList().GetName()),
@@ -75,4 +80,11 @@ func (t *PollTracker) cancelAll(ctx context.Context, client matching.Client) {
 		})
 	}
 	wg.Wait()
+
+	numFailed := int(failed.Load())
+	t.logger.Info("Finished cancelling outstanding polls",
+		tag.NumberCancelled(len(polls)-numFailed),
+		tag.NumberFailed(numFailed),
+		tag.Duration(time.Since(start)),
+	)
 }

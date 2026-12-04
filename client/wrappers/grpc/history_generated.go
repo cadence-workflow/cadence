@@ -158,6 +158,11 @@ func (g historyClient) ReplicateEventsV2(ctx context.Context, rp1 *types.Replica
 	return proto.ToError(err)
 }
 
+func (g historyClient) ReplicateWorkflowPreparingEnded(ctx context.Context, rp1 *types.ReplicateWorkflowPreparingEndedRequest, p1 ...yarpc.CallOption) (err error) {
+	_, err = g.c.ReplicateWorkflowPreparingEnded(ctx, proto.FromHistoryReplicateWorkflowPreparingEndedRequest(rp1), p1...)
+	return proto.ToError(err)
+}
+
 func (g historyClient) RequestCancelWorkflowExecution(ctx context.Context, hp1 *types.HistoryRequestCancelWorkflowExecutionRequest, p1 ...yarpc.CallOption) (err error) {
 	_, err = g.c.RequestCancelWorkflowExecution(ctx, proto.FromHistoryRequestCancelWorkflowExecutionRequest(hp1), p1...)
 	return proto.ToError(err)
