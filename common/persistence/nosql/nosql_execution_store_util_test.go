@@ -536,6 +536,39 @@ func TestPrepareReplicationTasksForWorkflowTxn(t *testing.T) {
 				assert.Equal(t, constants.EncodingTypeThriftRW, task.Task.Encoding)
 			},
 		},
+		{
+			name: "PrepareReplicationTasksForWorkflowTxn - WorkflowPreparingEndedTask",
+			setupMocks: func(mockTaskSerializer *serialization.MockTaskSerializer) {
+				mockTaskSerializer.EXPECT().SerializeTask(persistence.HistoryTaskCategoryReplication, gomock.Any()).
+					Return(persistence.DataBlob{
+						Data:     []byte("replication"),
+						Encoding: constants.EncodingTypeThriftRW,
+					}, nil)
+			},
+			setupStore: func(store *nosqlExecutionStore) ([]*nosqlplugin.HistoryMigrationTask, error) {
+				replicationTasks := []persistence.Task{
+					&persistence.WorkflowPreparingEndedTask{
+						TaskData: persistence.TaskData{
+							Version:             4,
+							VisibilityTimestamp: time.Now(),
+							TaskID:              4,
+						},
+					},
+				}
+				return store.prepareReplicationTasksForWorkflowTxn("domainID", "workflowID", "runID", replicationTasks)
+			},
+			validate: func(t *testing.T, tasks []*nosqlplugin.HistoryMigrationTask, err error) {
+				assert.NoError(t, err)
+				assert.Len(t, tasks, 1)
+				task := tasks[0]
+				assert.Equal(t, persistence.ReplicationTaskTypeWorkflowPreparingEnded, task.Replication.TaskType)
+				assert.Equal(t, "workflowID", task.Replication.WorkflowID)
+				assert.Equal(t, "runID", task.Replication.RunID)
+				assert.Equal(t, int64(4), task.Replication.Version)
+				assert.Equal(t, []byte("replication"), task.Task.Data)
+				assert.Equal(t, constants.EncodingTypeThriftRW, task.Task.Encoding)
+			},
+		},
 	}
 
 	for _, tc := range testCases {

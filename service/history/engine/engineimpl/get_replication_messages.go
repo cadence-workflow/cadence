@@ -147,6 +147,18 @@ func convertToReplicationTask(taskInfo *types.ReplicationTaskInfo) (persistence.
 				Version: taskInfo.Version,
 			},
 		}, nil
+	case persistence.ReplicationTaskTypeWorkflowPreparingEnded:
+		return &persistence.WorkflowPreparingEndedTask{
+			WorkflowIdentifier: persistence.WorkflowIdentifier{
+				DomainID:   taskInfo.DomainID,
+				WorkflowID: taskInfo.WorkflowID,
+				RunID:      taskInfo.RunID,
+			},
+			TaskData: persistence.TaskData{
+				TaskID:  taskInfo.TaskID,
+				Version: taskInfo.Version,
+			},
+		}, nil
 	default:
 		return nil, fmt.Errorf("unsupported task type: %v", taskInfo.TaskType)
 	}
