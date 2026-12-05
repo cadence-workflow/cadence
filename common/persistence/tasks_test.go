@@ -762,3 +762,39 @@ func TestHistoryTaskKeyGreaterOrEqual(t *testing.T) {
 		})
 	}
 }
+
+func TestVisibilityTaskTypesCategory(t *testing.T) {
+	tests := map[string]struct {
+		category HistoryTaskCategory
+		want     HistoryTaskCategory
+	}{
+		"unset means transfer": {
+			want: HistoryTaskCategoryTransfer,
+		},
+		"transfer": {
+			category: HistoryTaskCategoryTransfer,
+			want:     HistoryTaskCategoryTransfer,
+		},
+		"visibility": {
+			category: HistoryTaskCategoryVisibility,
+			want:     HistoryTaskCategoryVisibility,
+		},
+		"other categories mean transfer": {
+			category: HistoryTaskCategoryTimer,
+			want:     HistoryTaskCategoryTransfer,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			tasks := []Task{
+				&RecordWorkflowStartedTask{TaskCategory: tc.category},
+				&UpsertWorkflowSearchAttributesTask{TaskCategory: tc.category},
+				&RecordWorkflowClosedTask{TaskCategory: tc.category},
+			}
+			for _, task := range tasks {
+				assert.Equal(t, tc.want, task.GetTaskCategory(), "%T", task)
+			}
+		})
+	}
+}

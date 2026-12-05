@@ -332,7 +332,14 @@ func (s *taskSerializerImpl) deserializeVisibilityTask(blob *persistence.DataBlo
 	if err != nil {
 		return nil, err
 	}
-	if !isVisibilityTaskType(task.GetTaskType()) {
+	switch t := task.(type) {
+	case *persistence.RecordWorkflowStartedTask:
+		t.TaskCategory = persistence.HistoryTaskCategoryVisibility
+	case *persistence.UpsertWorkflowSearchAttributesTask:
+		t.TaskCategory = persistence.HistoryTaskCategoryVisibility
+	case *persistence.RecordWorkflowClosedTask:
+		t.TaskCategory = persistence.HistoryTaskCategoryVisibility
+	default:
 		return nil, fmt.Errorf("unknown visibility task type: %v", task.GetTaskType())
 	}
 	return task, nil

@@ -579,6 +579,32 @@ func (s *contextTestSuite) TestReinjectHistoryTasks() {
 		s.NotZero(timerTask.GetTaskID())
 	})
 
+	s.Run("visibility tasks are written to the category they carry", func() {
+		s.SetupTest()
+		mockEngine := engine.NewMockEngine(s.controller)
+		s.context.SetEngine(mockEngine)
+		mockEngine.EXPECT().NotifyNewTransferTasks(gomock.Any()).Times(1)
+		mockEngine.EXPECT().NotifyNewVisibilityTasks(gomock.Any()).Times(1)
+		s.mockResource.DomainCache.EXPECT().GetDomainByID(testDomainID).Return(s.setupAllocateTimerIDsTest(), nil)
+		workflowIdentifier := persistence.WorkflowIdentifier{DomainID: testDomainID, WorkflowID: testWorkflowID}
+		transferTask := &persistence.RecordWorkflowClosedTask{WorkflowIdentifier: workflowIdentifier}
+		visibilityTask := &persistence.RecordWorkflowClosedTask{
+			WorkflowIdentifier: workflowIdentifier,
+			TaskCategory:       persistence.HistoryTaskCategoryVisibility,
+		}
+		s.mockResource.ExecutionMgr.On("CreateHistoryTasks", mock.Anything, mock.MatchedBy(func(req *persistence.CreateHistoryTasksRequest) bool {
+			transferTasks := req.TasksByCategory[persistence.HistoryTaskCategoryTransfer]
+			visibilityTasks := req.TasksByCategory[persistence.HistoryTaskCategoryVisibility]
+			return len(transferTasks) == 1 && transferTasks[0] == transferTask &&
+				len(visibilityTasks) == 1 && visibilityTasks[0] == visibilityTask
+		})).Once().Return(nil)
+
+		err := s.context.ReinjectHistoryTasks(context.Background(), []persistence.Task{transferTask, visibilityTask})
+		s.NoError(err)
+		s.NotZero(transferTask.GetTaskID())
+		s.NotZero(visibilityTask.GetTaskID())
+	})
+
 	s.Run("multiple workflows in one domain share a single domain lookup", func() {
 		s.SetupTest()
 		mockEngine := engine.NewMockEngine(s.controller)

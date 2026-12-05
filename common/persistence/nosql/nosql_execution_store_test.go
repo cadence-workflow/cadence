@@ -1191,7 +1191,8 @@ func TestCreateHistoryTasks(t *testing.T) {
 				WorkflowID: workflowA,
 				RunID:      "4be8a310-7d20-483e-a5d2-48659dc47609",
 			},
-			TaskData: persistence.TaskData{TaskID: 5, Version: 1, VisibilityTimestamp: time.Unix(1, 0)},
+			TaskData:     persistence.TaskData{TaskID: 5, Version: 1, VisibilityTimestamp: time.Unix(1, 0)},
+			TaskCategory: persistence.HistoryTaskCategoryVisibility,
 		}
 
 		var captured map[persistence.HistoryTaskCategory][]*nosqlplugin.HistoryMigrationTask
