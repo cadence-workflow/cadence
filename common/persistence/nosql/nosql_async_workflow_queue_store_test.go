@@ -42,7 +42,7 @@ func TestNoSQLAsyncWorkflowQueueStoreMappings(t *testing.T) {
 		CreatedTime:     now,
 	}
 
-	t.Run("enqueue", func(t *testing.T) {
+	t.Run("when a message is enqueued then the row and range id are passed to the plugin", func(t *testing.T) {
 		store, db, sharded, storeShard := newTestAsyncWorkflowQueueStore(t)
 		sharded.EXPECT().GetStoreShardByHistoryShard(3).Return(storeShard, nil)
 		db.EXPECT().InsertAsyncWorkflowMessage(ctx, row, int64(7)).Return(nil)
@@ -65,7 +65,7 @@ func TestNoSQLAsyncWorkflowQueueStoreMappings(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("read", func(t *testing.T) {
+	t.Run("when messages are read then plugin rows are mapped to messages", func(t *testing.T) {
 		store, db, sharded, storeShard := newTestAsyncWorkflowQueueStore(t)
 		sharded.EXPECT().GetStoreShardByHistoryShard(3).Return(storeShard, nil)
 		db.EXPECT().SelectAsyncWorkflowMessages(ctx, 3, "c1", int64(10), 5).Return([]*nosqlplugin.AsyncWorkflowMessageRow{row}, nil)
@@ -82,7 +82,7 @@ func TestNoSQLAsyncWorkflowQueueStoreMappings(t *testing.T) {
 		}, response.Messages[0])
 	})
 
-	t.Run("ack levels are non nil", func(t *testing.T) {
+	t.Run("when the plugin returns no ack levels then the response map is empty and non nil", func(t *testing.T) {
 		store, db, sharded, storeShard := newTestAsyncWorkflowQueueStore(t)
 		sharded.EXPECT().GetStoreShardByHistoryShard(3).Return(storeShard, nil)
 		db.EXPECT().SelectAsyncWorkflowAckLevels(ctx, 3).Return(nil, nil)
@@ -93,7 +93,7 @@ func TestNoSQLAsyncWorkflowQueueStoreMappings(t *testing.T) {
 		assert.Empty(t, response.AckLevels)
 	})
 
-	t.Run("update ack", func(t *testing.T) {
+	t.Run("when an ack level is updated then it is passed to the plugin", func(t *testing.T) {
 		store, db, sharded, storeShard := newTestAsyncWorkflowQueueStore(t)
 		sharded.EXPECT().GetStoreShardByHistoryShard(3).Return(storeShard, nil)
 		db.EXPECT().UpsertAsyncWorkflowAckLevel(ctx, 3, "c1", int64(40), now).Return(nil)
@@ -105,7 +105,7 @@ func TestNoSQLAsyncWorkflowQueueStoreMappings(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("range delete", func(t *testing.T) {
+	t.Run("when messages are range deleted then the bound is passed to the plugin", func(t *testing.T) {
 		store, db, sharded, storeShard := newTestAsyncWorkflowQueueStore(t)
 		sharded.EXPECT().GetStoreShardByHistoryShard(3).Return(storeShard, nil)
 		db.EXPECT().RangeDeleteAsyncWorkflowMessages(ctx, 3, "c1", int64(20)).Return(nil)
@@ -154,13 +154,13 @@ func TestNoSQLAsyncWorkflowQueueStoreErrors(t *testing.T) {
 	now := time.Date(2025, 1, 6, 15, 0, 0, 0, time.UTC)
 
 	tests := []struct {
-		name string
+		operation string
 		// expectDB registers the single expected DB call, returning err.
 		expectDB func(db *nosqlplugin.MockDB, err error)
 		call     func(store *nosqlAsyncWorkflowQueueStore) error
 	}{
 		{
-			name: "EnqueueAsyncWorkflowMessage",
+			operation: "EnqueueAsyncWorkflowMessage",
 			expectDB: func(db *nosqlplugin.MockDB, err error) {
 				db.EXPECT().InsertAsyncWorkflowMessage(ctx, gomock.Any(), gomock.Any()).Return(err)
 			},
@@ -172,7 +172,7 @@ func TestNoSQLAsyncWorkflowQueueStoreErrors(t *testing.T) {
 			},
 		},
 		{
-			name: "ReadAsyncWorkflowMessages",
+			operation: "ReadAsyncWorkflowMessages",
 			expectDB: func(db *nosqlplugin.MockDB, err error) {
 				db.EXPECT().SelectAsyncWorkflowMessages(ctx, 3, "c1", int64(1), 5).Return(nil, err)
 			},
@@ -182,7 +182,7 @@ func TestNoSQLAsyncWorkflowQueueStoreErrors(t *testing.T) {
 			},
 		},
 		{
-			name: "GetAsyncWorkflowAckLevels",
+			operation: "GetAsyncWorkflowAckLevels",
 			expectDB: func(db *nosqlplugin.MockDB, err error) {
 				db.EXPECT().SelectAsyncWorkflowAckLevels(ctx, 3).Return(nil, err)
 			},
@@ -192,7 +192,7 @@ func TestNoSQLAsyncWorkflowQueueStoreErrors(t *testing.T) {
 			},
 		},
 		{
-			name: "UpdateAsyncWorkflowAckLevel",
+			operation: "UpdateAsyncWorkflowAckLevel",
 			expectDB: func(db *nosqlplugin.MockDB, err error) {
 				db.EXPECT().UpsertAsyncWorkflowAckLevel(ctx, 3, "c1", int64(40), now).Return(err)
 			},
@@ -204,7 +204,7 @@ func TestNoSQLAsyncWorkflowQueueStoreErrors(t *testing.T) {
 			},
 		},
 		{
-			name: "RangeDeleteAsyncWorkflowMessages",
+			operation: "RangeDeleteAsyncWorkflowMessages",
 			expectDB: func(db *nosqlplugin.MockDB, err error) {
 				db.EXPECT().RangeDeleteAsyncWorkflowMessages(ctx, 3, "c1", int64(20)).Return(err)
 			},
@@ -215,7 +215,7 @@ func TestNoSQLAsyncWorkflowQueueStoreErrors(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		t.Run(tc.name+" shard lookup error", func(t *testing.T) {
+		t.Run("when the shard lookup fails for "+tc.operation+" then its error is returned unchanged", func(t *testing.T) {
 			store, _, sharded, _ := newTestAsyncWorkflowQueueStore(t)
 			lookupErr := errors.New("no such shard")
 			sharded.EXPECT().GetStoreShardByHistoryShard(3).Return(nil, lookupErr)
@@ -224,7 +224,7 @@ func TestNoSQLAsyncWorkflowQueueStoreErrors(t *testing.T) {
 			assert.Same(t, lookupErr, err)
 		})
 
-		t.Run(tc.name+" db error", func(t *testing.T) {
+		t.Run("when the plugin fails for "+tc.operation+" then the error is converted to an internal service error", func(t *testing.T) {
 			store, db, sharded, storeShard := newTestAsyncWorkflowQueueStore(t)
 			sharded.EXPECT().GetStoreShardByHistoryShard(3).Return(storeShard, nil)
 			tc.expectDB(db, errors.New("boom"))
@@ -236,7 +236,7 @@ func TestNoSQLAsyncWorkflowQueueStoreErrors(t *testing.T) {
 			err := tc.call(store)
 			var internalErr *types.InternalServiceError
 			require.ErrorAs(t, err, &internalErr)
-			assert.Contains(t, internalErr.Message, tc.name)
+			assert.Contains(t, internalErr.Message, tc.operation)
 			assert.Contains(t, internalErr.Message, "boom")
 		})
 	}
@@ -255,7 +255,7 @@ func TestNoSQLAsyncWorkflowQueueStoreFence(t *testing.T) {
 		call     func(store *nosqlAsyncWorkflowQueueStore) error
 	}{
 		{
-			name: "enqueue fenced",
+			name: "when the plugin rejects an enqueue on the range id then shard ownership lost is returned",
 			expectDB: func(db *nosqlplugin.MockDB) {
 				db.EXPECT().InsertAsyncWorkflowMessage(ctx, gomock.Any(), int64(7)).Return(&nosqlplugin.ShardOperationConditionFailure{RangeID: 9})
 			},
@@ -264,7 +264,7 @@ func TestNoSQLAsyncWorkflowQueueStoreFence(t *testing.T) {
 			},
 		},
 		{
-			name: "claim fenced",
+			name: "when the plugin rejects a claim on the range id then shard ownership lost is returned",
 			expectDB: func(db *nosqlplugin.MockDB) {
 				db.EXPECT().ClaimAsyncWorkflowQueue(ctx, 3, "c1", int64(7)).Return(&nosqlplugin.ShardOperationConditionFailure{RangeID: 9})
 			},
@@ -291,7 +291,7 @@ func TestNoSQLAsyncWorkflowQueueStoreClaim(t *testing.T) {
 	ctx := context.Background()
 	request := &persistence.ClaimAsyncWorkflowQueueRequest{ShardID: 3, SourceCluster: "c1", RangeID: 7}
 
-	t.Run("success", func(t *testing.T) {
+	t.Run("when the plugin applies the claim then it succeeds", func(t *testing.T) {
 		store, db, sharded, storeShard := newTestAsyncWorkflowQueueStore(t)
 		sharded.EXPECT().GetStoreShardByHistoryShard(3).Return(storeShard, nil)
 		db.EXPECT().ClaimAsyncWorkflowQueue(ctx, 3, "c1", int64(7)).Return(nil)
@@ -299,7 +299,7 @@ func TestNoSQLAsyncWorkflowQueueStoreClaim(t *testing.T) {
 		require.NoError(t, store.ClaimAsyncWorkflowQueue(ctx, request))
 	})
 
-	t.Run("shard lookup error", func(t *testing.T) {
+	t.Run("when the shard lookup fails then its error is returned unchanged", func(t *testing.T) {
 		store, _, sharded, _ := newTestAsyncWorkflowQueueStore(t)
 		lookupErr := errors.New("no such shard")
 		sharded.EXPECT().GetStoreShardByHistoryShard(3).Return(nil, lookupErr)
@@ -307,7 +307,7 @@ func TestNoSQLAsyncWorkflowQueueStoreClaim(t *testing.T) {
 		assert.Same(t, lookupErr, store.ClaimAsyncWorkflowQueue(ctx, request))
 	})
 
-	t.Run("db error is converted", func(t *testing.T) {
+	t.Run("when the plugin fails then the error is converted to an internal service error", func(t *testing.T) {
 		store, db, sharded, storeShard := newTestAsyncWorkflowQueueStore(t)
 		sharded.EXPECT().GetStoreShardByHistoryShard(3).Return(storeShard, nil)
 		db.EXPECT().ClaimAsyncWorkflowQueue(ctx, 3, "c1", int64(7)).Return(errors.New("boom"))
