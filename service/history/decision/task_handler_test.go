@@ -892,13 +892,15 @@ func TestHandleDecisionAcquireSemaphore(t *testing.T) {
 
 func TestHandleDecisionReleaseSemaphore(t *testing.T) {
 	tests := []struct {
-		name               string
-		attr               *types.ReleaseSemaphoreDecisionAttributes
-		expectMockCalls    func(ms *execution.MockMutableState)
-		wantErr            error
-		wantFailCause      *types.DecisionTaskFailedCause
-		wantFailMessage    *string
-		wantStopProcessing bool
+		name                   string
+		attr                   *types.ReleaseSemaphoreDecisionAttributes
+		hasUnhandledEvents     bool
+		expectMockCalls        func(ms *execution.MockMutableState)
+		wantErr                error
+		wantFailCause          *types.DecisionTaskFailedCause
+		wantFailMessage        *string
+		wantStopProcessing     bool
+		wantHasUnhandledEvents bool
 	}{
 		{
 			name:               "attributes not set: the decision fails",
@@ -914,11 +916,23 @@ func TestHandleDecisionReleaseSemaphore(t *testing.T) {
 			wantStopProcessing: true,
 		},
 		{
-			name: "run has the hold: the release is recorded",
-			attr: &types.ReleaseSemaphoreDecisionAttributes{InitiatedEventID: 5},
+			name:               "release recorded, nothing left buffered: a later close is not blocked",
+			attr:               &types.ReleaseSemaphoreDecisionAttributes{InitiatedEventID: 5},
+			hasUnhandledEvents: true,
 			expectMockCalls: func(ms *execution.MockMutableState) {
 				ms.EXPECT().AddSemaphoreReleasedEvent(testTaskCompletedID, int64(5)).Return(&types.HistoryEvent{}, nil)
+				ms.EXPECT().HasBufferedEvents().Return(false)
 			},
+		},
+		{
+			name:               "release recorded, other events still buffered: a later close is still blocked",
+			attr:               &types.ReleaseSemaphoreDecisionAttributes{InitiatedEventID: 5},
+			hasUnhandledEvents: true,
+			expectMockCalls: func(ms *execution.MockMutableState) {
+				ms.EXPECT().AddSemaphoreReleasedEvent(testTaskCompletedID, int64(5)).Return(&types.HistoryEvent{}, nil)
+				ms.EXPECT().HasBufferedEvents().Return(true)
+			},
+			wantHasUnhandledEvents: true,
 		},
 		{
 			name: "recording the release fails: the error is returned",
@@ -944,6 +958,7 @@ func TestHandleDecisionReleaseSemaphore(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			taskHandler := newTaskHandlerForTest(t)
+			taskHandler.hasUnhandledEventsBeforeDecisions = tc.hasUnhandledEvents
 			if tc.expectMockCalls != nil {
 				tc.expectMockCalls(taskHandler.mutableState.(*execution.MockMutableState))
 			}
@@ -957,6 +972,7 @@ func TestHandleDecisionReleaseSemaphore(t *testing.T) {
 			assert.Equal(t, tc.wantFailCause, taskHandler.failDecisionCause)
 			assert.Equal(t, tc.wantFailMessage, taskHandler.failMessage)
 			assert.Equal(t, tc.wantStopProcessing, taskHandler.stopProcessing)
+			assert.Equal(t, tc.wantHasUnhandledEvents, taskHandler.hasUnhandledEventsBeforeDecisions)
 		})
 	}
 }
