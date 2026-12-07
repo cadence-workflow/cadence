@@ -29,8 +29,11 @@ import (
 
 	gogocql "github.com/gocql/gocql"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	"github.com/uber/cadence/common/config"
+	"github.com/uber/cadence/common/log/testlogger"
 	"github.com/uber/cadence/common/persistence/nosql/nosqlplugin/cassandra/gocql"
 	"github.com/uber/cadence/environment"
 )
@@ -91,4 +94,54 @@ func Test_toHostSelectionPolicy(t *testing.T) {
 			assert.Equal(t, tt.want, got, "toHostSelectionPolicy(%v)", tt.policy)
 		})
 	}
+}
+
+func Test_doCreateDB(t *testing.T) {
+	t.Setenv(environment.CassandraSeeds, environment.Localhost)
+
+	t.Run("success", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		mockClient := gocql.NewMockClient(ctrl)
+		mockSession := gocql.NewMockSession(ctrl)
+
+		cfg := &config.NoSQL{}
+		expectedCfg, err := toGoCqlConfig(&config.NoSQL{})
+		require.NoError(t, err)
+
+		mockClient.EXPECT().CreateSession(expectedCfg).Return(mockSession, nil).Times(1)
+
+		p := &plugin{}
+		db, err := p.doCreateDB(cfg, testlogger.New(t), nil, mockClient)
+		require.NoError(t, err)
+		require.NotNil(t, db)
+		assert.Equal(t, mockSession, db.session)
+		assert.Equal(t, mockClient, db.client)
+	})
+
+	t.Run("invalid config does not call CreateSession", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		mockClient := gocql.NewMockClient(ctrl)
+
+		cfg := &config.NoSQL{HostSelectionPolicy: "invalid-policy"}
+		p := &plugin{}
+		db, err := p.doCreateDB(cfg, testlogger.New(t), nil, mockClient)
+		assert.Error(t, err)
+		assert.Nil(t, db)
+	})
+
+	t.Run("session error is returned", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		mockClient := gocql.NewMockClient(ctrl)
+
+		cfg := &config.NoSQL{}
+		expectedCfg, err := toGoCqlConfig(&config.NoSQL{})
+		require.NoError(t, err)
+
+		mockClient.EXPECT().CreateSession(expectedCfg).Return(nil, assert.AnError).Times(1)
+
+		p := &plugin{}
+		db, err := p.doCreateDB(cfg, testlogger.New(t), nil, mockClient)
+		assert.ErrorIs(t, err, assert.AnError)
+		assert.Nil(t, db)
+	})
 }
