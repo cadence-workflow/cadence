@@ -204,10 +204,10 @@ func (db *CDB) SelectSemaphoreOwnershipByOwner(ctx context.Context, domainID, se
 	return row, nil
 }
 
-// SelectSemaphoreOwnershipsByBucket scans a bucket partition (both row types), paginated.
-func (db *CDB) SelectSemaphoreOwnershipsByBucket(ctx context.Context, filter *nosqlplugin.SemaphoreOwnershipFilter) ([]*nosqlplugin.SemaphoreOwnershipRow, []byte, error) {
-	query := db.session.Query(templateSelectSemaphoreOwnershipsByBucketQuery,
-		filter.DomainID, filter.SemaphoreName, filter.Bucket,
+// SelectSemaphoreTokenRowsByBucket scans a bucket's token rows, paginated.
+func (db *CDB) SelectSemaphoreTokenRowsByBucket(ctx context.Context, filter *nosqlplugin.SemaphoreOwnershipFilter) ([]*nosqlplugin.SemaphoreOwnershipRow, []byte, error) {
+	query := db.session.Query(templateSelectSemaphoreRowsByTypeQuery,
+		filter.DomainID, filter.SemaphoreName, filter.Bucket, persistence.SemaphoreRowTypeToken,
 	).WithContext(ctx)
 
 	if filter.PageSize > 0 {
@@ -220,7 +220,7 @@ func (db *CDB) SelectSemaphoreOwnershipsByBucket(ctx context.Context, filter *no
 	iter := query.Iter()
 	if iter == nil {
 		return nil, nil, &types.InternalServiceError{
-			Message: "SelectSemaphoreOwnershipsByBucket operation failed. Not able to create query iterator.",
+			Message: "SelectSemaphoreTokenRowsByBucket operation failed. Not able to create query iterator.",
 		}
 	}
 

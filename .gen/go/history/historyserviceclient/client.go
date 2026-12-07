@@ -175,6 +175,12 @@ type Interface interface {
 		opts ...yarpc.CallOption,
 	) error
 
+	ReplicateWorkflowPreparingEnded(
+		ctx context.Context,
+		ReplicateWorkflowPreparingEndedRequest *history.ReplicateWorkflowPreparingEndedRequest,
+		opts ...yarpc.CallOption,
+	) error
+
 	RequestCancelWorkflowExecution(
 		ctx context.Context,
 		CancelRequest *history.RequestCancelWorkflowExecutionRequest,
@@ -1032,6 +1038,34 @@ func (c client) ReplicateEventsV2(
 	}
 
 	err = history.HistoryService_ReplicateEventsV2_Helper.UnwrapResponse(&result)
+	return
+}
+
+func (c client) ReplicateWorkflowPreparingEnded(
+	ctx context.Context,
+	_ReplicateWorkflowPreparingEndedRequest *history.ReplicateWorkflowPreparingEndedRequest,
+	opts ...yarpc.CallOption,
+) (err error) {
+
+	var result history.HistoryService_ReplicateWorkflowPreparingEnded_Result
+	args := history.HistoryService_ReplicateWorkflowPreparingEnded_Helper.Args(_ReplicateWorkflowPreparingEndedRequest)
+
+	if c.nwc != nil && c.nwc.Enabled() {
+		if err = c.nwc.Call(ctx, args, &result, opts...); err != nil {
+			return
+		}
+	} else {
+		var body wire.Value
+		if body, err = c.c.Call(ctx, args, opts...); err != nil {
+			return
+		}
+
+		if err = result.FromWire(body); err != nil {
+			return
+		}
+	}
+
+	err = history.HistoryService_ReplicateWorkflowPreparingEnded_Helper.UnwrapResponse(&result)
 	return
 }
 

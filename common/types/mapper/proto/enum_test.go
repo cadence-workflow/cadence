@@ -250,6 +250,7 @@ func TestReplicationTaskType(t *testing.T) {
 		types.ReplicationTaskTypeHistoryV2.Ptr(),
 		types.ReplicationTaskTypeFailoverMarker.Ptr(),
 		types.ReplicationTaskTypeSemaphoreMetadata.Ptr(),
+		types.ReplicationTaskTypeWorkflowPreparingEnded.Ptr(),
 	} {
 		assert.Equal(t, item, ToReplicationTaskType(FromReplicationTaskType(item)))
 	}

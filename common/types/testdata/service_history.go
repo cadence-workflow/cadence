@@ -297,6 +297,12 @@ var (
 		LastFailureDetails: FailureDetails,
 		VersionHistory:     &VersionHistory,
 	}
+	HistoryReplicateWorkflowPreparingEndedRequest = types.ReplicateWorkflowPreparingEndedRequest{
+		DomainID:       DomainID,
+		WorkflowID:     WorkflowID,
+		RunID:          RunID,
+		VersionHistory: &VersionHistory,
+	}
 	HistorySyncShardStatusRequest = types.SyncShardStatusRequest{
 		SourceCluster: ClusterName1,
 		ShardID:       ShardID,

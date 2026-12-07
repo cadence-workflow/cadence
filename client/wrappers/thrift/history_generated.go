@@ -155,6 +155,11 @@ func (g historyClient) ReplicateEventsV2(ctx context.Context, rp1 *types.Replica
 	return thrift.ToError(err)
 }
 
+func (g historyClient) ReplicateWorkflowPreparingEnded(ctx context.Context, rp1 *types.ReplicateWorkflowPreparingEndedRequest, p1 ...yarpc.CallOption) (err error) {
+	err = g.c.ReplicateWorkflowPreparingEnded(ctx, thrift.FromHistoryReplicateWorkflowPreparingEndedRequest(rp1), p1...)
+	return thrift.ToError(err)
+}
+
 func (g historyClient) RequestCancelWorkflowExecution(ctx context.Context, hp1 *types.HistoryRequestCancelWorkflowExecutionRequest, p1 ...yarpc.CallOption) (err error) {
 	err = g.c.RequestCancelWorkflowExecution(ctx, thrift.FromHistoryRequestCancelWorkflowExecutionRequest(hp1), p1...)
 	return thrift.ToError(err)

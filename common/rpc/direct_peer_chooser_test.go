@@ -25,110 +25,54 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
+	"go.uber.org/yarpc/api/peer"
 	"go.uber.org/yarpc/api/transport"
 	"go.uber.org/yarpc/transport/grpc"
 
 	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
 	"github.com/uber/cadence/common/log/testlogger"
-	"github.com/uber/cadence/common/membership"
 	"github.com/uber/cadence/common/metrics"
 )
 
-func TestDirectChooser_PeerUpdates(t *testing.T) {
-	logger := testlogger.New(t)
-	metricCl := metrics.NewNoopMetricsClient()
-	serviceName := "service"
-	directConnRetainFn := func(opts ...dynamicproperties.FilterOption) bool { return true }
-	grpcTransport := grpc.NewTransport()
-	defer grpcTransport.Stop()
-	chooser := newDirectChooser(serviceName, grpcTransport, logger, metricCl, directConnRetainFn)
+func startRetainingChooser(t *testing.T, tr peer.Transport) *directPeerChooser {
+	t.Helper()
+	chooser := newDirectChooser("service", tr, testlogger.New(t), metrics.NewNoopMetricsClient(), dynamicproperties.GetBoolPropertyFn(true))
+	require.NoError(t, chooser.Start())
+	t.Cleanup(func() { chooser.Stop() })
+	return chooser
+}
 
-	choosePeers := func(peers ...string) {
-		t.Helper()
-		// Calling Choose() will create peers and they will be cached
-		for _, p := range peers {
-			_, onFinish, err := chooser.Choose(context.Background(), &transport.Request{
-				Caller:   "caller",
-				Service:  "service",
-				ShardKey: p,
-			})
-			assert.NoError(t, err, "Choose() failed")
-			onFinish(nil)
-		}
-	}
+func choose(t *testing.T, chooser *directPeerChooser, addr string) (peer.Peer, func(error)) {
+	t.Helper()
+	p, onFinish, err := chooser.Choose(context.Background(), &transport.Request{Caller: "caller", Service: "service", ShardKey: addr})
+	require.NoError(t, err)
+	return p, onFinish
+}
 
-	currentPeersMap := func() map[string]bool {
-		t.Helper()
-		chooser.mu.RLock()
-		defer chooser.mu.RUnlock()
-		peers := make(map[string]bool, len(chooser.peers))
-		for p := range chooser.peers {
-			peers[p] = true
-		}
-		return peers
-	}
+func TestDirectChooser_MembershipChangeKeepsPeers(t *testing.T) {
+	tr := newReleaseRecorder(t)
+	chooser := startRetainingChooser(t, tr)
 
-	newHost := func(peer string) membership.HostInfo {
-		return membership.NewDetailedHostInfo(peer+":80", peer, membership.PortMap{
-			membership.PortGRPC: 80,
-		})
-	}
+	_, onFinish := choose(t, chooser, busyAddr)
+	defer onFinish(nil)
 
-	t.Run("chooser not started so should discard membership updates", func(t *testing.T) {
-		choosePeers("peer1:80", "peer2:80")
-		chooser.UpdatePeers(serviceName, nil)
-		wantPeers := map[string]bool{"peer1:80": true, "peer2:80": true}
-		gotPeers := currentPeersMap()
-		if diff := cmp.Diff(wantPeers, gotPeers); diff != "" {
-			t.Fatalf("Peers mismatch (-want +got):\n%s", diff)
-		}
-	})
+	chooser.UpdatePeers("service", nil)
+	assert.Empty(t, tr.released)
+}
 
-	// Start chooser and do more validations
-	if err := chooser.Start(); err != nil {
-		t.Fatalf("failed to start direct peer chooser: %v", err)
-	}
+func TestDirectChooser_StopKeepsPeersAndStopsSweeper(t *testing.T) {
+	t.Cleanup(func() { verifyNoGoroutineLeaks(t) })
+	tr := newReleaseRecorder(t)
+	chooser := startRetainingChooser(t, tr)
 
-	defer chooser.Stop()
+	_, onFinish := choose(t, chooser, idleAddr)
+	onFinish(nil)
 
-	t.Run("peer1 and peer2 are chosen, peer2 is removed from members list", func(t *testing.T) {
-		choosePeers("peer1:80", "peer2:80")
-		chooser.UpdatePeers(serviceName, []membership.HostInfo{
-			newHost("peer1"),
-		})
-		wantPeers := map[string]bool{"peer1:80": true}
-		gotPeers := currentPeersMap()
-		if diff := cmp.Diff(wantPeers, gotPeers); diff != "" {
-			t.Fatalf("Peers mismatch (-want +got):\n%s", diff)
-		}
-	})
-
-	t.Run("peer3 and peer4 are also chosen, membership list has peer1 and peer4", func(t *testing.T) {
-		choosePeers("peer3:80", "peer4:80")
-		chooser.UpdatePeers(serviceName, []membership.HostInfo{
-			newHost("peer1"),
-			newHost("peer4"),
-		})
-		wantPeers := map[string]bool{"peer1:80": true, "peer4:80": true}
-		gotPeers := currentPeersMap()
-		if diff := cmp.Diff(wantPeers, gotPeers); diff != "" {
-			t.Fatalf("Peers mismatch (-want +got):\n%s", diff)
-		}
-	})
-
-	t.Run("membership list update for another service is ignored, should still keep peer1 and peer4", func(t *testing.T) {
-		chooser.UpdatePeers("another-service", []membership.HostInfo{
-			newHost("peer50"),
-		})
-		wantPeers := map[string]bool{"peer1:80": true, "peer4:80": true}
-		gotPeers := currentPeersMap()
-		if diff := cmp.Diff(wantPeers, gotPeers); diff != "" {
-			t.Fatalf("Peers mismatch (-want +got):\n%s", diff)
-		}
-	})
+	require.NoError(t, chooser.Stop())
+	assert.Empty(t, tr.released)
 }
 
 func TestDirectChooser_StartStop(t *testing.T) {
@@ -186,6 +130,7 @@ func TestDirectChooser_StartStop(t *testing.T) {
 			serviceName := "service"
 			directConnRetainFn := func(opts ...dynamicproperties.FilterOption) bool { return tc.retainConn }
 			grpcTransport := grpc.NewTransport()
+			require.NoError(t, grpcTransport.Start())
 			defer grpcTransport.Stop()
 
 			chooser := newDirectChooser(serviceName, grpcTransport, logger, metricCl, directConnRetainFn)

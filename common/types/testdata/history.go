@@ -619,6 +619,7 @@ var (
 		SemaphoreName:                "semaphore-name",
 		WaitTimeoutSeconds:           common.Int32Ptr(Duration1),
 		DecisionTaskCompletedEventID: EventID1,
+		Control:                      Control,
 	}
 	SemaphoreAcquiredEventAttributes = types.SemaphoreAcquiredEventAttributes{
 		TokenID:          17,

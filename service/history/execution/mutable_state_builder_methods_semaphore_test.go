@@ -112,13 +112,17 @@ func Test__AddSemaphoreAcquireInitiatedEvent(t *testing.T) {
 	t.Run("a closed run cannot start an acquire", func(t *testing.T) {
 		mb := testSemaphoreMutableStateBuilder(t)
 		mb.executionInfo.State = persistence.WorkflowStateCompleted
-		_, _, err := mb.AddSemaphoreAcquireInitiatedEvent(4, "my-semaphore", 30)
+		_, _, err := mb.AddSemaphoreAcquireInitiatedEvent(4, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)})
 		assert.Equal(t, ErrWorkflowFinished, err)
 		assert.Empty(t, mb.pendingSemaphoreInfoIDs)
 	})
 	t.Run("records the event and starts the hold", func(t *testing.T) {
 		mb := testSemaphoreMutableStateBuilder(t)
-		event, semaphoreInfo, err := mb.AddSemaphoreAcquireInitiatedEvent(4, "my-semaphore", 30)
+		event, semaphoreInfo, err := mb.AddSemaphoreAcquireInitiatedEvent(4, &types.AcquireSemaphoreDecisionAttributes{
+			SemaphoreName:      "my-semaphore",
+			WaitTimeoutSeconds: common.Int32Ptr(30),
+			Control:            []byte("acquire-id"),
+		})
 		require.NoError(t, err)
 
 		assert.Equal(t, int64(5), event.ID, "the event takes NextEventID, since acquire events are never buffered")
@@ -127,6 +131,7 @@ func Test__AddSemaphoreAcquireInitiatedEvent(t *testing.T) {
 			SemaphoreName:                "my-semaphore",
 			WaitTimeoutSeconds:           common.Int32Ptr(30),
 			DecisionTaskCompletedEventID: 4,
+			Control:                      []byte("acquire-id"),
 		}, event.SemaphoreAcquireInitiatedEventAttributes)
 
 		assert.Equal(t, int64(5), semaphoreInfo.InitiatedID)
@@ -138,7 +143,7 @@ func Test__AddSemaphoreAcquireInitiatedEvent(t *testing.T) {
 		waiting := testSemaphoreInfo(2)
 		waiting.TokenID = constants.NoSemaphoreTokenID
 		mb.pendingSemaphoreInfoIDs[2] = waiting
-		_, _, err := mb.AddSemaphoreAcquireInitiatedEvent(4, "my-semaphore", 30)
+		_, _, err := mb.AddSemaphoreAcquireInitiatedEvent(4, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)})
 		assert.IsType(t, &types.BadRequestError{}, err)
 		assert.Len(t, mb.pendingSemaphoreInfoIDs, 1)
 		assert.Equal(t, int64(5), mb.GetNextEventID(), "no event is written")
@@ -146,7 +151,7 @@ func Test__AddSemaphoreAcquireInitiatedEvent(t *testing.T) {
 	t.Run("a run holding the semaphore cannot acquire it again", func(t *testing.T) {
 		mb := testSemaphoreMutableStateBuilder(t)
 		mb.pendingSemaphoreInfoIDs[2] = testSemaphoreInfo(2)
-		_, _, err := mb.AddSemaphoreAcquireInitiatedEvent(4, "my-semaphore", 30)
+		_, _, err := mb.AddSemaphoreAcquireInitiatedEvent(4, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)})
 		assert.IsType(t, &types.BadRequestError{}, err)
 		assert.Len(t, mb.pendingSemaphoreInfoIDs, 1)
 		assert.Equal(t, int64(5), mb.GetNextEventID(), "no event is written")
@@ -156,7 +161,7 @@ func Test__AddSemaphoreAcquireInitiatedEvent(t *testing.T) {
 		other := testSemaphoreInfo(2)
 		other.SemaphoreName = "other-semaphore"
 		mb.pendingSemaphoreInfoIDs[2] = other
-		_, _, err := mb.AddSemaphoreAcquireInitiatedEvent(4, "my-semaphore", 30)
+		_, _, err := mb.AddSemaphoreAcquireInitiatedEvent(4, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)})
 		assert.IsType(t, &types.BadRequestError{}, err)
 		assert.Len(t, mb.pendingSemaphoreInfoIDs, 1)
 		assert.Equal(t, int64(5), mb.GetNextEventID(), "no event is written")
@@ -167,7 +172,7 @@ func Test__AddSemaphoreAcquireInitiatedEvent(t *testing.T) {
 		other.SemaphoreName = "other-semaphore"
 		other.TokenID = constants.NoSemaphoreTokenID
 		mb.pendingSemaphoreInfoIDs[2] = other
-		_, _, err := mb.AddSemaphoreAcquireInitiatedEvent(4, "my-semaphore", 30)
+		_, _, err := mb.AddSemaphoreAcquireInitiatedEvent(4, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)})
 		assert.IsType(t, &types.BadRequestError{}, err)
 		assert.Len(t, mb.pendingSemaphoreInfoIDs, 1)
 		assert.Equal(t, int64(5), mb.GetNextEventID(), "no event is written")
@@ -180,7 +185,7 @@ func Test__AddSemaphoreAcquireInitiatedEvent(t *testing.T) {
 		_, err := mb.AddSemaphoreReleasedEvent(4, 2)
 		require.NoError(t, err)
 
-		_, semaphoreInfo, err := mb.AddSemaphoreAcquireInitiatedEvent(4, "my-semaphore", 30)
+		_, semaphoreInfo, err := mb.AddSemaphoreAcquireInitiatedEvent(4, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)})
 		require.NoError(t, err)
 		assert.Equal(t, map[int64]*persistence.SemaphoreInfo{semaphoreInfo.InitiatedID: semaphoreInfo}, mb.pendingSemaphoreInfoIDs)
 	})
@@ -470,7 +475,7 @@ func Test__ReplicateSemaphoreTokenLostEvent(t *testing.T) {
 // cluster or a rebuild does.
 func Test__SemaphoreEventsReplayToTheSameHolds(t *testing.T) {
 	original := testSemaphoreMutableStateBuilder(t)
-	acquireEvent, _, err := original.AddSemaphoreAcquireInitiatedEvent(4, "my-semaphore", 30)
+	acquireEvent, _, err := original.AddSemaphoreAcquireInitiatedEvent(4, &types.AcquireSemaphoreDecisionAttributes{SemaphoreName: "my-semaphore", WaitTimeoutSeconds: common.Int32Ptr(30)})
 	require.NoError(t, err)
 	_, err = original.AddSemaphoreAcquiredEvent(acquireEvent.ID, 3)
 	require.NoError(t, err)

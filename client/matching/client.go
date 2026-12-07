@@ -23,15 +23,20 @@ package matching
 import (
 	"context"
 	"errors"
+	"time"
 
 	"go.uber.org/yarpc"
 
 	"github.com/uber/cadence/common"
 	cadence_errors "github.com/uber/cadence/common/errors"
 	"github.com/uber/cadence/common/future"
+	"github.com/uber/cadence/common/log"
+	"github.com/uber/cadence/common/log/tag"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/types"
 )
+
+const cancelOutstandingPollTimeout = 2 * time.Second
 
 var _ Client = (*clientImpl)(nil)
 
@@ -41,6 +46,7 @@ type clientImpl struct {
 	loadBalancer LoadBalancer
 	provider     PartitionConfigProvider
 	pollTracker  PollTracker
+	logger       log.Logger
 }
 
 // NewClient creates a new history service TChannel client.
@@ -51,6 +57,7 @@ func NewClient(
 	lb LoadBalancer,
 	provider PartitionConfigProvider,
 	pollTracker PollTracker,
+	logger log.Logger,
 ) Client {
 	return &clientImpl{
 		client:       client,
@@ -58,6 +65,7 @@ func NewClient(
 		loadBalancer: lb,
 		provider:     provider,
 		pollTracker:  pollTracker,
+		logger:       logger,
 	}
 }
 
@@ -145,28 +153,32 @@ func (c *clientImpl) PollForActivityTask(
 		request,
 		request.GetIsolationGroup(),
 	)
-	done := c.pollTracker.PollStarted(&types.CancelOutstandingPollRequest{
+	cancelRequest := &types.CancelOutstandingPollRequest{
 		DomainUUID:   request.GetDomainUUID(),
 		TaskListType: common.Int32Ptr(persistence.TaskListTypeActivity),
 		TaskList:     &types.TaskList{Name: partition, Kind: request.PollRequest.TaskList.Kind},
 		PollerID:     request.GetPollerID(),
-	})
+	}
+	done := c.pollTracker.PollStarted(cancelRequest)
 	defer done()
+	peer, err := c.peerResolver.FromTaskList(request.GetDomainUUID(), partition)
+	if err != nil {
+		return nil, err
+	}
 	originalTaskList := request.PollRequest.TaskList
 	request.PollRequest.TaskList = &types.TaskList{
 		Name: partition,
 		Kind: originalTaskList.Kind,
 	}
-	peer, err := c.peerResolver.FromTaskList(request.GetDomainUUID(), request.PollRequest.TaskList.GetName())
-	if err != nil {
-		return nil, err
-	}
 	resp, err := c.client.PollForActivityTask(ctx, request, append(opts, yarpc.WithShardKey(peer))...)
+	request.PollRequest.TaskList = originalTaskList
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			c.cancelPoll(cancelRequest)
+		}
 		return nil, cadence_errors.NewPeerHostnameError(err, peer)
 	}
 
-	request.PollRequest.TaskList = originalTaskList
 	c.provider.UpdatePartitionConfig(
 		request.GetDomainUUID(),
 		*request.PollRequest.GetTaskList(),
@@ -179,8 +191,6 @@ func (c *clientImpl) PollForActivityTask(
 		partition,
 		resp.LoadBalancerHints,
 	)
-	// caller needs to know the actual partition for cancelling long poll, so modify the request to pass this information
-	request.PollRequest.TaskList.Name = partition
 	return resp, nil
 }
 
@@ -194,27 +204,31 @@ func (c *clientImpl) PollForDecisionTask(
 		request,
 		request.GetIsolationGroup(),
 	)
-	done := c.pollTracker.PollStarted(&types.CancelOutstandingPollRequest{
+	cancelRequest := &types.CancelOutstandingPollRequest{
 		DomainUUID:   request.GetDomainUUID(),
 		TaskListType: common.Int32Ptr(persistence.TaskListTypeDecision),
 		TaskList:     &types.TaskList{Name: partition, Kind: request.PollRequest.TaskList.Kind},
 		PollerID:     request.GetPollerID(),
-	})
+	}
+	done := c.pollTracker.PollStarted(cancelRequest)
 	defer done()
+	peer, err := c.peerResolver.FromTaskList(request.GetDomainUUID(), partition)
+	if err != nil {
+		return nil, err
+	}
 	originalTaskList := request.PollRequest.TaskList
 	request.PollRequest.TaskList = &types.TaskList{
 		Name: partition,
 		Kind: originalTaskList.Kind,
 	}
-	peer, err := c.peerResolver.FromTaskList(request.GetDomainUUID(), request.PollRequest.TaskList.GetName())
-	if err != nil {
-		return nil, err
-	}
 	resp, err := c.client.PollForDecisionTask(ctx, request, append(opts, yarpc.WithShardKey(peer))...)
+	request.PollRequest.TaskList = originalTaskList
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			c.cancelPoll(cancelRequest)
+		}
 		return nil, cadence_errors.NewPeerHostnameError(err, peer)
 	}
-	request.PollRequest.TaskList = originalTaskList
 	c.provider.UpdatePartitionConfig(
 		request.GetDomainUUID(),
 		*request.PollRequest.GetTaskList(),
@@ -227,9 +241,21 @@ func (c *clientImpl) PollForDecisionTask(
 		partition,
 		resp.LoadBalancerHints,
 	)
-	// caller needs to know the actual partition for cancelling long poll, so modify the request to pass this information
-	request.PollRequest.TaskList.Name = partition
 	return resp, nil
+}
+
+// cancelPoll tells matching that the poller is gone, e.g. the worker closed its connection to frontend. Our rpc stack does not always propagate context
+// cancellation to matching, so without it matching could dispatch a task to a poller which no longer exists.
+func (c *clientImpl) cancelPoll(cancelRequest *types.CancelOutstandingPollRequest) {
+	cancelCtx, cancel := context.WithTimeout(context.Background(), cancelOutstandingPollTimeout)
+	defer cancel()
+	if err := c.CancelOutstandingPoll(cancelCtx, cancelRequest); err != nil {
+		c.logger.Warn("Failed to cancel outstanding poller.",
+			tag.WorkflowDomainID(cancelRequest.GetDomainUUID()),
+			tag.WorkflowTaskListName(cancelRequest.GetTaskList().GetName()),
+			tag.Error(err),
+		)
+	}
 }
 
 func (c *clientImpl) QueryWorkflow(
