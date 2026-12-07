@@ -12,7 +12,7 @@ import (
 	"github.com/uber/cadence/common/shardmanager"
 )
 
-// Module provides the history shard onboarding gate, once per process.
+// Module provides the history shard onboarding gate, once per service fx app.
 var Module = fx.Module("historyonboardingfx",
 	fx.Provide(New),
 )
