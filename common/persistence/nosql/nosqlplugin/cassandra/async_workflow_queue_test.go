@@ -37,14 +37,14 @@ func TestUpsertAsyncWorkflowAckLevel(t *testing.T) {
 		wantErr     bool
 	}{
 		{
-			name: "no control row yet: IF NOT EXISTS applies and no update is issued",
+			name: "when there is no control row then the insert applies and no update is issued",
 			casResults: []func(map[string]interface{}) (bool, error){
 				func(map[string]interface{}) (bool, error) { return true, nil },
 			},
 			wantQueries: []string{wantInsertAckLevelQuery},
 		},
 		{
-			name: "control row exists with a lower ack level: conditional update applies",
+			name: "when the control row has a lower ack level then the conditional update applies",
 			casResults: []func(map[string]interface{}) (bool, error){
 				func(prev map[string]interface{}) (bool, error) { prev["ack_level"] = int64(10); return false, nil },
 				func(map[string]interface{}) (bool, error) { return true, nil },
@@ -52,7 +52,7 @@ func TestUpsertAsyncWorkflowAckLevel(t *testing.T) {
 			wantQueries: []string{wantInsertAckLevelQuery, wantUpdateAckLevelQuery},
 		},
 		{
-			name: "control row exists with an equal or higher ack level: update not applied is a silent no-op",
+			name: "when the control row has an equal or higher ack level then the update is not applied and no error is returned",
 			casResults: []func(map[string]interface{}) (bool, error){
 				func(prev map[string]interface{}) (bool, error) { prev["ack_level"] = int64(90); return false, nil },
 				func(prev map[string]interface{}) (bool, error) { prev["ack_level"] = int64(90); return false, nil },
@@ -60,7 +60,7 @@ func TestUpsertAsyncWorkflowAckLevel(t *testing.T) {
 			wantQueries: []string{wantInsertAckLevelQuery, wantUpdateAckLevelQuery},
 		},
 		{
-			name: "insert error is returned and no update is issued",
+			name: "when the insert fails then the error is returned and no update is issued",
 			casResults: []func(map[string]interface{}) (bool, error){
 				func(map[string]interface{}) (bool, error) { return false, errors.New("insert failed") },
 			},
@@ -68,7 +68,7 @@ func TestUpsertAsyncWorkflowAckLevel(t *testing.T) {
 			wantErr:     true,
 		},
 		{
-			name: "update error is returned",
+			name: "when the update fails then the error is returned",
 			casResults: []func(map[string]interface{}) (bool, error){
 				func(prev map[string]interface{}) (bool, error) { prev["ack_level"] = int64(10); return false, nil },
 				func(map[string]interface{}) (bool, error) { return false, errors.New("update failed") },
@@ -123,26 +123,26 @@ func TestSelectAsyncWorkflowMessages(t *testing.T) {
 		wantFirst bool
 	}{
 		{
-			name:      "returns rows in scan order",
+			name:      "when the queue has rows then they are returned in scan order",
 			pageSize:  10,
 			iter:      &fakeIter{scanInputs: [][]interface{}{scan(11), scan(12)}},
 			wantIDs:   []int64{11, 12},
 			wantFirst: true,
 		},
 		{
-			name:     "stops at pageSize even if the iterator has more",
+			name:     "when the iterator has more rows than the page size then the read stops at the page size",
 			pageSize: 2,
 			iter:     &fakeIter{scanInputs: [][]interface{}{scan(11), scan(12), scan(13)}},
 			wantIDs:  []int64{11, 12},
 		},
 		{
-			name:     "empty queue",
+			name:     "when the queue is empty then no rows are returned",
 			pageSize: 5,
 			iter:     &fakeIter{},
 			wantIDs:  nil,
 		},
 		{
-			name:     "iterator close error is returned",
+			name:     "when closing the iterator fails then the error is returned",
 			pageSize: 5,
 			iter:     &fakeIter{scanInputs: [][]interface{}{scan(11)}, closeErr: errors.New("boom")},
 			wantErr:  true,
@@ -225,13 +225,13 @@ func TestInsertAsyncWorkflowMessage(t *testing.T) {
 		assert     func(t *testing.T, err error)
 	}{
 		{
-			name:       "applied on the first attempt",
+			name:       "when the batch applies on the first attempt then the insert succeeds",
 			results:    []fakeBatchCASResult{{applied: true}},
 			wantClaims: []string{wantAsyncClaimQuery(rangeID)},
 			assert:     func(t *testing.T, err error) { require.NoError(t, err) },
 		},
 		{
-			name:       "control row claimed by a higher range id: shard condition failure, one attempt",
+			name:       "when the control row has a higher range id then a shard condition failure is returned after one attempt",
 			results:    []fakeBatchCASResult{{rows: []map[string]any{asyncControlRow(9)}}},
 			wantClaims: []string{wantAsyncClaimQuery(rangeID)},
 			assert: func(t *testing.T, err error) {
@@ -241,7 +241,7 @@ func TestInsertAsyncWorkflowMessage(t *testing.T) {
 			},
 		},
 		{
-			name:       "message id exists and range id fine: condition failure, one attempt",
+			name:       "when the message id exists and the range id passes then a condition failure is returned after one attempt",
 			results:    []fakeBatchCASResult{{rows: []map[string]any{asyncMessageRow, asyncControlRow(7)}}},
 			wantClaims: []string{wantAsyncClaimQuery(rangeID)},
 			assert: func(t *testing.T, err error) {
@@ -250,7 +250,7 @@ func TestInsertAsyncWorkflowMessage(t *testing.T) {
 			},
 		},
 		{
-			name:       "message id exists and range id above the request: the fence wins",
+			name:       "when the message id exists and the control row has a higher range id then the shard condition failure wins",
 			results:    []fakeBatchCASResult{{rows: []map[string]any{asyncMessageRow, asyncControlRow(9)}}},
 			wantClaims: []string{wantAsyncClaimQuery(rangeID)},
 			assert: func(t *testing.T, err error) {
@@ -260,7 +260,7 @@ func TestInsertAsyncWorkflowMessage(t *testing.T) {
 			},
 		},
 		{
-			name: "no control row yet: second attempt uses the first-claim statement",
+			name: "when there is no control row then the second attempt uses the first-claim statement",
 			results: []fakeBatchCASResult{
 				{},
 				{applied: true},
@@ -269,7 +269,7 @@ func TestInsertAsyncWorkflowMessage(t *testing.T) {
 			assert:     func(t *testing.T, err error) { require.NoError(t, err) },
 		},
 		{
-			name: "lower range id claimed between attempts: third attempt uses the claim statement",
+			name: "when a lower range id claims the queue between attempts then the third attempt uses the claim statement",
 			results: []fakeBatchCASResult{
 				{},
 				{rows: []map[string]any{asyncControlRow(5)}},
@@ -279,7 +279,7 @@ func TestInsertAsyncWorkflowMessage(t *testing.T) {
 			assert:     func(t *testing.T, err error) { require.NoError(t, err) },
 		},
 		{
-			name: "three attempts never resolve: plain error",
+			name: "when three attempts do not resolve then a plain error is returned",
 			results: []fakeBatchCASResult{
 				{},
 				{rows: []map[string]any{asyncControlRow(5)}},
@@ -295,7 +295,7 @@ func TestInsertAsyncWorkflowMessage(t *testing.T) {
 			},
 		},
 		{
-			name:       "session error is returned unchanged",
+			name:       "when the session fails then its error is returned unchanged",
 			results:    []fakeBatchCASResult{{err: sessionErr}},
 			wantClaims: []string{wantAsyncClaimQuery(rangeID)},
 			assert:     func(t *testing.T, err error) { require.Equal(t, sessionErr, err) },
@@ -354,13 +354,13 @@ func TestClaimAsyncWorkflowQueue(t *testing.T) {
 		assert      func(t *testing.T, err error)
 	}{
 		{
-			name:        "applied first time",
+			name:        "when the claim applies on the first attempt then it succeeds",
 			casResults:  []func(map[string]interface{}) (bool, error){applied},
 			wantQueries: []string{wantAsyncClaimQuery(rangeID)},
 			assert:      func(t *testing.T, err error) { require.NoError(t, err) },
 		},
 		{
-			name:        "higher stored range id: shard condition failure",
+			name:        "when the control row has a higher range id then a shard condition failure is returned",
 			casResults:  []func(map[string]interface{}) (bool, error){notAppliedWith(asyncClaimResult(9))},
 			wantQueries: []string{wantAsyncClaimQuery(rangeID)},
 			assert: func(t *testing.T, err error) {
@@ -370,7 +370,7 @@ func TestClaimAsyncWorkflowQueue(t *testing.T) {
 			},
 		},
 		{
-			name: "missing row falls back to the first-claim statement",
+			name: "when there is no control row then the second attempt uses the first-claim statement",
 			casResults: []func(map[string]interface{}) (bool, error){
 				missingRow,
 				applied,
@@ -379,7 +379,7 @@ func TestClaimAsyncWorkflowQueue(t *testing.T) {
 			assert:      func(t *testing.T, err error) { require.NoError(t, err) },
 		},
 		{
-			name: "lower range id claimed between attempts: third attempt uses the claim statement",
+			name: "when a lower range id claims the queue between attempts then the third attempt uses the claim statement",
 			casResults: []func(map[string]interface{}) (bool, error){
 				missingRow,
 				notAppliedWith(asyncClaimResult(5)),
@@ -389,7 +389,7 @@ func TestClaimAsyncWorkflowQueue(t *testing.T) {
 			assert:      func(t *testing.T, err error) { require.NoError(t, err) },
 		},
 		{
-			name: "three attempts never resolve: plain error",
+			name: "when three attempts do not resolve then a plain error is returned",
 			casResults: []func(map[string]interface{}) (bool, error){
 				missingRow,
 				notAppliedWith(asyncClaimResult(5)),
@@ -403,7 +403,7 @@ func TestClaimAsyncWorkflowQueue(t *testing.T) {
 			},
 		},
 		{
-			name: "session error is returned unchanged",
+			name: "when the session fails then its error is returned unchanged",
 			casResults: []func(map[string]interface{}) (bool, error){
 				func(map[string]interface{}) (bool, error) { return false, claimErr },
 			},
@@ -443,17 +443,17 @@ func TestSelectAsyncWorkflowAckLevels(t *testing.T) {
 		wantErr bool
 	}{
 		{
-			name: "returns ack level per source cluster",
+			name: "when control rows exist then the ack level of each source cluster is returned",
 			iter: &fakeIter{scanInputs: [][]interface{}{{"c1", int64(5)}, {"c2", int64(9)}}},
 			want: map[string]int64{"c1": 5, "c2": 9},
 		},
 		{
-			name: "no control rows returns an empty non-nil map",
+			name: "when there are no control rows then an empty non-nil map is returned",
 			iter: &fakeIter{},
 			want: map[string]int64{},
 		},
 		{
-			name:    "iterator close error is returned",
+			name:    "when closing the iterator fails then the error is returned",
 			iter:    &fakeIter{scanInputs: [][]interface{}{{"c1", int64(5)}}, closeErr: errors.New("boom")},
 			wantErr: true,
 		},
@@ -493,14 +493,14 @@ func TestRangeDeleteAsyncWorkflowMessages(t *testing.T) {
 		wantErr        bool
 	}{
 		{
-			name: "flag off: plain Exec succeeds",
+			name: "when all-consistency delete is off then the delete runs at the default consistency",
 			queryMockFn: func(query *gocql.MockQuery) {
 				query.EXPECT().WithContext(gomock.Any()).Return(query).Times(1)
 				query.EXPECT().Exec().Return(nil).Times(1)
 			},
 		},
 		{
-			name: "flag off: Exec error is returned",
+			name: "when the delete fails then the error is returned",
 			queryMockFn: func(query *gocql.MockQuery) {
 				query.EXPECT().WithContext(gomock.Any()).Return(query).Times(1)
 				query.EXPECT().Exec().Return(errors.New("delete failed")).Times(1)
@@ -508,7 +508,7 @@ func TestRangeDeleteAsyncWorkflowMessages(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:           "flag on: delete runs at consistency ALL",
+			name:           "when all-consistency delete is on then the delete runs at consistency ALL",
 			allConsistency: true,
 			queryMockFn: func(query *gocql.MockQuery) {
 				query.EXPECT().WithContext(gomock.Any()).Return(query).Times(1)
