@@ -411,31 +411,31 @@ func TestAsyncWorkflowQueueManager_UpdateAsyncWorkflowAckLevel(t *testing.T) {
 
 func TestAsyncWorkflowQueueManager_ClaimAsyncWorkflowQueue(t *testing.T) {
 	tests := []asyncWorkflowCase[ClaimAsyncWorkflowQueueRequest]{
-		{name: "valid request"},
+		{name: "when the request is valid then the store is called"},
 		{
-			name:   "valid range id zero",
+			name:   "when the range id is zero then the store is called",
 			mutate: func(r *ClaimAsyncWorkflowQueueRequest) { r.RangeID = 0 },
 		},
 		{
-			name:   "valid shard id zero",
+			name:   "when the shard id is zero then the store is called",
 			mutate: func(r *ClaimAsyncWorkflowQueueRequest) { r.ShardID = 0 },
 		},
 		{
-			name:     "store error passes through unchanged",
+			name:     "when the store fails then its error is returned unchanged",
 			storeErr: errAsyncWorkflowStore,
 		},
 		{
-			name:           "negative shard id",
+			name:           "when the shard id is negative then the request is rejected as a bad request",
 			mutate:         func(r *ClaimAsyncWorkflowQueueRequest) { r.ShardID = -1 },
 			wantBadRequest: true,
 		},
 		{
-			name:           "empty source cluster",
+			name:           "when the source cluster is empty then the request is rejected as a bad request",
 			mutate:         func(r *ClaimAsyncWorkflowQueueRequest) { r.SourceCluster = "" },
 			wantBadRequest: true,
 		},
 		{
-			name:           "negative range id",
+			name:           "when the range id is negative then the request is rejected as a bad request",
 			mutate:         func(r *ClaimAsyncWorkflowQueueRequest) { r.RangeID = -1 },
 			wantBadRequest: true,
 		},
