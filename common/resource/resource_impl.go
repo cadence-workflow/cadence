@@ -174,6 +174,9 @@ func New(
 	if shardCount := params.TaskListDifferentiator.ShardCount(); shardCount <= 0 {
 		return nil, fmt.Errorf("creating resource: numMatchingShards must be positive, got %d", shardCount)
 	}
+	if shardCount := params.HistoryOnboardingGate.ShardCount(); shardCount <= 0 {
+		return nil, fmt.Errorf("creating resource: resource.Params.HistoryOnboardingGate must be set with a positive shard count, got %d", shardCount)
+	}
 
 	hostname := params.HostName
 
