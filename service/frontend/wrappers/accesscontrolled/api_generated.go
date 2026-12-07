@@ -7,6 +7,7 @@ package accesscontrolled
 import (
 	"context"
 
+	"github.com/uber/cadence/common"
 	"github.com/uber/cadence/common/authorization"
 	"github.com/uber/cadence/common/config"
 	"github.com/uber/cadence/common/log/tag"
@@ -18,8 +19,9 @@ import (
 
 // apiHandler frontend handler wrapper for authentication and authorization
 type apiHandler struct {
-	handler    _sourceApi.Handler
-	authorizer authorization.Authorizer
+	handler         _sourceApi.Handler
+	authorizer      authorization.Authorizer
+	tokenSerializer common.TaskTokenSerializer
 	resource.Resource
 }
 
@@ -33,9 +35,10 @@ func NewAPIHandler(handler _sourceApi.Handler, resource resource.Resource, autho
 		}
 	}
 	return &apiHandler{
-		handler:    handler,
-		authorizer: authorizer,
-		Resource:   resource,
+		handler:         handler,
+		authorizer:      authorizer,
+		tokenSerializer: common.NewJSONTaskTokenSerializer(),
+		Resource:        resource,
 	}
 }
 
@@ -254,6 +257,20 @@ func (a *apiHandler) DescribeWorkflowExecution(ctx context.Context, dp1 *types.D
 }
 
 func (a *apiHandler) DiagnoseWorkflowExecution(ctx context.Context, dp1 *types.DiagnoseWorkflowExecutionRequest) (dp2 *types.DiagnoseWorkflowExecutionResponse, err error) {
+	scope := a.getMetricsScopeWithDomain(metrics.FrontendDiagnoseWorkflowExecutionScope, dp1.GetDomain())
+	attr := &authorization.Attributes{
+		APIName:     "DiagnoseWorkflowExecution",
+		Permission:  authorization.PermissionRead,
+		RequestBody: authorization.NewFilteredRequestBody(dp1),
+		DomainName:  dp1.GetDomain(),
+	}
+	isAuthorized, err := a.isAuthorized(ctx, attr, scope)
+	if err != nil {
+		return nil, err
+	}
+	if !isAuthorized {
+		return nil, errUnauthorized
+	}
 	return a.handler.DiagnoseWorkflowExecution(ctx, dp1)
 }
 
@@ -550,10 +567,46 @@ func (a *apiHandler) QueryWorkflow(ctx context.Context, qp1 *types.QueryWorkflow
 }
 
 func (a *apiHandler) RecordActivityTaskHeartbeat(ctx context.Context, rp1 *types.RecordActivityTaskHeartbeatRequest) (rp2 *types.RecordActivityTaskHeartbeatResponse, err error) {
+	var domainName string
+	tokenIDGetter, err := a.tokenSerializer.Deserialize(rp1.TaskToken)
+	if err == nil {
+		domainName, err = a.GetDomainCache().GetDomainName(tokenIDGetter.GetDomainID())
+	}
+	if err != nil {
+		return nil, err
+	}
+	scope := a.getMetricsScopeWithDomain(metrics.FrontendRecordActivityTaskHeartbeatScope, domainName)
+	attr := &authorization.Attributes{
+		APIName:     "RecordActivityTaskHeartbeat",
+		Permission:  authorization.PermissionProcess,
+		RequestBody: authorization.NewFilteredRequestBody(rp1),
+		DomainName:  domainName,
+	}
+	isAuthorized, err := a.isAuthorized(ctx, attr, scope)
+	if err != nil {
+		return nil, err
+	}
+	if !isAuthorized {
+		return nil, errUnauthorized
+	}
 	return a.handler.RecordActivityTaskHeartbeat(ctx, rp1)
 }
 
 func (a *apiHandler) RecordActivityTaskHeartbeatByID(ctx context.Context, rp1 *types.RecordActivityTaskHeartbeatByIDRequest) (rp2 *types.RecordActivityTaskHeartbeatResponse, err error) {
+	scope := a.getMetricsScopeWithDomain(metrics.FrontendRecordActivityTaskHeartbeatByIDScope, rp1.GetDomain())
+	attr := &authorization.Attributes{
+		APIName:     "RecordActivityTaskHeartbeatByID",
+		Permission:  authorization.PermissionProcess,
+		RequestBody: authorization.NewFilteredRequestBody(rp1),
+		DomainName:  rp1.GetDomain(),
+	}
+	isAuthorized, err := a.isAuthorized(ctx, attr, scope)
+	if err != nil {
+		return nil, err
+	}
+	if !isAuthorized {
+		return nil, errUnauthorized
+	}
 	return a.handler.RecordActivityTaskHeartbeatByID(ctx, rp1)
 }
 
@@ -611,6 +664,20 @@ func (a *apiHandler) RequestCancelWorkflowExecution(ctx context.Context, rp1 *ty
 }
 
 func (a *apiHandler) ResetStickyTaskList(ctx context.Context, rp1 *types.ResetStickyTaskListRequest) (rp2 *types.ResetStickyTaskListResponse, err error) {
+	scope := a.getMetricsScopeWithDomain(metrics.FrontendResetStickyTaskListScope, rp1.GetDomain())
+	attr := &authorization.Attributes{
+		APIName:     "ResetStickyTaskList",
+		Permission:  authorization.PermissionProcess,
+		RequestBody: authorization.NewFilteredRequestBody(rp1),
+		DomainName:  rp1.GetDomain(),
+	}
+	isAuthorized, err := a.isAuthorized(ctx, attr, scope)
+	if err != nil {
+		return nil, err
+	}
+	if !isAuthorized {
+		return nil, errUnauthorized
+	}
 	return a.handler.ResetStickyTaskList(ctx, rp1)
 }
 
@@ -633,38 +700,212 @@ func (a *apiHandler) ResetWorkflowExecution(ctx context.Context, rp1 *types.Rese
 }
 
 func (a *apiHandler) RespondActivityTaskCanceled(ctx context.Context, rp1 *types.RespondActivityTaskCanceledRequest) (err error) {
+	var domainName string
+	tokenIDGetter, err := a.tokenSerializer.Deserialize(rp1.TaskToken)
+	if err == nil {
+		domainName, err = a.GetDomainCache().GetDomainName(tokenIDGetter.GetDomainID())
+	}
+	if err != nil {
+		return err
+	}
+	scope := a.getMetricsScopeWithDomain(metrics.FrontendRespondActivityTaskCanceledScope, domainName)
+	attr := &authorization.Attributes{
+		APIName:     "RespondActivityTaskCanceled",
+		Permission:  authorization.PermissionProcess,
+		RequestBody: authorization.NewFilteredRequestBody(rp1),
+		DomainName:  domainName,
+	}
+	isAuthorized, err := a.isAuthorized(ctx, attr, scope)
+	if err != nil {
+		return err
+	}
+	if !isAuthorized {
+		return errUnauthorized
+	}
 	return a.handler.RespondActivityTaskCanceled(ctx, rp1)
 }
 
 func (a *apiHandler) RespondActivityTaskCanceledByID(ctx context.Context, rp1 *types.RespondActivityTaskCanceledByIDRequest) (err error) {
+	scope := a.getMetricsScopeWithDomain(metrics.FrontendRespondActivityTaskCanceledByIDScope, rp1.GetDomain())
+	attr := &authorization.Attributes{
+		APIName:     "RespondActivityTaskCanceledByID",
+		Permission:  authorization.PermissionProcess,
+		RequestBody: authorization.NewFilteredRequestBody(rp1),
+		DomainName:  rp1.GetDomain(),
+	}
+	isAuthorized, err := a.isAuthorized(ctx, attr, scope)
+	if err != nil {
+		return err
+	}
+	if !isAuthorized {
+		return errUnauthorized
+	}
 	return a.handler.RespondActivityTaskCanceledByID(ctx, rp1)
 }
 
 func (a *apiHandler) RespondActivityTaskCompleted(ctx context.Context, rp1 *types.RespondActivityTaskCompletedRequest) (err error) {
+	var domainName string
+	tokenIDGetter, err := a.tokenSerializer.Deserialize(rp1.TaskToken)
+	if err == nil {
+		domainName, err = a.GetDomainCache().GetDomainName(tokenIDGetter.GetDomainID())
+	}
+	if err != nil {
+		return err
+	}
+	scope := a.getMetricsScopeWithDomain(metrics.FrontendRespondActivityTaskCompletedScope, domainName)
+	attr := &authorization.Attributes{
+		APIName:     "RespondActivityTaskCompleted",
+		Permission:  authorization.PermissionProcess,
+		RequestBody: authorization.NewFilteredRequestBody(rp1),
+		DomainName:  domainName,
+	}
+	isAuthorized, err := a.isAuthorized(ctx, attr, scope)
+	if err != nil {
+		return err
+	}
+	if !isAuthorized {
+		return errUnauthorized
+	}
 	return a.handler.RespondActivityTaskCompleted(ctx, rp1)
 }
 
 func (a *apiHandler) RespondActivityTaskCompletedByID(ctx context.Context, rp1 *types.RespondActivityTaskCompletedByIDRequest) (err error) {
+	scope := a.getMetricsScopeWithDomain(metrics.FrontendRespondActivityTaskCompletedByIDScope, rp1.GetDomain())
+	attr := &authorization.Attributes{
+		APIName:     "RespondActivityTaskCompletedByID",
+		Permission:  authorization.PermissionProcess,
+		RequestBody: authorization.NewFilteredRequestBody(rp1),
+		DomainName:  rp1.GetDomain(),
+	}
+	isAuthorized, err := a.isAuthorized(ctx, attr, scope)
+	if err != nil {
+		return err
+	}
+	if !isAuthorized {
+		return errUnauthorized
+	}
 	return a.handler.RespondActivityTaskCompletedByID(ctx, rp1)
 }
 
 func (a *apiHandler) RespondActivityTaskFailed(ctx context.Context, rp1 *types.RespondActivityTaskFailedRequest) (err error) {
+	var domainName string
+	tokenIDGetter, err := a.tokenSerializer.Deserialize(rp1.TaskToken)
+	if err == nil {
+		domainName, err = a.GetDomainCache().GetDomainName(tokenIDGetter.GetDomainID())
+	}
+	if err != nil {
+		return err
+	}
+	scope := a.getMetricsScopeWithDomain(metrics.FrontendRespondActivityTaskFailedScope, domainName)
+	attr := &authorization.Attributes{
+		APIName:     "RespondActivityTaskFailed",
+		Permission:  authorization.PermissionProcess,
+		RequestBody: authorization.NewFilteredRequestBody(rp1),
+		DomainName:  domainName,
+	}
+	isAuthorized, err := a.isAuthorized(ctx, attr, scope)
+	if err != nil {
+		return err
+	}
+	if !isAuthorized {
+		return errUnauthorized
+	}
 	return a.handler.RespondActivityTaskFailed(ctx, rp1)
 }
 
 func (a *apiHandler) RespondActivityTaskFailedByID(ctx context.Context, rp1 *types.RespondActivityTaskFailedByIDRequest) (err error) {
+	scope := a.getMetricsScopeWithDomain(metrics.FrontendRespondActivityTaskFailedByIDScope, rp1.GetDomain())
+	attr := &authorization.Attributes{
+		APIName:     "RespondActivityTaskFailedByID",
+		Permission:  authorization.PermissionProcess,
+		RequestBody: authorization.NewFilteredRequestBody(rp1),
+		DomainName:  rp1.GetDomain(),
+	}
+	isAuthorized, err := a.isAuthorized(ctx, attr, scope)
+	if err != nil {
+		return err
+	}
+	if !isAuthorized {
+		return errUnauthorized
+	}
 	return a.handler.RespondActivityTaskFailedByID(ctx, rp1)
 }
 
 func (a *apiHandler) RespondDecisionTaskCompleted(ctx context.Context, rp1 *types.RespondDecisionTaskCompletedRequest) (rp2 *types.RespondDecisionTaskCompletedResponse, err error) {
+	var domainName string
+	tokenIDGetter, err := a.tokenSerializer.Deserialize(rp1.TaskToken)
+	if err == nil {
+		domainName, err = a.GetDomainCache().GetDomainName(tokenIDGetter.GetDomainID())
+	}
+	if err != nil {
+		return nil, err
+	}
+	scope := a.getMetricsScopeWithDomain(metrics.FrontendRespondDecisionTaskCompletedScope, domainName)
+	attr := &authorization.Attributes{
+		APIName:     "RespondDecisionTaskCompleted",
+		Permission:  authorization.PermissionProcess,
+		RequestBody: authorization.NewFilteredRequestBody(rp1),
+		DomainName:  domainName,
+	}
+	isAuthorized, err := a.isAuthorized(ctx, attr, scope)
+	if err != nil {
+		return nil, err
+	}
+	if !isAuthorized {
+		return nil, errUnauthorized
+	}
 	return a.handler.RespondDecisionTaskCompleted(ctx, rp1)
 }
 
 func (a *apiHandler) RespondDecisionTaskFailed(ctx context.Context, rp1 *types.RespondDecisionTaskFailedRequest) (err error) {
+	var domainName string
+	tokenIDGetter, err := a.tokenSerializer.Deserialize(rp1.TaskToken)
+	if err == nil {
+		domainName, err = a.GetDomainCache().GetDomainName(tokenIDGetter.GetDomainID())
+	}
+	if err != nil {
+		return err
+	}
+	scope := a.getMetricsScopeWithDomain(metrics.FrontendRespondDecisionTaskFailedScope, domainName)
+	attr := &authorization.Attributes{
+		APIName:     "RespondDecisionTaskFailed",
+		Permission:  authorization.PermissionProcess,
+		RequestBody: authorization.NewFilteredRequestBody(rp1),
+		DomainName:  domainName,
+	}
+	isAuthorized, err := a.isAuthorized(ctx, attr, scope)
+	if err != nil {
+		return err
+	}
+	if !isAuthorized {
+		return errUnauthorized
+	}
 	return a.handler.RespondDecisionTaskFailed(ctx, rp1)
 }
 
 func (a *apiHandler) RespondQueryTaskCompleted(ctx context.Context, rp1 *types.RespondQueryTaskCompletedRequest) (err error) {
+	var domainName string
+	tokenIDGetter, err := a.tokenSerializer.DeserializeQueryTaskToken(rp1.TaskToken)
+	if err == nil {
+		domainName, err = a.GetDomainCache().GetDomainName(tokenIDGetter.GetDomainID())
+	}
+	if err != nil {
+		return err
+	}
+	scope := a.getMetricsScopeWithDomain(metrics.FrontendRespondQueryTaskCompletedScope, domainName)
+	attr := &authorization.Attributes{
+		APIName:     "RespondQueryTaskCompleted",
+		Permission:  authorization.PermissionProcess,
+		RequestBody: authorization.NewFilteredRequestBody(rp1),
+		DomainName:  domainName,
+	}
+	isAuthorized, err := a.isAuthorized(ctx, attr, scope)
+	if err != nil {
+		return err
+	}
+	if !isAuthorized {
+		return errUnauthorized
+	}
 	return a.handler.RespondQueryTaskCompleted(ctx, rp1)
 }
 
