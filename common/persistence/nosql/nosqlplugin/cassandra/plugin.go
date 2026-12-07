@@ -54,7 +54,7 @@ func init() {
 
 // CreateDB initialize the db object
 func (p *plugin) CreateDB(cfg *config.NoSQL, logger log.Logger, dc *persistence.DynamicConfiguration) (nosqlplugin.DB, error) {
-	return p.doCreateDB(cfg, logger, dc)
+	return p.doCreateDB(cfg, logger, dc, gocql.NewRetryableClient(gocql.GetRegisteredClient(), logger))
 }
 
 func (p *plugin) SetupDB(cfg *config.NoSQL, logger log.Logger, dc *persistence.DynamicConfiguration) (persistence.SetupDB, error) {
@@ -66,7 +66,7 @@ func (p *plugin) SetupDB(cfg *config.NoSQL, logger log.Logger, dc *persistence.D
 		cfg.Keyspace = keyspace
 	}()
 
-	return p.doCreateDB(cfg, logger, dc)
+	return p.doCreateDB(cfg, logger, dc, gocql.GetRegisteredClient())
 }
 
 func (p *plugin) SchemaDB(dbType persistence.DBType, cfg *config.NoSQL, logger log.Logger, dc *persistence.DynamicConfiguration) (persistence.SchemaDB, error) {
@@ -75,7 +75,7 @@ func (p *plugin) SchemaDB(dbType persistence.DBType, cfg *config.NoSQL, logger l
 		return nil, err
 	}
 
-	cdb, err := p.doCreateDB(cfg, logger, dc)
+	cdb, err := p.doCreateDB(cfg, logger, dc, gocql.NewRetryableClient(gocql.GetRegisteredClient(), logger))
 	if err != nil {
 		return nil, err
 	}
@@ -96,16 +96,16 @@ func getLatestSchema(dbType persistence.DBType) (persistence.Schema, error) {
 	}
 }
 
-func (p *plugin) doCreateDB(cfg *config.NoSQL, logger log.Logger, dc *persistence.DynamicConfiguration) (*CDB, error) {
+func (p *plugin) doCreateDB(cfg *config.NoSQL, logger log.Logger, dc *persistence.DynamicConfiguration, client gocql.Client) (*CDB, error) {
 	gocqlConfig, err := toGoCqlConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
-	session, err := gocql.GetRegisteredClient().CreateSession(gocqlConfig)
+	session, err := client.CreateSession(gocqlConfig)
 	if err != nil {
 		return nil, err
 	}
-	db := NewCassandraDBFromSession(cfg, session, logger, dc)
+	db := NewCassandraDBFromSession(cfg, session, logger, dc, DbWithClient(client))
 	return db, nil
 }
 
