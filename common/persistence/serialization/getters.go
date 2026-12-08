@@ -1638,6 +1638,14 @@ func (t *TransferTaskInfo) GetSemaphoreName() (o string) {
 	return
 }
 
+// GetSkipVisibility internal sql blob getter
+func (t *TransferTaskInfo) GetSkipVisibility() (o bool) {
+	if t != nil {
+		return t.SkipVisibility
+	}
+	return
+}
+
 // GetDomainID internal sql blob getter
 func (t *TimerTaskInfo) GetDomainID() (o []byte) {
 	if t != nil && t.DomainID != nil {

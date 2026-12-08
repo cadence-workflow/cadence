@@ -151,6 +151,7 @@ func (s *taskSerializerImpl) serializeTransferTask(task persistence.Task) (persi
 		info.WorkflowID = t.WorkflowID
 		info.RunID = MustParseUUID(t.RunID)
 		info.TaskList = t.TaskList
+		info.SkipVisibility = t.SkipVisibility
 	case *persistence.RecordWorkflowStartedTask:
 		info.DomainID = MustParseUUID(t.DomainID)
 		info.WorkflowID = t.WorkflowID
@@ -231,6 +232,7 @@ func (s *taskSerializerImpl) deserializeTransferTask(blob *persistence.DataBlob)
 			WorkflowIdentifier: workflowIdentifier,
 			TaskData:           taskData,
 			TaskList:           info.GetTaskList(),
+			SkipVisibility:     info.GetSkipVisibility(),
 		}
 	case persistence.TransferTaskTypeCancelExecution:
 		task = &persistence.CancelExecutionTask{

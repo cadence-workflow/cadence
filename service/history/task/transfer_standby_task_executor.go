@@ -266,6 +266,12 @@ func (t *transferStandbyTaskExecutor) processCloseExecution(
 	transferTask *persistence.CloseExecutionTask,
 ) error {
 
+	if transferTask.SkipVisibility {
+		// recording the workflow close is the only work of a standby close execution task,
+		// and the visibility queue does it instead
+		return nil
+	}
+
 	processTaskIfClosed := true
 	actionFn := func(ctx context.Context, wfContext execution.Context, mutableState execution.MutableState) (interface{}, error) {
 

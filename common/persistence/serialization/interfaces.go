@@ -314,6 +314,7 @@ type (
 		OriginalTaskList        string
 		OriginalTaskListKind    types.TaskListKind
 		SemaphoreName           string
+		SkipVisibility          bool
 	}
 
 	// CrossClusterTaskInfo blob in a serialization agnostic format
