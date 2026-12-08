@@ -1214,6 +1214,32 @@ func ToHistorySyncActivityRequest(t *history.SyncActivityRequest) *types.SyncAct
 	}
 }
 
+// FromHistoryReplicateWorkflowPreparingEndedRequest converts internal ReplicateWorkflowPreparingEndedRequest type to thrift
+func FromHistoryReplicateWorkflowPreparingEndedRequest(t *types.ReplicateWorkflowPreparingEndedRequest) *history.ReplicateWorkflowPreparingEndedRequest {
+	if t == nil {
+		return nil
+	}
+	return &history.ReplicateWorkflowPreparingEndedRequest{
+		DomainId:       &t.DomainID,
+		WorkflowId:     &t.WorkflowID,
+		RunId:          &t.RunID,
+		VersionHistory: FromVersionHistory(t.VersionHistory),
+	}
+}
+
+// ToHistoryReplicateWorkflowPreparingEndedRequest converts thrift ReplicateWorkflowPreparingEndedRequest type to internal
+func ToHistoryReplicateWorkflowPreparingEndedRequest(t *history.ReplicateWorkflowPreparingEndedRequest) *types.ReplicateWorkflowPreparingEndedRequest {
+	if t == nil {
+		return nil
+	}
+	return &types.ReplicateWorkflowPreparingEndedRequest{
+		DomainID:       t.GetDomainId(),
+		WorkflowID:     t.GetWorkflowId(),
+		RunID:          t.GetRunId(),
+		VersionHistory: ToVersionHistory(t.VersionHistory),
+	}
+}
+
 // FromHistorySyncShardStatusRequest converts internal SyncShardStatusRequest type to thrift
 func FromHistorySyncShardStatusRequest(t *types.SyncShardStatusRequest) *history.SyncShardStatusRequest {
 	if t == nil {

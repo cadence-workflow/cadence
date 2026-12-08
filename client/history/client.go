@@ -726,6 +726,23 @@ func (c *clientImpl) SyncActivity(
 	return err
 }
 
+func (c *clientImpl) ReplicateWorkflowPreparingEnded(
+	ctx context.Context,
+	request *types.ReplicateWorkflowPreparingEndedRequest,
+	opts ...yarpc.CallOption,
+) error {
+
+	peer, err := c.peerResolver.FromWorkflowID(request.GetWorkflowID())
+	if err != nil {
+		return err
+	}
+	op := func(ctx context.Context, peer string) error {
+		return c.client.ReplicateWorkflowPreparingEnded(ctx, request, append(opts, yarpc.WithShardKey(peer))...)
+	}
+	err = c.executeWithRedirect(ctx, peer, op)
+	return err
+}
+
 func (c *clientImpl) QueryWorkflow(
 	ctx context.Context,
 	request *types.HistoryQueryWorkflowRequest,

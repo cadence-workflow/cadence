@@ -43,6 +43,6 @@ func (db *mdb) SelectSemaphoreOwnershipByOwner(ctx context.Context, domainID, se
 	return nil, fmt.Errorf("SelectSemaphoreOwnershipByOwner is not implemented")
 }
 
-func (db *mdb) SelectSemaphoreOwnershipsByBucket(ctx context.Context, filter *nosqlplugin.SemaphoreOwnershipFilter) ([]*nosqlplugin.SemaphoreOwnershipRow, []byte, error) {
-	return nil, nil, fmt.Errorf("SelectSemaphoreOwnershipsByBucket is not implemented")
+func (db *mdb) SelectSemaphoreTokenRowsByBucket(ctx context.Context, filter *nosqlplugin.SemaphoreOwnershipFilter) ([]*nosqlplugin.SemaphoreOwnershipRow, []byte, error) {
+	return nil, nil, fmt.Errorf("SelectSemaphoreTokenRowsByBucket is not implemented")
 }

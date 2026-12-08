@@ -236,11 +236,16 @@ func NewEngineWithShardContext(
 	openExecutionCheck := invariant.NewConcreteExecutionExists(pRetry, shard.GetDomainCache())
 
 	for _, factory := range queueFactories {
-		historyEngImpl.queueProcessors[factory.Category()] = factory.CreateQueue(
+		processor := factory.CreateQueue(
 			shard,
 			executionCache,
 			openExecutionCheck,
 		)
+		// a factory returns nil if its queue is disabled for the shard
+		if processor == nil {
+			continue
+		}
+		historyEngImpl.queueProcessors[factory.Category()] = processor
 	}
 
 	historyEngImpl.eventsReapplier = ndc.NewEventsReapplier(shard.GetMetricsClient(), logger)
@@ -412,6 +417,11 @@ func (e *historyEngineImpl) SyncShardStatus(ctx context.Context, request *types.
 func (e *historyEngineImpl) SyncActivity(ctx context.Context, request *types.SyncActivityRequest) (retError error) {
 
 	return e.nDCActivityReplicator.SyncActivity(ctx, request)
+}
+
+// ReplicateWorkflowPreparingEnded is not supported yet. Nothing sends the workflow preparing ended task.
+func (e *historyEngineImpl) ReplicateWorkflowPreparingEnded(ctx context.Context, request *types.ReplicateWorkflowPreparingEndedRequest) error {
+	return &types.BadRequestError{Message: "workflow preparing ended replication is not supported yet"}
 }
 
 func (e *historyEngineImpl) newDomainNotActiveError(

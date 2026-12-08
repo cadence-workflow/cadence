@@ -190,8 +190,7 @@ func (s *SemaphoreTokenPersistenceSuite) TestGrantSameOwnerDifferentTokenIsRejec
 	s.ErrorAs(err, &notExists)
 }
 
-// TestScanSemaphoreBucket verifies a bucket scan returns both row types,
-// paginated.
+// TestScanSemaphoreBucket verifies a bucket scan returns only token rows, paginated.
 func (s *SemaphoreTokenPersistenceSuite) TestScanSemaphoreBucket() {
 	ctx, cancel := context.WithTimeout(context.Background(), testContextTimeout)
 	defer cancel()
@@ -214,10 +213,9 @@ func (s *SemaphoreTokenPersistenceSuite) TestScanSemaphoreBucket() {
 		s.Equal(persistence.SemaphoreGrantApplied, grantResp.Outcome)
 	}
 
-	// scan the whole partition: only granted slots have token rows, so numGranted of each
-	// type. A page size of 2 makes the scan span several pages.
+	// scan with a page size of 2, so the three rows take two pages. Expect one token row per grant
+	// and no owner rows.
 	pageSize := 2
-	total := 0
 	byRowType := map[persistence.SemaphoreRowType]int{}
 	var nextPageToken []byte
 	for {
@@ -230,7 +228,6 @@ func (s *SemaphoreTokenPersistenceSuite) TestScanSemaphoreBucket() {
 		})
 		s.NoError(err)
 		s.NotNil(scanResp)
-		total += len(scanResp.Ownerships)
 		for _, ownership := range scanResp.Ownerships {
 			byRowType[ownership.RowType]++
 		}
@@ -239,9 +236,5 @@ func (s *SemaphoreTokenPersistenceSuite) TestScanSemaphoreBucket() {
 		}
 		nextPageToken = scanResp.NextPageToken
 	}
-	s.Equal(2*numGranted, total)
-	// A scan is the only read that returns both types interleaved, so it is the only place
-	// the stored type column is what tells them apart.
-	s.Equal(numGranted, byRowType[persistence.SemaphoreRowTypeToken])
-	s.Equal(numGranted, byRowType[persistence.SemaphoreRowTypeOwner])
+	s.Equal(map[persistence.SemaphoreRowType]int{persistence.SemaphoreRowTypeToken: numGranted}, byRowType)
 }

@@ -886,6 +886,37 @@ func (mr *_MockClientRecorder) ReplicateEventsV2(
 	return mr.mock.ctrl.RecordCall(mr.mock, "ReplicateEventsV2", args...)
 }
 
+// ReplicateWorkflowPreparingEnded responds to a ReplicateWorkflowPreparingEnded call based on the mock expectations. This
+// call will fail if the mock does not expect this call. Use EXPECT to expect
+// a call to this function.
+//
+//	client.EXPECT().ReplicateWorkflowPreparingEnded(gomock.Any(), ...).Return(...)
+//	... := client.ReplicateWorkflowPreparingEnded(...)
+func (m *MockClient) ReplicateWorkflowPreparingEnded(
+	ctx context.Context,
+	_ReplicateWorkflowPreparingEndedRequest *history.ReplicateWorkflowPreparingEndedRequest,
+	opts ...yarpc.CallOption,
+) (err error) {
+
+	args := []interface{}{ctx, _ReplicateWorkflowPreparingEndedRequest}
+	for _, o := range opts {
+		args = append(args, o)
+	}
+	i := 0
+	ret := m.ctrl.Call(m, "ReplicateWorkflowPreparingEnded", args...)
+	err, _ = ret[i].(error)
+	return
+}
+
+func (mr *_MockClientRecorder) ReplicateWorkflowPreparingEnded(
+	ctx interface{},
+	_ReplicateWorkflowPreparingEndedRequest interface{},
+	opts ...interface{},
+) *gomock.Call {
+	args := append([]interface{}{ctx, _ReplicateWorkflowPreparingEndedRequest}, opts...)
+	return mr.mock.ctrl.RecordCall(mr.mock, "ReplicateWorkflowPreparingEnded", args...)
+}
+
 // RequestCancelWorkflowExecution responds to a RequestCancelWorkflowExecution call based on the mock expectations. This
 // call will fail if the mock does not expect this call. Use EXPECT to expect
 // a call to this function.
