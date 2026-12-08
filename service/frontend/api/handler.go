@@ -154,6 +154,8 @@ func NewWorkflowHandler(
 		producerManager: NewProducerManager(
 			resource.GetDomainCache(),
 			resource.GetAsyncWorkflowQueueProvider(),
+			resource.GetHistoryClient(),
+			config.NumHistoryShards,
 			resource.GetLogger(),
 			resource.GetMetricsClient(),
 		),
@@ -1622,11 +1624,14 @@ func (wh *WorkflowHandler) StartWorkflowExecutionAsync(
 	}
 	messageType := sqlblobs.AsyncRequestTypeStartWorkflowExecutionAsyncRequest
 	message := &sqlblobs.AsyncRequestMessage{
+		// History-backed queues route on this: it must stay the workflow ID.
 		PartitionKey: common.StringPtr(startRequest.GetWorkflowID()),
 		Type:         &messageType,
 		Header:       header,
 		Encoding:     common.StringPtr(string(constants.EncodingTypeThriftRW)),
 		Payload:      payload,
+		DomainName:   common.StringPtr(startRequest.GetDomain()),
+		RequestID:    common.StringPtr(startRequest.GetRequestID()),
 	}
 	err = producer.Publish(ctx, message)
 	if err != nil {
@@ -2241,11 +2246,14 @@ func (wh *WorkflowHandler) SignalWithStartWorkflowExecutionAsync(
 	}
 	messageType := sqlblobs.AsyncRequestTypeSignalWithStartWorkflowExecutionAsyncRequest
 	message := &sqlblobs.AsyncRequestMessage{
+		// History-backed queues route on this: it must stay the workflow ID.
 		PartitionKey: common.StringPtr(signalWithStartRequest.GetWorkflowID()),
 		Type:         &messageType,
 		Header:       header,
 		Encoding:     common.StringPtr(string(constants.EncodingTypeThriftRW)),
 		Payload:      payload,
+		DomainName:   common.StringPtr(signalWithStartRequest.GetDomain()),
+		RequestID:    common.StringPtr(signalWithStartRequest.GetRequestID()),
 	}
 	err = producer.Publish(ctx, message)
 	if err != nil {
