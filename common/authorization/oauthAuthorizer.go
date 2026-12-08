@@ -42,6 +42,7 @@ import (
 var _ jwt.Claims = (*JWTClaims)(nil)
 
 const (
+	groupSeparator    = ' '
 	jwtInternalIssuer = "internal-jwt"
 )
 
@@ -65,8 +66,16 @@ type JWTClaims struct {
 }
 
 func (j JWTClaims) GetGroups() []string {
-	// strings.Fields never yields "", so an empty Groups claim matches nothing.
-	return strings.Fields(j.Groups)
+	return splitGroups(j.Groups)
+}
+
+// splitGroups splits a space-separated group list, dropping empty entries.
+// strings.Split would turn "" or "a  b" into a list containing "", which then
+// matches a token with no groups. Only the literal space is a separator: splitting
+// on all whitespace (strings.Fields) would turn a single group name containing
+// e.g. a tab or non-breaking space into several groups, broadening access.
+func splitGroups(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == groupSeparator })
 }
 
 // NewOAuthAuthorizer creates an oauth Authorizer
