@@ -797,7 +797,8 @@ func (t *transferStandbyTaskExecutor) processTransfer(
 		return err
 	}
 
-	if !mutableState.IsWorkflowExecutionRunning() && !processTaskIfClosed {
+	// an import in progress is not running, but it has visibility records
+	if !execution.IsRunningOrImporting(mutableState) && !processTaskIfClosed {
 		// workflow already finished, no need to process the timer
 		return nil
 	}

@@ -88,11 +88,12 @@ var (
 
 type (
 	mutableStateBuilder struct {
-		pendingActivityInfoIDs     map[int64]*persistence.ActivityInfo // Schedule Event ID -> Activity Info.
-		pendingActivityIDToEventID map[string]int64                    // Activity ID -> Schedule Event ID of the activity.
-		updateActivityInfos        map[int64]*persistence.ActivityInfo // Modified activities from last update.
-		deleteActivityInfos        map[int64]struct{}                  // Deleted activities from last update.
-		syncActivityTasks          map[int64]struct{}                  // Activity to be sync to remote
+		pendingActivityInfoIDs                map[int64]*persistence.ActivityInfo // Schedule Event ID -> Activity Info.
+		pendingActivityIDToEventID            map[string]int64                    // Activity ID -> Schedule Event ID of the activity.
+		updateActivityInfos                   map[int64]*persistence.ActivityInfo // Modified activities from last update.
+		deleteActivityInfos                   map[int64]struct{}                  // Deleted activities from last update.
+		syncActivityTasks                     map[int64]struct{}                  // Activity to be sync to remote
+		workflowPreparingEndedReplicationTask bool                                // Close transaction adds the WorkflowPreparingEnded replication task
 
 		pendingTimerInfoIDs     map[string]*persistence.TimerInfo // User Timer ID -> Timer Info.
 		pendingTimerEventIDToID map[int64]string                  // User Timer Start Event ID -> User Timer ID.
@@ -1366,6 +1367,13 @@ func (e *mutableStateBuilder) AddVisibilityTasks(
 	e.insertVisibilityTasks = append(e.insertVisibilityTasks, visibilityTasks...)
 }
 
+// AddWorkflowPreparingEndedReplicationTask adds the WorkflowPreparingEnded replication task to the transaction.
+// The close transaction builds the task after the history replication task. The transaction must close with
+// the active transaction policy.
+func (e *mutableStateBuilder) AddWorkflowPreparingEndedReplicationTask() {
+	e.workflowPreparingEndedReplicationTask = true
+}
+
 func (e *mutableStateBuilder) GetTransferTasks() []persistence.Task {
 	return e.insertTransferTasks
 }
@@ -1700,7 +1708,45 @@ func (e *mutableStateBuilder) prepareCloseTransaction(
 	//  since we only generate at most one activity & user timer,
 	//  regardless of how many activity & user timer created
 	//  so the calculation must be at the very end
-	return e.closeTransactionHandleActivityUserTimerTasks()
+	return e.closeTransactionFinalizeTasks()
+}
+
+// closeTransactionFinalizeTasks generates the activity and user timer tasks, and then removes the
+// tasks of an import in progress
+func (e *mutableStateBuilder) closeTransactionFinalizeTasks() error {
+	if err := e.closeTransactionHandleActivityUserTimerTasks(); err != nil {
+		return err
+	}
+	// the filter must be after all the tasks are generated
+	e.closeTransactionFilterImportTasks()
+	return nil
+}
+
+// closeTransactionFilterImportTasks removes the tasks of an import in progress, except the started and
+// search attribute visibility tasks. The imported events are not processed again, because the original
+// run of the workflow already processed them.
+func (e *mutableStateBuilder) closeTransactionFilterImportTasks() {
+	if !e.executionInfo.ImportInProgress {
+		return
+	}
+
+	// the transfer tasks also hold the tasks of the run, and the visibility records can be in either queue
+	e.insertTransferTasks = filterImportVisibilityTasks(e.insertTransferTasks)
+	e.insertVisibilityTasks = filterImportVisibilityTasks(e.insertVisibilityTasks)
+	e.insertTimerTasks = nil
+}
+
+// filterImportVisibilityTasks keeps the tasks that record the start and the search attributes, so that
+// the run can be listed while it is imported.
+func filterImportVisibilityTasks(tasks []persistence.Task) []persistence.Task {
+	var visibilityTasks []persistence.Task
+	for _, task := range tasks {
+		switch task.(type) {
+		case *persistence.RecordWorkflowStartedTask, *persistence.UpsertWorkflowSearchAttributesTask:
+			visibilityTasks = append(visibilityTasks, task)
+		}
+	}
+	return visibilityTasks
 }
 
 func (e *mutableStateBuilder) cleanupTransaction() error {
@@ -1711,6 +1757,9 @@ func (e *mutableStateBuilder) cleanupTransaction() error {
 	e.updateActivityInfos = make(map[int64]*persistence.ActivityInfo)
 	e.deleteActivityInfos = make(map[int64]struct{})
 	e.syncActivityTasks = make(map[int64]struct{})
+	// The WorkflowPreparingEnded replication task must be added only once. The mutable state stays in the
+	// cache for the later transactions of the run, and the reset makes sure that they do not add it again.
+	e.workflowPreparingEndedReplicationTask = false
 
 	e.updateTimerInfos = make(map[string]*persistence.TimerInfo)
 	e.deleteTimerInfos = make(map[string]struct{})
@@ -1799,6 +1848,15 @@ func (e *mutableStateBuilder) prepareEventsAndReplicationTasks(
 		e.syncActivityToReplicationTask(transactionPolicy)...,
 	)
 
+	preparingEndedTasks, err := e.workflowPreparingEndedToReplicationTask(transactionPolicy)
+	if err != nil {
+		return nil, err
+	}
+	e.insertReplicationTasks = append(
+		e.insertReplicationTasks,
+		preparingEndedTasks...,
+	)
+
 	if transactionPolicy == TransactionPolicyPassive && len(e.insertReplicationTasks) > 0 {
 		return nil, &types.InternalServiceError{
 			Message: "should not generate replication task when close transaction as passive",
@@ -1882,6 +1940,39 @@ func (e *mutableStateBuilder) syncActivityToReplicationTask(
 		e.pendingActivityInfoIDs,
 		e.syncActivityTasks,
 	)
+}
+
+// workflowPreparingEndedToReplicationTask returns the replication task that tells the standby clusters that
+// the import ended. It is the last replication task of the transaction, so the standby clusters get the
+// events of the same transaction first.
+func (e *mutableStateBuilder) workflowPreparingEndedToReplicationTask(
+	transactionPolicy TransactionPolicy,
+) ([]persistence.Task, error) {
+
+	if !e.workflowPreparingEndedReplicationTask {
+		return emptyTasks, nil
+	}
+	if transactionPolicy == TransactionPolicyPassive {
+		return nil, &types.InternalServiceError{
+			Message: "should not generate workflow preparing ended task when close transaction as passive",
+		}
+	}
+	if !e.canReplicateEvents() {
+		return emptyTasks, nil
+	}
+
+	return []persistence.Task{
+		&persistence.WorkflowPreparingEndedTask{
+			WorkflowIdentifier: persistence.WorkflowIdentifier{
+				DomainID:   e.executionInfo.DomainID,
+				WorkflowID: e.executionInfo.WorkflowID,
+				RunID:      e.executionInfo.RunID,
+			},
+			TaskData: persistence.TaskData{
+				Version: e.GetCurrentVersion(),
+			},
+		},
+	}, nil
 }
 
 func (e *mutableStateBuilder) updateWithLastWriteEvent(

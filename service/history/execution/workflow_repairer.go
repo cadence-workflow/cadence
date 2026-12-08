@@ -292,14 +292,11 @@ func (r *workflowRepairerImpl) repairViaRebuild(
 
 	// The replay does not set the import fields or the import state, and the rebuild refreshes
 	// tasks from the replayed state, which is Running or Completed. An import in progress, current
-	// (Preparing) or a zombie, has no tasks until the import ends, so the refreshed tasks are
-	// removed. The import fields and the state are set before the checksum because the checksum
-	// includes the state. The state is set on the new rebuilt mutable state: the stored run keeps
-	// its state.
+	// (Preparing) or a zombie, has only its visibility tasks until the import ends, so the close
+	// transaction filters the refreshed tasks when the flag is set. The import fields and the state
+	// are set before the checksum because the checksum includes the state. The state is set on the
+	// new rebuilt mutable state: the stored run keeps its state.
 	if executionInfo.ImportInProgress {
-		rebuiltMutableState.DeleteTransferTasks()
-		rebuiltMutableState.DeleteTimerTasks()
-		rebuiltMutableState.DeleteVisibilityTasks()
 		rebuiltInfo.ImportSourceExecution = executionInfo.ImportSourceExecution
 		rebuiltInfo.ImportTimestamp = executionInfo.ImportTimestamp
 		rebuiltInfo.ImportInProgress = executionInfo.ImportInProgress
