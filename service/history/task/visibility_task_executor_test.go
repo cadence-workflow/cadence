@@ -174,6 +174,50 @@ func TestVisibilityTaskExecutor_Execute(t *testing.T) {
 				}
 			},
 		},
+		"record workflow started writes the started record for an import in progress": {
+			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
+				workflowExecution, mutableState, _ := setupWorkflow(t, env.shard)
+				mutableState.GetExecutionInfo().State = persistence.WorkflowStatePreparing
+				mutableState.GetExecutionInfo().ImportInProgress = true
+				env.expectLoad(mutableState, nil)
+				env.visibilityMgr.EXPECT().RecordWorkflowExecutionStarted(gomock.Any(), gomock.Any()).
+					Do(func(_ context.Context, request *persistence.RecordWorkflowExecutionStartedRequest) {
+						assert.Equal(t, workflowExecution, request.Execution)
+					}).Return(nil).Times(1)
+				return &persistence.RecordWorkflowStartedTask{
+					WorkflowIdentifier: workflowIdentifier(workflowExecution),
+					TaskData:           taskData,
+				}
+			},
+		},
+		"upsert writes the upserted record for an import in progress": {
+			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
+				workflowExecution, mutableState, _ := setupWorkflow(t, env.shard)
+				mutableState.GetExecutionInfo().State = persistence.WorkflowStatePreparing
+				mutableState.GetExecutionInfo().ImportInProgress = true
+				env.expectLoad(mutableState, nil)
+				env.visibilityMgr.EXPECT().UpsertWorkflowExecution(gomock.Any(), gomock.Any()).
+					Do(func(_ context.Context, request *persistence.UpsertWorkflowExecutionRequest) {
+						assert.Equal(t, workflowExecution, request.Execution)
+					}).Return(nil).Times(1)
+				return &persistence.UpsertWorkflowSearchAttributesTask{
+					WorkflowIdentifier: workflowIdentifier(workflowExecution),
+					TaskData:           taskData,
+				}
+			},
+		},
+		"record workflow started is skipped for a zombie import": {
+			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
+				workflowExecution, mutableState, _ := setupWorkflow(t, env.shard)
+				mutableState.GetExecutionInfo().State = persistence.WorkflowStateZombie
+				mutableState.GetExecutionInfo().ImportInProgress = true
+				env.expectLoad(mutableState, nil)
+				return &persistence.RecordWorkflowStartedTask{
+					WorkflowIdentifier: workflowIdentifier(workflowExecution),
+					TaskData:           taskData,
+				}
+			},
+		},
 		"record workflow closed writes the closed record without archival": {
 			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
 				workflowExecution, mutableState, decisionCompletionID := setupWorkflow(t, env.shard)

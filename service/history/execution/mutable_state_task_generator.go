@@ -23,6 +23,7 @@
 package execution
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"math/rand"
@@ -137,6 +138,14 @@ func (r *mutableStateTaskGeneratorImpl) GenerateWorkflowStartTasks(
 	executionInfo := r.mutableState.GetExecutionInfo()
 	startVersion := startEvent.Version
 
+	// the workflow timeout of an imported run starts when the import starts, so that the run does not time out
+	// at once when its history is old
+	if importTimestamp := attr.GetImportTimestamp(); importTimestamp > 0 {
+		if importTime := time.Unix(0, importTimestamp); importTime.After(startTime) {
+			startTime = importTime
+		}
+	}
+
 	workflowTimeoutDuration := time.Duration(executionInfo.WorkflowTimeout) * time.Second
 	workflowTimeoutTimestamp := startTime.Add(workflowTimeoutDuration + firstDecisionDelayDuration)
 	// ensure that the first attempt does not time out early based on retry policy timeout
@@ -167,24 +176,46 @@ func (r *mutableStateTaskGeneratorImpl) GenerateWorkflowCloseTasks(
 
 	executionInfo := r.mutableState.GetExecutionInfo()
 	taskList := executionInfo.TaskList
-	r.mutableState.AddTransferTasks(&persistence.CloseExecutionTask{
-		WorkflowIdentifier: persistence.WorkflowIdentifier{
-			DomainID:   executionInfo.DomainID,
-			WorkflowID: executionInfo.WorkflowID,
-			RunID:      executionInfo.RunID,
-		},
-		TaskData: persistence.TaskData{
-			// TaskID and VisibilityTimestamp are set by shard context
-			Version: closeEvent.Version,
-		},
-		TaskList: taskList,
-	})
 
-	// Release every hold the run still has. A hold still waiting is released too, since Matching
-	// may have granted it a token History never recorded.
-	for initiatedEventID := range r.mutableState.GetPendingSemaphoreInfos() {
-		if err := r.GenerateReleaseSemaphoreTasks(initiatedEventID); err != nil {
-			return err
+	closedAtImport, err := r.isClosedAtImport(executionInfo, closeEvent)
+	if err != nil {
+		return err
+	}
+	if closedAtImport {
+		// The source cluster already notified the parent and released the semaphore holds of a run that
+		// was closed when the import ended, so only record the close in visibility.
+		r.mutableState.AddTransferTasks(&persistence.RecordWorkflowClosedTask{
+			WorkflowIdentifier: persistence.WorkflowIdentifier{
+				DomainID:   executionInfo.DomainID,
+				WorkflowID: executionInfo.WorkflowID,
+				RunID:      executionInfo.RunID,
+			},
+			TaskData: persistence.TaskData{
+				// TaskID and VisibilityTimestamp are set by shard context
+				Version: closeEvent.Version,
+			},
+			TaskList: taskList,
+		})
+	} else {
+		r.mutableState.AddTransferTasks(&persistence.CloseExecutionTask{
+			WorkflowIdentifier: persistence.WorkflowIdentifier{
+				DomainID:   executionInfo.DomainID,
+				WorkflowID: executionInfo.WorkflowID,
+				RunID:      executionInfo.RunID,
+			},
+			TaskData: persistence.TaskData{
+				// TaskID and VisibilityTimestamp are set by shard context
+				Version: closeEvent.Version,
+			},
+			TaskList: taskList,
+		})
+
+		// Release every hold the run still has. A hold still waiting is released too, since Matching
+		// may have granted it a token History never recorded.
+		for initiatedEventID := range r.mutableState.GetPendingSemaphoreInfos() {
+			if err := r.GenerateReleaseSemaphoreTasks(initiatedEventID); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -199,7 +230,12 @@ func (r *mutableStateTaskGeneratorImpl) GenerateWorkflowCloseTasks(
 		return err
 	}
 
+	// the retention of an imported run starts when the import starts, so that the run is not deleted at once
+	// when its history is old
 	closeTimestamp := time.Unix(0, closeEvent.GetTimestamp())
+	if executionInfo.ImportTimestamp.After(closeTimestamp) {
+		closeTimestamp = executionInfo.ImportTimestamp
+	}
 	retentionDuration := (time.Duration(retentionInDays) * time.Hour * 24)
 	if workflowDeletionTaskJitterRange > 1 {
 		retentionDuration += time.Duration(rand.Intn(workflowDeletionTaskJitterRange*60)) * time.Second
@@ -226,6 +262,22 @@ func (r *mutableStateTaskGeneratorImpl) GenerateWorkflowCloseTasks(
 	})
 
 	return nil
+}
+
+// isClosedAtImport returns true when the run is an imported run that was closed when the import ended
+func (r *mutableStateTaskGeneratorImpl) isClosedAtImport(
+	executionInfo *persistence.WorkflowExecutionInfo,
+	closeEvent *types.HistoryEvent,
+) (bool, error) {
+	// only an imported run has the import source, so other runs do not load the start event
+	if executionInfo.ImportSourceExecution == nil {
+		return false, nil
+	}
+	startEvent, err := r.mutableState.GetStartEvent(context.Background())
+	if err != nil {
+		return false, err
+	}
+	return IsClosedAtImport(startEvent, closeEvent, executionInfo.RunID), nil
 }
 
 func (r *mutableStateTaskGeneratorImpl) GenerateDelayedDecisionTasks(

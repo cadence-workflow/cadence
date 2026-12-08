@@ -663,10 +663,12 @@ func shouldRedactContextHeader(key string, hiddenValueKeys map[string]interface{
 // - It has a firstDecisionTaskBackoffSeconds > 0, AND
 // - No decision task has been scheduled/processed yet
 //
+// A workflow is PREPARING if it is an import in progress.
+//
 // Otherwise, it's STARTED.
 //
 // Returns:
-// - executionStatus: either WorkflowExecutionStatusPending or WorkflowExecutionStatusStarted
+// - executionStatus: WorkflowExecutionStatusPending, WorkflowExecutionStatusPreparing or WorkflowExecutionStatusStarted
 // - scheduledExecutionTimestamp: startTime + firstDecisionTaskBackoffSeconds (in nanoseconds)
 func determineExecutionStatus(
 	startEvent *types.HistoryEvent,
@@ -691,6 +693,11 @@ func determineExecutionStatus(
 		}
 	}
 
+	// an import in progress has the Preparing status until the import ends
+	if mutableState.GetExecutionInfo().State == persistence.WorkflowStatePreparing {
+		executionStatus = types.WorkflowExecutionStatusPreparing
+	}
+
 	// startTime + firstDecisionTaskBackoffSeconds
 	scheduledExecutionTimestamp = startEvent.GetTimestamp() +
 		int64(backoffSeconds)*int64(time.Second)
@@ -709,7 +716,9 @@ func determineExecutionStatusForVisibility(
 	// Basic visibility cannot be updated mid-execution, so showing PENDING would be
 	// misleading as the workflow would appear to be waiting even when it's running.
 	// With advanced visibility, we can update PENDING -> STARTED via upsert.
-	if !isAdvancedVisibilityEnabled && executionStatus == types.WorkflowExecutionStatusPending {
+	// The same applies to PREPARING, because the import ends without a new started record.
+	if !isAdvancedVisibilityEnabled &&
+		(executionStatus == types.WorkflowExecutionStatusPending || executionStatus == types.WorkflowExecutionStatusPreparing) {
 		executionStatus = types.WorkflowExecutionStatusStarted
 	}
 
