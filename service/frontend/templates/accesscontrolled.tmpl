@@ -1,6 +1,9 @@
 import (
 	"context"
 
+	{{- if eq (index .Vars "handler") "API"}}
+	"github.com/uber/cadence/common"
+	{{- end}}
 	"github.com/uber/cadence/common/authorization"
 	"github.com/uber/cadence/common/config"
 	"github.com/uber/cadence/common/log/tag"
@@ -9,6 +12,9 @@ import (
 	{{end}}
 	"github.com/uber/cadence/common/resource"
 	"github.com/uber/cadence/common/types"
+	{{- if eq (index .Vars "handler") "API"}}
+	"github.com/uber/cadence/service/frontend/validate"
+	{{- end}}
 )
 
 {{$permissionMap := dict "CountWorkflowExecutions" "PermissionRead"}}
@@ -42,6 +48,20 @@ import (
 {{$permissionMap = set $permissionMap "RefreshWorkflowTasks" "PermissionWrite"}}
 {{$permissionMap = set $permissionMap "UpdateDomain" "PermissionAdmin"}}
 {{$permissionMap = set $permissionMap "FailoverDomain" "PermissionWrite"}}
+{{$permissionMap = set $permissionMap "DiagnoseWorkflowExecution" "PermissionRead"}}
+{{$permissionMap = set $permissionMap "RecordActivityTaskHeartbeatByID" "PermissionProcess"}}
+{{$permissionMap = set $permissionMap "RespondActivityTaskCanceledByID" "PermissionProcess"}}
+{{$permissionMap = set $permissionMap "RespondActivityTaskCompletedByID" "PermissionProcess"}}
+{{$permissionMap = set $permissionMap "RespondActivityTaskFailedByID" "PermissionProcess"}}
+{{$permissionMap = set $permissionMap "ResetStickyTaskList" "PermissionProcess"}}
+{{$permissionMap = set $permissionMap "ListFailoverHistory" "PermissionRead"}}
+{{$permissionMap = set $permissionMap "RecordActivityTaskHeartbeat" "PermissionProcess"}}
+{{$permissionMap = set $permissionMap "RespondActivityTaskCanceled" "PermissionProcess"}}
+{{$permissionMap = set $permissionMap "RespondActivityTaskCompleted" "PermissionProcess"}}
+{{$permissionMap = set $permissionMap "RespondActivityTaskFailed" "PermissionProcess"}}
+{{$permissionMap = set $permissionMap "RespondDecisionTaskCompleted" "PermissionProcess"}}
+{{$permissionMap = set $permissionMap "RespondDecisionTaskFailed" "PermissionProcess"}}
+{{$permissionMap = set $permissionMap "RespondQueryTaskCompleted" "PermissionProcess"}}
 
 {{$permissionMap = set $permissionMap "CreateSchedule" "PermissionWrite"}}
 {{$permissionMap = set $permissionMap "DescribeSchedule" "PermissionRead"}}
@@ -62,7 +82,14 @@ import (
 {{$adminPermissionMap := dict }}
 {{$adminPermissionMap = set $adminPermissionMap "DescribeCluster" "PermissionRead"}}
 
-{{$nonDomainAuthAPIs := list "RegisterDomain" "DescribeDomain" "UpdateDomain" "DeprecateDomain" "DeleteDomain" "GetSearchAttributes" "GetClusterInfo" "ResetStickyTaskList" "RecordActivityTaskHeartbeat" "RespondActivityTaskCanceled" "RespondActivityTaskCompleted" "RespondActivityTaskFailed" "RespondDecisionTaskCompleted" "RespondDecisionTaskFailed" "RespondQueryTaskCompleted"}}
+{{/* APIs intentionally exempt from authorization. Every non-lifecycle API method must be in either $permissionMap or this list, otherwise code generation fails (fail closed). */}}
+{{$authExemptAPIs := list "Health" "GetClusterInfo" "GetSearchAttributes" "ListDomains"}}
+{{$nonDomainAuthAPIs := list "ListFailoverHistory" "RegisterDomain" "DescribeDomain" "UpdateDomain" "DeprecateDomain" "DeleteDomain" "GetSearchAttributes" "GetClusterInfo" "RecordActivityTaskHeartbeat" "RespondActivityTaskCanceled" "RespondActivityTaskCompleted" "RespondActivityTaskFailed" "RespondDecisionTaskCompleted" "RespondDecisionTaskFailed" "RespondQueryTaskCompleted"}}
+{{/* APIs whose domain is derived from the task token (same as the cluster redirection handler) rather than from the request. */}}
+{{$taskTokenAPIs := list "RecordActivityTaskHeartbeat" "RespondActivityTaskCanceled" "RespondActivityTaskCompleted" "RespondActivityTaskFailed" "RespondDecisionTaskCompleted" "RespondDecisionTaskFailed" "RespondQueryTaskCompleted"}}
+{{/* APIs whose domain is given as a domain ID in request filters rather than as a domain name. */}}
+{{$filterDomainIDAPIs := list "ListFailoverHistory"}}
+{{$queryTaskTokenAPIs := list "RespondQueryTaskCompleted"}}
 {{$taskListAuthAPIs := list "PollForActivityTask" "PollForDecisionTask"}}
 {{$workflowTypeAuthAPIs := list "SignalWithStartWorkflowExecution" "StartWorkflowExecution" "SignalWithStartWorkflowExecutionAsync" "StartWorkflowExecutionAsync"}}
 
@@ -76,6 +103,9 @@ import (
 type {{$decorator}} struct {
 	handler {{.Interface.Type}}
 	authorizer authorization.Authorizer
+	{{- if eq $handlerName "API"}}
+	tokenSerializer common.TaskTokenSerializer
+	{{- end}}
 	resource.Resource
 }
 
@@ -91,6 +121,9 @@ func New{{$Decorator}}(handler {{$.Interface.Type}}, resource resource.Resource,
 	return &{{$decorator}}{
 		handler: handler,
 		authorizer: authorizer,
+		{{- if eq $handlerName "API"}}
+		tokenSerializer: common.NewJSONTaskTokenSerializer(),
+		{{- end}}
 		Resource: resource,
 	}
 }
@@ -101,9 +134,55 @@ func (a *{{$decorator}}) {{$method.Declaration}} {
 	a.handler.{{$method.Call}}
 }
 {{- else}}
+	{{- if and (ne $handlerName "Admin") (not (hasKey $permissionMap $method.Name)) (not (has $method.Name $authExemptAPIs))}}
+	{{- fail (printf "method %s has no entry in $permissionMap or $authExemptAPIs: add a permission mapping or explicitly exempt it" $method.Name)}}
+	{{- end}}
 	{{- if or (eq $handlerName "Admin") (hasKey $permissionMap $method.Name) }}
 	{{- if and (eq $handlerName "API") (ge (len $method.Params) 2)}}
-	{{- if has $method.Name $nonDomainAuthAPIs}}
+	{{- if has $method.Name $taskTokenAPIs}}
+	if {{(index $method.Params 1).Name}} == nil {
+		{{- if eq (len $method.Results) 1}}
+		return validate.ErrRequestNotSet
+		{{- else}}
+		return nil, validate.ErrRequestNotSet
+		{{- end}}
+	}
+	var domainName string
+	{{- if has $method.Name $queryTaskTokenAPIs}}
+	tokenIDGetter, err := a.tokenSerializer.DeserializeQueryTaskToken({{(index $method.Params 1).Name}}.TaskToken)
+	{{- else}}
+	tokenIDGetter, err := a.tokenSerializer.Deserialize({{(index $method.Params 1).Name}}.TaskToken)
+	{{- end}}
+	if err == nil {
+		domainName, err = a.GetDomainCache().GetDomainName(tokenIDGetter.GetDomainID())
+	}
+	if err != nil {
+		{{- if eq (len $method.Results) 1}}
+		return err
+		{{- else}}
+		return nil, err
+		{{- end}}
+	}
+	scope := a.getMetricsScopeWithDomain(metrics.Frontend{{$method.Name}}Scope, domainName)
+	{{- else if has $method.Name $filterDomainIDAPIs}}
+	domainID := {{(index $method.Params 1).Name}}.GetFilters().GetDomainID()
+	if domainID == "" {
+		{{- if eq (len $method.Results) 1}}
+		return &types.BadRequestError{Message: "DomainID is required in filters"}
+		{{- else}}
+		return nil, &types.BadRequestError{Message: "DomainID is required in filters"}
+		{{- end}}
+	}
+	domainName, err := a.GetDomainCache().GetDomainName(domainID)
+	if err != nil {
+		{{- if eq (len $method.Results) 1}}
+		return err
+		{{- else}}
+		return nil, err
+		{{- end}}
+	}
+	scope := a.getMetricsScopeWithDomain(metrics.Frontend{{$method.Name}}Scope, domainName)
+	{{- else if has $method.Name $nonDomainAuthAPIs}}
 	scope := a.GetMetricsClient().Scope(metrics.Frontend{{$method.Name}}Scope).Tagged(metrics.NonDomainTag())
 	{{- else}}
 	scope := a.getMetricsScopeWithDomain(metrics.Frontend{{$method.Name}}Scope, {{(index $method.Params 1).Name}}.GetDomain())
@@ -124,6 +203,8 @@ func (a *{{$decorator}}) {{$method.Declaration}} {
 		RequestBody: authorization.NewFilteredRequestBody( {{(index $method.Params 1).Name}} ),
 		{{- if not (or (has $method.Name $nonDomainAuthAPIs) (eq $handlerName "Admin"))}}
 		DomainName: {{(index $method.Params 1).Name}}.GetDomain(),
+		{{- else if or (has $method.Name $taskTokenAPIs) (has $method.Name $filterDomainIDAPIs)}}
+		DomainName: domainName,
 		{{- else if eq $method.Name "DescribeDomain"}}
 		DomainName: {{(index $method.Params 1).Name}}.GetName(),
 		{{- end}}
