@@ -215,6 +215,30 @@ go test -v <path> -run <TestSuite> -testify.m <TestSpercificTaskName>
 go test -v github.com/uber/cadence/common/persistence/persistence-tests -run TestVisibilitySamplingSuite -testify.m TestListClosedWorkflowExecutions
 ```
 
+### Startup test with Shard Manager
+
+`TestServerStartupWithShardManager` in `cmd/server/cadence` starts Cadence on SQLite with every task list onboarded to
+[Shard Manager](https://github.com/cadence-workflow/shard-manager). It checks that Shard Manager assigns a task list to matching
+and that frontend routes a request for the task list through Shard Manager to matching. The test runs when `SHARD_MANAGER` is set
+to a non-empty value, such as `SHARD_MANAGER=1`, and is skipped when it is unset or empty.
+
+It needs these local ports free: 2379 and 2380 for etcd, 7942 and 7943 for Shard Manager, and 7833-7835 and 7933-7940 for the
+Cadence services in `config/development.yaml`.
+
+The quickest way to run it is the script CI runs. From the root of the Cadence checkout, it builds Shard Manager at the version
+pinned in `go.mod`, starts it with etcd, runs the test and stops both. It needs Go and curl:
+```bash
+./scripts/github_actions/shard_manager_startup_test.sh
+```
+
+To run the test against a Shard Manager you start yourself, check out the shard-manager repository at the commit at the end of
+its version in `go.mod` and run `docker compose up -d --build` there. That starts etcd and Shard Manager on `localhost:7943`.
+Then, from the root of the Cadence checkout:
+```bash
+SHARD_MANAGER=1 go test -v -count 1 -run '^TestServerStartupWithShardManager$' ./cmd/server/cadence/
+```
+Stop Shard Manager and etcd again with `docker compose down -v` in the shard-manager checkout.
+
 ## IDL Changes
 
 If you make changes in the idls submodule and want to test them locally, you can easily do that by using go mod to use the local idls directory instead of github.com/uber/cadence-idl. Temporarily add the following to the bottom of go.mod:

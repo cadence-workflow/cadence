@@ -34,10 +34,11 @@ import (
 // In order to start external dependencies, see documentation at https://github.com/uber/cadence
 
 var (
-	cassandra = "CASSANDRA"
-	mongodb   = "MONGODB"
-	mysql     = "MYSQL"
-	postgres  = "POSTGRES"
+	cassandra    = "CASSANDRA"
+	mongodb      = "MONGODB"
+	mysql        = "MYSQL"
+	postgres     = "POSTGRES"
+	shardManager = "SHARD_MANAGER"
 )
 
 // NOTE: We are using environment variables instead of go testflags or go build directives, because we:
@@ -60,6 +61,10 @@ func RequireMongoDB(t *testing.T) {
 
 func RequireCassandra(t *testing.T) {
 	require(t, cassandra)
+}
+
+func RequireShardManager(t *testing.T) {
+	require(t, shardManager)
 }
 
 func require(t *testing.T, name string) {
