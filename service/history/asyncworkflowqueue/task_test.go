@@ -103,17 +103,6 @@ func TestTask(t *testing.T) {
 			wantState:           ctask.TaskStateAcked,
 		},
 		{
-			// WorkflowExecutionAlreadyStarted is turned into nil inside Processor, so Process returns nil.
-			name:                "process returns nil for already-started acks without DLQ",
-			action:              actionRun,
-			processResults:      []error{nil},
-			expectProcess:       true,
-			wantMinProcessCalls: 1,
-			wantExactProcess:    1,
-			wantAcked:           true,
-			wantState:           ctask.TaskStateAcked,
-		},
-		{
 			name:                "transient error then success on second attempt acks without DLQ",
 			action:              actionRun,
 			processResults:      []error{transientErr, nil},
