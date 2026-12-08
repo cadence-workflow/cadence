@@ -109,6 +109,48 @@ func Test_validatePermission(t *testing.T) {
 			data:       readWriteDomainData,
 			wantErr:    assert.NoError,
 		},
+		{
+			name:       "Empty claims will be denied when domain read groups is an empty string",
+			claims:     &JWTClaims{},
+			attributes: readRequestAttr,
+			data:       domainData{constants.DomainDataKeyForReadGroups: ""},
+			wantErr:    assert.Error,
+		},
+		{
+			name:       "Empty claims will be denied when domain write groups is whitespace only",
+			claims:     &JWTClaims{},
+			attributes: writeRequestAttr,
+			data:       domainData{constants.DomainDataKeyForWriteGroups: "  "},
+			wantErr:    assert.Error,
+		},
+		{
+			name:       "Empty claims will be denied when domain process groups has consecutive spaces",
+			claims:     &JWTClaims{},
+			attributes: processRequestAttr,
+			data:       domainData{constants.DomainDataKeyForProcessGroups: "process1  process2"},
+			wantErr:    assert.Error,
+		},
+		{
+			name:       "Empty claims will be denied when domain read groups has leading and trailing spaces",
+			claims:     &JWTClaims{},
+			attributes: readRequestAttr,
+			data:       domainData{constants.DomainDataKeyForReadGroups: " read1 "},
+			wantErr:    assert.Error,
+		},
+		{
+			name:       "Whitespace-only claims will be denied when domain read groups is an empty string",
+			claims:     &JWTClaims{Groups: "   "},
+			attributes: readRequestAttr,
+			data:       domainData{constants.DomainDataKeyForReadGroups: ""},
+			wantErr:    assert.Error,
+		},
+		{
+			name:       "Groups separated by extra spaces still match",
+			claims:     &JWTClaims{Groups: " other  read2 "},
+			attributes: readRequestAttr,
+			data:       domainData{constants.DomainDataKeyForReadGroups: "read1  read2"},
+			wantErr:    assert.NoError,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

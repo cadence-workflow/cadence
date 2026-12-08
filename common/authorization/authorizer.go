@@ -100,7 +100,9 @@ func (d domainData) Groups(groupType string) []string {
 	if !ok {
 		return nil
 	}
-	return strings.Split(res, groupSeparator)
+	// strings.Fields drops empty entries: strings.Split would turn "" or "a  b"
+	// into a list containing "", which then matches a token with no groups.
+	return strings.Fields(res)
 }
 
 // Authorizer is an interface for authorization
