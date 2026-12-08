@@ -197,6 +197,7 @@ func (r *conflictResolverImpl) rebuild(
 	if executionInfo.ImportInProgress {
 		rebuildMutableState.DeleteTransferTasks()
 		rebuildMutableState.DeleteTimerTasks()
+		rebuildMutableState.DeleteVisibilityTasks()
 		rebuildInfo := rebuildMutableState.GetExecutionInfo()
 		rebuildInfo.ImportSourceExecution = executionInfo.ImportSourceExecution
 		rebuildInfo.ImportTimestamp = executionInfo.ImportTimestamp

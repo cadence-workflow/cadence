@@ -2504,6 +2504,13 @@ const (
 	// Default value: false
 	// Allowed filters: ShardID
 	EnableVisibilityQueue
+	// EnableVisibilityTaskGeneration is to write visibility records with visibility queue tasks instead of transfer tasks.
+	// It takes effect only on shards where the visibility queue is enabled.
+	// KeyName: history.enableVisibilityTaskGeneration
+	// Value type: Bool
+	// Default value: false
+	// Allowed filters: DomainName
+	EnableVisibilityTaskGeneration
 	// EnableTimerQueueV2 is to enable timer queue v2
 	// KeyName: history.enableTimerQueueV2
 	// Value type: Bool
@@ -5620,6 +5627,12 @@ var BoolKeys = map[BoolKey]DynamicBool{
 		KeyName:      "history.enableVisibilityQueue",
 		Description:  "EnableVisibilityQueue is to enable the visibility queue, which processes visibility tasks separately from transfer tasks",
 		Filters:      []Filter{ShardID},
+		DefaultValue: false,
+	},
+	EnableVisibilityTaskGeneration: {
+		KeyName:      "history.enableVisibilityTaskGeneration",
+		Description:  "EnableVisibilityTaskGeneration is to write visibility records with visibility queue tasks instead of transfer tasks. It takes effect only on shards where the visibility queue is enabled.",
+		Filters:      []Filter{DomainName},
 		DefaultValue: false,
 	},
 	EnableTimerQueueV2: {

@@ -791,6 +791,22 @@ func (mr *MockMutableStateMockRecorder) AddUpsertWorkflowSearchAttributesEvent(a
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddUpsertWorkflowSearchAttributesEvent", reflect.TypeOf((*MockMutableState)(nil).AddUpsertWorkflowSearchAttributesEvent), arg0, arg1)
 }
 
+// AddVisibilityTasks mocks base method.
+func (m *MockMutableState) AddVisibilityTasks(visibilityTasks ...persistence.Task) {
+	m.ctrl.T.Helper()
+	varargs := []any{}
+	for _, a := range visibilityTasks {
+		varargs = append(varargs, a)
+	}
+	m.ctrl.Call(m, "AddVisibilityTasks", varargs...)
+}
+
+// AddVisibilityTasks indicates an expected call of AddVisibilityTasks.
+func (mr *MockMutableStateMockRecorder) AddVisibilityTasks(visibilityTasks ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddVisibilityTasks", reflect.TypeOf((*MockMutableState)(nil).AddVisibilityTasks), visibilityTasks...)
+}
+
 // AddWorkflowExecutionCancelRequestedEvent mocks base method.
 func (m *MockMutableState) AddWorkflowExecutionCancelRequestedEvent(arg0 string, arg1 *types.HistoryRequestCancelWorkflowExecutionRequest) (*types.HistoryEvent, error) {
 	m.ctrl.T.Helper()
@@ -1083,6 +1099,18 @@ func (m *MockMutableState) DeleteUserTimer(timerID string) error {
 func (mr *MockMutableStateMockRecorder) DeleteUserTimer(timerID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteUserTimer", reflect.TypeOf((*MockMutableState)(nil).DeleteUserTimer), timerID)
+}
+
+// DeleteVisibilityTasks mocks base method.
+func (m *MockMutableState) DeleteVisibilityTasks() {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "DeleteVisibilityTasks")
+}
+
+// DeleteVisibilityTasks indicates an expected call of DeleteVisibilityTasks.
+func (mr *MockMutableStateMockRecorder) DeleteVisibilityTasks() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteVisibilityTasks", reflect.TypeOf((*MockMutableState)(nil).DeleteVisibilityTasks))
 }
 
 // FailDecision mocks base method.
@@ -1717,6 +1745,20 @@ func (m *MockMutableState) GetVersionHistories() *persistence.VersionHistories {
 func (mr *MockMutableStateMockRecorder) GetVersionHistories() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetVersionHistories", reflect.TypeOf((*MockMutableState)(nil).GetVersionHistories))
+}
+
+// GetVisibilityTasks mocks base method.
+func (m *MockMutableState) GetVisibilityTasks() []persistence.Task {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetVisibilityTasks")
+	ret0, _ := ret[0].([]persistence.Task)
+	return ret0
+}
+
+// GetVisibilityTasks indicates an expected call of GetVisibilityTasks.
+func (mr *MockMutableStateMockRecorder) GetVisibilityTasks() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetVisibilityTasks", reflect.TypeOf((*MockMutableState)(nil).GetVisibilityTasks))
 }
 
 // GetWorkflowStateCloseStatus mocks base method.
@@ -2684,6 +2726,20 @@ func (m *MockMutableState) SetVersionHistories(arg0 *persistence.VersionHistorie
 func (mr *MockMutableStateMockRecorder) SetVersionHistories(arg0 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetVersionHistories", reflect.TypeOf((*MockMutableState)(nil).SetVersionHistories), arg0)
+}
+
+// ShouldGenerateVisibilityTasks mocks base method.
+func (m *MockMutableState) ShouldGenerateVisibilityTasks() bool {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ShouldGenerateVisibilityTasks")
+	ret0, _ := ret[0].(bool)
+	return ret0
+}
+
+// ShouldGenerateVisibilityTasks indicates an expected call of ShouldGenerateVisibilityTasks.
+func (mr *MockMutableStateMockRecorder) ShouldGenerateVisibilityTasks() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ShouldGenerateVisibilityTasks", reflect.TypeOf((*MockMutableState)(nil).ShouldGenerateVisibilityTasks))
 }
 
 // StartTransaction mocks base method.

@@ -299,6 +299,7 @@ func (r *workflowRepairerImpl) repairViaRebuild(
 	if executionInfo.ImportInProgress {
 		rebuiltMutableState.DeleteTransferTasks()
 		rebuiltMutableState.DeleteTimerTasks()
+		rebuiltMutableState.DeleteVisibilityTasks()
 		rebuiltInfo.ImportSourceExecution = executionInfo.ImportSourceExecution
 		rebuiltInfo.ImportTimestamp = executionInfo.ImportTimestamp
 		rebuiltInfo.ImportInProgress = executionInfo.ImportInProgress
