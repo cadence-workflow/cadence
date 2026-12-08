@@ -176,7 +176,7 @@ func (r *mutableStateTaskGeneratorImpl) GenerateWorkflowCloseTasks(
 	// When the visibility queue records the workflow close, the close execution task skips it.
 	skipVisibility := r.mutableState.ShouldGenerateVisibilityTasks()
 	if skipVisibility {
-		r.mutableState.AddVisibilityTasks(&persistence.RecordWorkflowClosedTask{
+		r.addVisibilityRecordTask(&persistence.RecordWorkflowClosedTask{
 			WorkflowIdentifier: workflowIdentifier,
 			TaskData: persistence.TaskData{
 				// TaskID and VisibilityTimestamp are set by shard context
@@ -310,14 +310,10 @@ func (r *mutableStateTaskGeneratorImpl) GenerateRecordWorkflowStartedTasks(
 			// TaskID and VisibilityTimestamp are set by shard context
 			Version: startVersion,
 		},
-		TaskList: executionInfo.TaskList,
+		TaskList:     executionInfo.TaskList,
+		TaskCategory: r.visibilityRecordTaskCategory(),
 	}
-	if r.mutableState.ShouldGenerateVisibilityTasks() {
-		task.TaskCategory = persistence.HistoryTaskCategoryVisibility
-		r.mutableState.AddVisibilityTasks(task)
-		return nil
-	}
-	r.mutableState.AddTransferTasks(task)
+	r.addVisibilityRecordTask(task)
 
 	return nil
 }
@@ -754,14 +750,10 @@ func (r *mutableStateTaskGeneratorImpl) GenerateWorkflowSearchAttrTasks() error 
 			// TaskID and VisibilityTimestamp are set by shard context
 			Version: currentVersion, // task processing does not check this version
 		},
-		TaskList: executionInfo.TaskList,
+		TaskList:     executionInfo.TaskList,
+		TaskCategory: r.visibilityRecordTaskCategory(),
 	}
-	if r.mutableState.ShouldGenerateVisibilityTasks() {
-		task.TaskCategory = persistence.HistoryTaskCategoryVisibility
-		r.mutableState.AddVisibilityTasks(task)
-		return nil
-	}
-	r.mutableState.AddTransferTasks(task)
+	r.addVisibilityRecordTask(task)
 
 	return nil
 }
@@ -836,6 +828,25 @@ func (r *mutableStateTaskGeneratorImpl) validateChildWorkflowParameters(msbDomai
 		}
 	}
 	return nil
+}
+
+// visibilityRecordTaskCategory returns the category of a task that records the workflow in visibility.
+// It is the visibility queue when visibility tasks are generated, otherwise unset, which means the transfer queue.
+func (r *mutableStateTaskGeneratorImpl) visibilityRecordTaskCategory() persistence.HistoryTaskCategory {
+	if r.mutableState.ShouldGenerateVisibilityTasks() {
+		return persistence.HistoryTaskCategoryVisibility
+	}
+	return persistence.HistoryTaskCategory{}
+}
+
+// addVisibilityRecordTask adds a task that records the workflow in visibility to the queue of the task's category,
+// so the category the task reports always matches the queue it is written to
+func (r *mutableStateTaskGeneratorImpl) addVisibilityRecordTask(task persistence.Task) {
+	if task.GetTaskCategory() == persistence.HistoryTaskCategoryVisibility {
+		r.mutableState.AddVisibilityTasks(task)
+		return
+	}
+	r.mutableState.AddTransferTasks(task)
 }
 
 func getNextDecisionTimeout(attempt int64, defaultStartToCloseTimeout time.Duration) time.Duration {
