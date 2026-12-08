@@ -12,6 +12,9 @@ import (
 	{{end}}
 	"github.com/uber/cadence/common/resource"
 	"github.com/uber/cadence/common/types"
+	{{- if eq (index .Vars "handler") "API"}}
+	"github.com/uber/cadence/service/frontend/validate"
+	{{- end}}
 )
 
 {{$permissionMap := dict "CountWorkflowExecutions" "PermissionRead"}}
@@ -134,6 +137,13 @@ func (a *{{$decorator}}) {{$method.Declaration}} {
 	{{- if or (eq $handlerName "Admin") (hasKey $permissionMap $method.Name) }}
 	{{- if and (eq $handlerName "API") (ge (len $method.Params) 2)}}
 	{{- if has $method.Name $taskTokenAPIs}}
+	if {{(index $method.Params 1).Name}} == nil {
+		{{- if eq (len $method.Results) 1}}
+		return validate.ErrRequestNotSet
+		{{- else}}
+		return nil, validate.ErrRequestNotSet
+		{{- end}}
+	}
 	var domainName string
 	{{- if has $method.Name $queryTaskTokenAPIs}}
 	tokenIDGetter, err := a.tokenSerializer.DeserializeQueryTaskToken({{(index $method.Params 1).Name}}.TaskToken)

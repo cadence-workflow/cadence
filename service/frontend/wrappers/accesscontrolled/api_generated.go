@@ -15,6 +15,7 @@ import (
 	"github.com/uber/cadence/common/resource"
 	"github.com/uber/cadence/common/types"
 	_sourceApi "github.com/uber/cadence/service/frontend/api"
+	"github.com/uber/cadence/service/frontend/validate"
 )
 
 // apiHandler frontend handler wrapper for authentication and authorization
@@ -567,6 +568,9 @@ func (a *apiHandler) QueryWorkflow(ctx context.Context, qp1 *types.QueryWorkflow
 }
 
 func (a *apiHandler) RecordActivityTaskHeartbeat(ctx context.Context, rp1 *types.RecordActivityTaskHeartbeatRequest) (rp2 *types.RecordActivityTaskHeartbeatResponse, err error) {
+	if rp1 == nil {
+		return nil, validate.ErrRequestNotSet
+	}
 	var domainName string
 	tokenIDGetter, err := a.tokenSerializer.Deserialize(rp1.TaskToken)
 	if err == nil {
@@ -700,6 +704,9 @@ func (a *apiHandler) ResetWorkflowExecution(ctx context.Context, rp1 *types.Rese
 }
 
 func (a *apiHandler) RespondActivityTaskCanceled(ctx context.Context, rp1 *types.RespondActivityTaskCanceledRequest) (err error) {
+	if rp1 == nil {
+		return validate.ErrRequestNotSet
+	}
 	var domainName string
 	tokenIDGetter, err := a.tokenSerializer.Deserialize(rp1.TaskToken)
 	if err == nil {
@@ -744,6 +751,9 @@ func (a *apiHandler) RespondActivityTaskCanceledByID(ctx context.Context, rp1 *t
 }
 
 func (a *apiHandler) RespondActivityTaskCompleted(ctx context.Context, rp1 *types.RespondActivityTaskCompletedRequest) (err error) {
+	if rp1 == nil {
+		return validate.ErrRequestNotSet
+	}
 	var domainName string
 	tokenIDGetter, err := a.tokenSerializer.Deserialize(rp1.TaskToken)
 	if err == nil {
@@ -788,6 +798,9 @@ func (a *apiHandler) RespondActivityTaskCompletedByID(ctx context.Context, rp1 *
 }
 
 func (a *apiHandler) RespondActivityTaskFailed(ctx context.Context, rp1 *types.RespondActivityTaskFailedRequest) (err error) {
+	if rp1 == nil {
+		return validate.ErrRequestNotSet
+	}
 	var domainName string
 	tokenIDGetter, err := a.tokenSerializer.Deserialize(rp1.TaskToken)
 	if err == nil {
@@ -832,6 +845,9 @@ func (a *apiHandler) RespondActivityTaskFailedByID(ctx context.Context, rp1 *typ
 }
 
 func (a *apiHandler) RespondDecisionTaskCompleted(ctx context.Context, rp1 *types.RespondDecisionTaskCompletedRequest) (rp2 *types.RespondDecisionTaskCompletedResponse, err error) {
+	if rp1 == nil {
+		return nil, validate.ErrRequestNotSet
+	}
 	var domainName string
 	tokenIDGetter, err := a.tokenSerializer.Deserialize(rp1.TaskToken)
 	if err == nil {
@@ -858,6 +874,9 @@ func (a *apiHandler) RespondDecisionTaskCompleted(ctx context.Context, rp1 *type
 }
 
 func (a *apiHandler) RespondDecisionTaskFailed(ctx context.Context, rp1 *types.RespondDecisionTaskFailedRequest) (err error) {
+	if rp1 == nil {
+		return validate.ErrRequestNotSet
+	}
 	var domainName string
 	tokenIDGetter, err := a.tokenSerializer.Deserialize(rp1.TaskToken)
 	if err == nil {
@@ -884,6 +903,9 @@ func (a *apiHandler) RespondDecisionTaskFailed(ctx context.Context, rp1 *types.R
 }
 
 func (a *apiHandler) RespondQueryTaskCompleted(ctx context.Context, rp1 *types.RespondQueryTaskCompletedRequest) (err error) {
+	if rp1 == nil {
+		return validate.ErrRequestNotSet
+	}
 	var domainName string
 	tokenIDGetter, err := a.tokenSerializer.DeserializeQueryTaskToken(rp1.TaskToken)
 	if err == nil {

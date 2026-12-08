@@ -16,6 +16,7 @@ import (
 	"github.com/uber/cadence/common/resource"
 	"github.com/uber/cadence/common/types"
 	"github.com/uber/cadence/service/frontend/api"
+	"github.com/uber/cadence/service/frontend/validate"
 )
 
 func TestTaskTokenAPIsAuthorizeByTokenDomain(t *testing.T) {
@@ -118,4 +119,22 @@ func expectInnerCall(m *api.MockHandler, name string) {
 	case "RespondQueryTaskCompleted":
 		m.EXPECT().RespondQueryTaskCompleted(gomock.Any(), gomock.Any()).Return(nil)
 	}
+}
+
+func TestTaskTokenAPIsNilRequest(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	res := resource.NewMockResource(ctrl)
+	res.EXPECT().GetMetricsClient().Return(metrics.NewNoopMetricsClient()).AnyTimes()
+	h := NewAPIHandler(api.NewMockHandler(ctrl), res, authorization.NewMockAuthorizer(ctrl), config.Authorization{})
+	ctx := context.Background()
+
+	_, err := h.RecordActivityTaskHeartbeat(ctx, nil)
+	assert.ErrorIs(t, err, validate.ErrRequestNotSet)
+	_, err = h.RespondDecisionTaskCompleted(ctx, nil)
+	assert.ErrorIs(t, err, validate.ErrRequestNotSet)
+	assert.ErrorIs(t, h.RespondActivityTaskCompleted(ctx, nil), validate.ErrRequestNotSet)
+	assert.ErrorIs(t, h.RespondActivityTaskFailed(ctx, nil), validate.ErrRequestNotSet)
+	assert.ErrorIs(t, h.RespondActivityTaskCanceled(ctx, nil), validate.ErrRequestNotSet)
+	assert.ErrorIs(t, h.RespondDecisionTaskFailed(ctx, nil), validate.ErrRequestNotSet)
+	assert.ErrorIs(t, h.RespondQueryTaskCompleted(ctx, nil), validate.ErrRequestNotSet)
 }
