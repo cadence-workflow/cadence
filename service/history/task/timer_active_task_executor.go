@@ -646,17 +646,14 @@ func (t *timerActiveTaskExecutor) executeWorkflowBackoffTimerTask(
 			// Add UpsertWorkflowSearchAttributes task to trigger visibility update
 			// This will update ExecutionStatus from PENDING to STARTED in visibility
 			// The status is calculated dynamically in the upsert handler based on decision task state
-			mutableState.AddTransferTasks(&persistence.UpsertWorkflowSearchAttributesTask{
-				WorkflowIdentifier: persistence.WorkflowIdentifier{
-					DomainID:   executionInfo.DomainID,
-					WorkflowID: executionInfo.WorkflowID,
-					RunID:      executionInfo.RunID,
-				},
-				TaskData: persistence.TaskData{
-					Version: mutableState.GetCurrentVersion(),
-				},
-				TaskList: executionInfo.TaskList,
-			})
+			if err := execution.NewMutableStateTaskGenerator(
+				t.logger,
+				t.shard.GetClusterMetadata(),
+				t.shard.GetDomainCache(),
+				mutableState,
+			).GenerateWorkflowSearchAttrTasks(); err != nil {
+				return err
+			}
 		}
 	}
 

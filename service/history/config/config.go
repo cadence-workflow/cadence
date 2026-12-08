@@ -191,6 +191,7 @@ type Config struct {
 
 	// VisibilityQueueProcessor settings
 	EnableVisibilityQueue                                 dynamicproperties.BoolPropertyFnWithShardIDFilter
+	EnableVisibilityTaskGeneration                        dynamicproperties.BoolPropertyFnWithDomainFilter
 	VisibilityTaskBatchSize                               dynamicproperties.IntPropertyFn
 	VisibilityTaskDeleteBatchSize                         dynamicproperties.IntPropertyFn
 	VisibilityProcessorMaxPollRPS                         dynamicproperties.IntPropertyFn
@@ -546,6 +547,7 @@ func New(dc *dynamicconfig.Collection, numberOfShards int, maxMessageSize int, i
 		TransferProcessorCachedQueueReaderShadowSampleInterval: dc.GetDurationProperty(dynamicproperties.TransferProcessorCachedQueueReaderShadowSampleInterval),
 
 		EnableVisibilityQueue:                                 dc.GetBoolPropertyFilteredByShardID(dynamicproperties.EnableVisibilityQueue),
+		EnableVisibilityTaskGeneration:                        dc.GetBoolPropertyFilteredByDomain(dynamicproperties.EnableVisibilityTaskGeneration),
 		VisibilityTaskBatchSize:                               dc.GetIntProperty(dynamicproperties.VisibilityTaskBatchSize),
 		VisibilityTaskDeleteBatchSize:                         dc.GetIntProperty(dynamicproperties.VisibilityTaskDeleteBatchSize),
 		VisibilityProcessorMaxPollRPS:                         dc.GetIntProperty(dynamicproperties.VisibilityProcessorMaxPollRPS),
