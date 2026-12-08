@@ -1624,6 +1624,7 @@ func (wh *WorkflowHandler) StartWorkflowExecutionAsync(
 	}
 	messageType := sqlblobs.AsyncRequestTypeStartWorkflowExecutionAsyncRequest
 	message := &sqlblobs.AsyncRequestMessage{
+		// History-backed queues route on this: it must stay the workflow ID.
 		PartitionKey: common.StringPtr(startRequest.GetWorkflowID()),
 		Type:         &messageType,
 		Header:       header,
@@ -2245,6 +2246,7 @@ func (wh *WorkflowHandler) SignalWithStartWorkflowExecutionAsync(
 	}
 	messageType := sqlblobs.AsyncRequestTypeSignalWithStartWorkflowExecutionAsyncRequest
 	message := &sqlblobs.AsyncRequestMessage{
+		// History-backed queues route on this: it must stay the workflow ID.
 		PartitionKey: common.StringPtr(signalWithStartRequest.GetWorkflowID()),
 		Type:         &messageType,
 		Header:       header,

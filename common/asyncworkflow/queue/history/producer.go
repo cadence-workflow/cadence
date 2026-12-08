@@ -35,6 +35,8 @@ func (p *producerImpl) Publish(ctx context.Context, message interface{}) error {
 		return fmt.Errorf("unexpected message type %T, expected *sqlblobs.AsyncRequestMessage", message)
 	}
 
+	// The frontend sets the partition key to the workflow ID. It picks the history shard, so the
+	// message is queued on the shard that owns the workflow.
 	workflowID := msg.GetPartitionKey()
 	if msg.GetDomainName() == "" {
 		return &types.BadRequestError{Message: "Domain is required for async requests on a history-backed queue."}
@@ -65,7 +67,7 @@ func (p *producerImpl) Publish(ctx context.Context, message interface{}) error {
 		},
 	})
 	if err != nil {
-		p.logger.Warn(
+		p.logger.Debug(
 			"Failed to enqueue async workflow message",
 			tag.ShardID(shardID),
 			tag.WorkflowID(workflowID),
