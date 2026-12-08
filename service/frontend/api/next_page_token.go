@@ -91,7 +91,7 @@ func (wh *WorkflowHandler) validateHistoryNextPageToken(
 	if execution.GetRunID() != "" && execution.GetRunID() != token.RunID {
 		return nil, validate.ErrNextPageTokenRunIDMismatch
 	}
-	if token.waitsForNewEvents(request.GetWaitForNewEvent()) {
+	if token.isWaitingForNewEvents(request.GetWaitForNewEvent()) {
 		// The handler asks the history service for the new events, and the history service gives
 		// the branch token for the page, so the branch token of the client is not read.
 		return token, nil
@@ -103,8 +103,8 @@ func (wh *WorkflowHandler) validateHistoryNextPageToken(
 	return token, nil
 }
 
-// waitsForNewEvents returns true when the token is at the end of the history of a running workflow
+// isWaitingForNewEvents returns true when the token is at the end of the history of a running workflow
 // and the request is a long poll. The handler then asks the history service for the new events.
-func (t *getHistoryContinuationToken) waitsForNewEvents(isLongPoll bool) bool {
+func (t *getHistoryContinuationToken) isWaitingForNewEvents(isLongPoll bool) bool {
 	return len(t.PersistenceToken) == 0 && isLongPoll && t.IsWorkflowRunning
 }

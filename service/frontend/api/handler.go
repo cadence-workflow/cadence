@@ -1952,7 +1952,7 @@ func (wh *WorkflowHandler) GetWorkflowExecutionHistory(
 		execution.RunID = token.RunID
 
 		// we need to update the current next event ID and whether workflow is running
-		if token.waitsForNewEvents(isLongPoll) {
+		if token.isWaitingForNewEvents(isLongPoll) {
 			logger := wh.GetLogger().WithTags(
 				tag.WorkflowDomainName(getRequest.GetDomain()),
 				tag.WorkflowID(getRequest.Execution.GetWorkflowID()),
