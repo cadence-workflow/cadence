@@ -1944,18 +1944,15 @@ func (wh *WorkflowHandler) GetWorkflowExecutionHistory(
 	// process the token for paging
 	queryNextEventID := constants.EndEventID
 	if getRequest.NextPageToken != nil {
-		token, err = deserializeHistoryToken(getRequest.NextPageToken)
+		token, err = wh.validateHistoryNextPageToken(ctx, getRequest, domainID)
 		if err != nil {
-			return nil, validate.ErrInvalidNextPageToken
-		}
-		if execution.RunID != "" && execution.GetRunID() != token.RunID {
-			return nil, validate.ErrNextPageTokenRunIDMismatch
+			return nil, err
 		}
 
 		execution.RunID = token.RunID
 
 		// we need to update the current next event ID and whether workflow is running
-		if len(token.PersistenceToken) == 0 && isLongPoll && token.IsWorkflowRunning {
+		if token.waitsForNewEvents(isLongPoll) {
 			logger := wh.GetLogger().WithTags(
 				tag.WorkflowDomainName(getRequest.GetDomain()),
 				tag.WorkflowID(getRequest.Execution.GetWorkflowID()),
@@ -1979,10 +1976,6 @@ func (wh *WorkflowHandler) GetWorkflowExecutionHistory(
 			token.FirstEventID = token.NextEventID
 			token.NextEventID = nextEventID
 			token.IsWorkflowRunning = isWorkflowRunning
-		} else if err := wh.checkNextPageTokenBranch(ctx, domainID, execution, token.BranchToken); err != nil {
-			// The history service did not give the branch token for this page, so the branch token
-			// of the client is checked before it is read.
-			return nil, err
 		}
 	} else {
 		if !isCloseEventOnly {
