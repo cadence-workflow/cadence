@@ -45,7 +45,7 @@ func TestReplicateWorkflowPreparingEnded(t *testing.T) {
 		wantCloseStatus     int
 	}{
 		{
-			name:                "Valid: preparing run without the close event and with a decision becomes running",
+			name:                "Valid: case 1-1, preparing run without the close event and with a decision becomes running",
 			state:               persistence.WorkflowStatePreparing,
 			closeStatus:         persistence.WorkflowCloseStatusNone,
 			importInProgress:    true,
@@ -57,7 +57,7 @@ func TestReplicateWorkflowPreparingEnded(t *testing.T) {
 			wantCloseStatus:     persistence.WorkflowCloseStatusNone,
 		},
 		{
-			name:                "Valid: preparing run without the close event and without a decision becomes created",
+			name:                "Valid: case 1-1, preparing run without the close event and without a decision becomes created",
 			state:               persistence.WorkflowStatePreparing,
 			closeStatus:         persistence.WorkflowCloseStatusNone,
 			importInProgress:    true,
@@ -68,7 +68,7 @@ func TestReplicateWorkflowPreparingEnded(t *testing.T) {
 			wantCloseStatus:     persistence.WorkflowCloseStatusNone,
 		},
 		{
-			name:                "Valid: preparing run with the close event becomes completed",
+			name:                "Valid: case 1-1, preparing run with the close event becomes completed",
 			state:               persistence.WorkflowStatePreparing,
 			closeStatus:         persistence.WorkflowCloseStatusContinuedAsNew,
 			importInProgress:    true,
@@ -79,7 +79,7 @@ func TestReplicateWorkflowPreparingEnded(t *testing.T) {
 			wantCloseStatus:     persistence.WorkflowCloseStatusContinuedAsNew,
 		},
 		{
-			name:                "Valid: zombie without the close event stays a zombie",
+			name:                "Valid: case 1-1, zombie without the close event stays a zombie",
 			state:               persistence.WorkflowStateZombie,
 			closeStatus:         persistence.WorkflowCloseStatusNone,
 			importInProgress:    true,
@@ -90,7 +90,7 @@ func TestReplicateWorkflowPreparingEnded(t *testing.T) {
 			wantCloseStatus:     persistence.WorkflowCloseStatusNone,
 		},
 		{
-			name:                "Valid: zombie with the close event becomes completed and does not update the current run",
+			name:                "Valid: case 1-1, zombie with the close event becomes completed and does not update the current run",
 			state:               persistence.WorkflowStateZombie,
 			closeStatus:         persistence.WorkflowCloseStatusCompleted,
 			importInProgress:    true,
@@ -101,7 +101,7 @@ func TestReplicateWorkflowPreparingEnded(t *testing.T) {
 			wantCloseStatus:     persistence.WorkflowCloseStatusCompleted,
 		},
 		{
-			name:                "Valid: local history has more events than the task",
+			name:                "Valid: case 1-1, local history has more events than the task",
 			state:               persistence.WorkflowStatePreparing,
 			closeStatus:         persistence.WorkflowCloseStatusNone,
 			importInProgress:    true,
@@ -129,7 +129,7 @@ func TestReplicateWorkflowPreparingEnded(t *testing.T) {
 			importInProgress: false,
 		},
 		{
-			name:                "Valid: local history behind resends the missing events",
+			name:                "Valid: case 1-2, local history behind resends the missing events",
 			state:               persistence.WorkflowStatePreparing,
 			closeStatus:         persistence.WorkflowCloseStatusNone,
 			importInProgress:    true,
@@ -145,7 +145,7 @@ func TestReplicateWorkflowPreparingEnded(t *testing.T) {
 			},
 		},
 		{
-			name:                "Valid: diverged task branch with a higher version resends the incoming events",
+			name:                "Valid: case 2-2, diverged task branch with a higher version resends the incoming events",
 			state:               persistence.WorkflowStatePreparing,
 			closeStatus:         persistence.WorkflowCloseStatusNone,
 			importInProgress:    true,
@@ -161,7 +161,7 @@ func TestReplicateWorkflowPreparingEnded(t *testing.T) {
 			},
 		},
 		{
-			name:                "Valid: diverged task branch with a lower version is ignored",
+			name:                "Valid: case 2-1, diverged task branch with a lower version is ignored",
 			state:               persistence.WorkflowStatePreparing,
 			closeStatus:         persistence.WorkflowCloseStatusNone,
 			importInProgress:    true,

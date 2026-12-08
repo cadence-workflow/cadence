@@ -302,8 +302,8 @@ func (e *taskExecutorImpl) handleWorkflowPreparingEndedTask(
 	case resendErr == nil:
 		break
 	case errors.Is(resendErr, ndc.ErrSkipTask):
-		e.logger.Error(
-			"skip replication workflow preparing ended task",
+		e.logger.Warn(
+			"dropped the workflow preparing ended task, the workflow does not exist",
 			tag.WorkflowDomainID(retryErr.GetDomainID()),
 			tag.WorkflowID(retryErr.GetWorkflowID()),
 			tag.WorkflowRunID(retryErr.GetRunID()),
@@ -311,7 +311,7 @@ func (e *taskExecutorImpl) handleWorkflowPreparingEndedTask(
 		return nil
 	default:
 		e.logger.Error(
-			"error resend history for workflow preparing ended",
+			"failed to resend the history for the workflow preparing ended task",
 			tag.WorkflowDomainID(retryErr.GetDomainID()),
 			tag.WorkflowID(retryErr.GetWorkflowID()),
 			tag.WorkflowRunID(retryErr.GetRunID()),
