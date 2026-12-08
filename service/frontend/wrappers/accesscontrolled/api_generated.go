@@ -418,6 +418,28 @@ func (a *apiHandler) ListDomains(ctx context.Context, lp1 *types.ListDomainsRequ
 }
 
 func (a *apiHandler) ListFailoverHistory(ctx context.Context, lp1 *types.ListFailoverHistoryRequest) (lp2 *types.ListFailoverHistoryResponse, err error) {
+	domainID := lp1.GetFilters().GetDomainID()
+	if domainID == "" {
+		return nil, &types.BadRequestError{Message: "DomainID is required in filters"}
+	}
+	domainName, err := a.GetDomainCache().GetDomainName(domainID)
+	if err != nil {
+		return nil, err
+	}
+	scope := a.getMetricsScopeWithDomain(metrics.FrontendListFailoverHistoryScope, domainName)
+	attr := &authorization.Attributes{
+		APIName:     "ListFailoverHistory",
+		Permission:  authorization.PermissionRead,
+		RequestBody: authorization.NewFilteredRequestBody(lp1),
+		DomainName:  domainName,
+	}
+	isAuthorized, err := a.isAuthorized(ctx, attr, scope)
+	if err != nil {
+		return nil, err
+	}
+	if !isAuthorized {
+		return nil, errUnauthorized
+	}
 	return a.handler.ListFailoverHistory(ctx, lp1)
 }
 

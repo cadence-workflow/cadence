@@ -138,3 +138,54 @@ func TestTaskTokenAPIsNilRequest(t *testing.T) {
 	assert.ErrorIs(t, h.RespondDecisionTaskFailed(ctx, nil), validate.ErrRequestNotSet)
 	assert.ErrorIs(t, h.RespondQueryTaskCompleted(ctx, nil), validate.ErrRequestNotSet)
 }
+
+func TestListFailoverHistoryAuthorizesByFilterDomainID(t *testing.T) {
+	req := &types.ListFailoverHistoryRequest{Filters: &types.ListFailoverHistoryRequestFilters{DomainID: "domain-id"}}
+
+	for _, allow := range []bool{true, false} {
+		ctrl := gomock.NewController(t)
+		domainCache := cache.NewMockDomainCache(ctrl)
+		domainCache.EXPECT().GetDomainName("domain-id").Return("my-domain", nil)
+		res := resource.NewMockResource(ctrl)
+		res.EXPECT().GetDomainCache().Return(domainCache).AnyTimes()
+		res.EXPECT().GetMetricsClient().Return(metrics.NewNoopMetricsClient()).AnyTimes()
+
+		decision := authorization.DecisionDeny
+		if allow {
+			decision = authorization.DecisionAllow
+		}
+		authorizer := authorization.NewMockAuthorizer(ctrl)
+		authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, attr *authorization.Attributes) (authorization.Result, error) {
+				assert.Equal(t, "ListFailoverHistory", attr.APIName)
+				assert.Equal(t, "my-domain", attr.DomainName)
+				assert.Equal(t, authorization.PermissionRead, attr.Permission)
+				return authorization.Result{Decision: decision}, nil
+			})
+		inner := api.NewMockHandler(ctrl)
+		if allow {
+			inner.EXPECT().ListFailoverHistory(gomock.Any(), req).Return(&types.ListFailoverHistoryResponse{}, nil)
+		}
+
+		h := NewAPIHandler(inner, res, authorizer, config.Authorization{})
+		_, err := h.ListFailoverHistory(context.Background(), req)
+		if allow {
+			assert.NoError(t, err)
+		} else {
+			assert.ErrorIs(t, err, errUnauthorized)
+		}
+	}
+}
+
+func TestListFailoverHistoryMissingDomainID(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	res := resource.NewMockResource(ctrl)
+	res.EXPECT().GetMetricsClient().Return(metrics.NewNoopMetricsClient()).AnyTimes()
+	h := NewAPIHandler(api.NewMockHandler(ctrl), res, authorization.NewMockAuthorizer(ctrl), config.Authorization{})
+
+	for _, req := range []*types.ListFailoverHistoryRequest{nil, {}, {Filters: &types.ListFailoverHistoryRequestFilters{}}} {
+		_, err := h.ListFailoverHistory(context.Background(), req)
+		var badReq *types.BadRequestError
+		assert.ErrorAs(t, err, &badReq)
+	}
+}
