@@ -225,7 +225,7 @@ to a non-empty value, such as `SHARD_MANAGER=1`, and is skipped when it is unset
 It needs these local ports free: 2379 and 2380 for etcd, 7942 and 7943 for Shard Manager, and 7833-7835 and 7933-7940 for the
 Cadence services in `config/development.yaml`.
 
-The quickest way to run it is the script CI runs. From the root of the Cadence checkout, it builds Shard Manager at the version
+The quickest way to run it is `scripts/github_actions/shard_manager_startup_test.sh`. From the root of the Cadence checkout, it builds Shard Manager at the version
 pinned in `go.mod`, starts it with etcd, runs the test and stops both. It needs Go and curl:
 ```bash
 ./scripts/github_actions/shard_manager_startup_test.sh
