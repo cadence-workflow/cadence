@@ -910,6 +910,10 @@ func (s *HistoryV2PersistenceSuite) deleteHistoryBranch(ctx context.Context, bra
 			br := brsToDelete[i]
 			maxReferredEndNodeID, ok := validBRsMaxEndNode[br.BranchID]
 			if ok {
+				if maxReferredEndNodeID == persistenceutils.HistoryBranchFullyInUseNodeID {
+					// A live branch still owns these nodes; do not trim them.
+					break
+				}
 				minNodeID = maxReferredEndNodeID
 				break
 			} else {
