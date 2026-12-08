@@ -368,6 +368,7 @@ func (h *nosqlHistoryStore) DeleteHistoryBranch(
 	treeID := branch.TreeID
 	brsToDelete := branch.Ancestors
 	beginNodeID := persistenceutils.GetBeginNodeID(branch)
+	// delete this branch and all its inherited branches
 	brsToDelete = append(brsToDelete, &types.HistoryBranchRange{
 		BranchID:    branch.BranchID,
 		BeginNodeID: beginNodeID,
@@ -394,7 +395,7 @@ func (h *nosqlHistoryStore) DeleteHistoryBranch(
 	// so we start with an empty filter
 	var nodeFilters []*nosqlplugin.HistoryNodeFilter
 
-	// ... and then look at all the active / good history branches and see
+	// ... and then look at all the active / existing history branches and see
 	// what they're referencing. The idea being, to trim any nodes that
 	// might not in use by going and finding the topmost nodes that are currently
 	// referenced, and trimming those.

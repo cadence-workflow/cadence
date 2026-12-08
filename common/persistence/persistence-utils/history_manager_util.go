@@ -160,27 +160,18 @@ func PaginateHistory(
 
 // HistoryBranchFullyInUseNodeID marks a live history branch as fully referenced so
 // DeleteHistoryBranch must not trim any of that branch's own nodes.
-const HistoryBranchFullyInUseNodeID = int64(math.MaxInt64)
-
-// GetBranchesMaxReferredNodeIDs returns the max end node ID referenced via ancestor
-// ranges across all branches. Prefer GetBranchesUsedNodeIDs for DeleteHistoryBranch.
-func GetBranchesMaxReferredNodeIDs(branches []*types.HistoryBranch) map[string]int64 {
-	validBRsMaxEndNode := map[string]int64{}
-	for _, b := range branches {
-		for _, br := range b.Ancestors {
-			curr, ok := validBRsMaxEndNode[br.BranchID]
-			if !ok || curr < br.EndNodeID {
-				validBRsMaxEndNode[br.BranchID] = br.EndNodeID
-			}
-		}
-	}
-	return validBRsMaxEndNode
-}
+const HistoryBranchFullyInUseNodeID int64 = math.MaxInt64
 
 // GetBranchesUsedNodeIDs returns node IDs still in use by live branches other than
 // excludeBranchID. Each other live branch is marked HistoryBranchFullyInUseNodeID so
 // deleting a forked/reset branch cannot trim nodes still owned by a live ancestor.
-// Ancestor ranges from those other branches contribute their max EndNodeID.
+// Ancestor ranges from those other branches contribute their max EndNodeID for
+// branches that are not themselves still live (including the branch being deleted).
+// Algorithm:
+// 1. Mark each live branch except excludeBranchID as HistoryBranchFullyInUseNodeID.
+// 2. Loop over ancestor references from non-excluded branches.
+// 3. Live branches stay at HistoryBranchFullyInUseNodeID;
+// 4. Other referenced branch IDs get the largest EndNodeID.
 func GetBranchesUsedNodeIDs(branches []*types.HistoryBranch, excludeBranchID string) map[string]int64 {
 	used := map[string]int64{}
 	for _, b := range branches {
@@ -188,14 +179,21 @@ func GetBranchesUsedNodeIDs(branches []*types.HistoryBranch, excludeBranchID str
 			continue
 		}
 		used[b.BranchID] = HistoryBranchFullyInUseNodeID
-		for _, br := range b.Ancestors {
-			curr, ok := used[br.BranchID]
-			if ok && curr == HistoryBranchFullyInUseNodeID {
+	}
+
+	for _, b := range branches {
+		if b.BranchID == excludeBranchID {
+			continue
+		}
+		for _, an := range b.Ancestors {
+			if _, ok := used[an.BranchID]; !ok {
+				used[an.BranchID] = an.EndNodeID
 				continue
 			}
-			if !ok || curr < br.EndNodeID {
-				used[br.BranchID] = br.EndNodeID
+			if used[an.BranchID] == HistoryBranchFullyInUseNodeID {
+				continue
 			}
+			used[an.BranchID] = max(used[an.BranchID], an.EndNodeID)
 		}
 	}
 	return used

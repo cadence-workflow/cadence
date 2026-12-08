@@ -43,23 +43,3 @@ func TestGetBranchesUsedNodeIDs(t *testing.T) {
 		assert.False(t, hasB)
 	})
 }
-
-func TestGetBranchesMaxReferredNodeIDs(t *testing.T) {
-	branches := []*types.HistoryBranch{
-		{BranchID: "A"},
-		{
-			BranchID: "B",
-			Ancestors: []*types.HistoryBranchRange{
-				{BranchID: "A", EndNodeID: 4},
-			},
-		},
-		{
-			BranchID: "C",
-			Ancestors: []*types.HistoryBranchRange{
-				{BranchID: "A", EndNodeID: 6},
-			},
-		},
-	}
-	got := GetBranchesMaxReferredNodeIDs(branches)
-	require.Equal(t, map[string]int64{"A": 6}, got)
-}

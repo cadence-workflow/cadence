@@ -3748,6 +3748,8 @@ func (v *History) GetEvents() (o []*HistoryEvent) {
 type HistoryBranch struct {
 	TreeID    string
 	BranchID  string
+	// Linear inheritance tree from oldest to newest
+	// This branch's beginning node ID starts from immediate parent's EndNodeID
 	Ancestors []*HistoryBranchRange
 }
 
