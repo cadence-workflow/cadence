@@ -456,7 +456,7 @@ func TestStore_RangeIDFence(t *testing.T) {
 		wantIDs []int64
 	}{
 		{
-			name: "enqueue under a higher range id after a lower one succeeds",
+			name: "when an enqueue has a higher range id than the queue then it is written",
 			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
 				return []error{
 					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(1, "a", 10, 5)),
@@ -467,7 +467,7 @@ func TestStore_RangeIDFence(t *testing.T) {
 			wantIDs: []int64{10, 11},
 		},
 		{
-			name: "enqueue under a lower range id after a higher one is rejected",
+			name: "when an enqueue has a lower range id than the queue then it is rejected and nothing is written",
 			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
 				return []error{
 					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(1, "a", 10, 6)),
@@ -478,7 +478,7 @@ func TestStore_RangeIDFence(t *testing.T) {
 			wantIDs: []int64{10},
 		},
 		{
-			name: "claim fences older enqueues and admits the claimed range id",
+			name: "when a queue is claimed then a lower range id enqueue is rejected and an equal one is written",
 			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
 				return []error{
 					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 7)),
@@ -490,21 +490,41 @@ func TestStore_RangeIDFence(t *testing.T) {
 			wantIDs: []int64{11},
 		},
 		{
-			name: "claim with a lower range id is rejected and an equal one succeeds",
+			name: "when a claim has a lower range id than the queue then it is rejected",
 			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
 				return []error{
 					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 7)),
 					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 6)),
+				}
+			},
+			wantErr: []fenceResult{ok, lost},
+			wantIDs: []int64{},
+		},
+		{
+			name: "when a claim has the same range id as the queue then it succeeds",
+			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
+				return []error{
+					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 7)),
+					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 7)),
+				}
+			},
+			wantErr: []fenceResult{ok, ok},
+			wantIDs: []int64{},
+		},
+		{
+			name: "when a claim has a higher range id than the queue then it succeeds and the previous range id is rejected",
+			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
+				return []error{
 					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 7)),
 					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 8)),
 					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 7)),
 				}
 			},
-			wantErr: []fenceResult{ok, lost, ok, ok, lost},
+			wantErr: []fenceResult{ok, ok, lost},
 			wantIDs: []int64{},
 		},
 		{
-			name: "a claim writes no message",
+			name: "when a queue is claimed then no message is written",
 			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
 				return []error{m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 7))}
 			},
@@ -512,7 +532,7 @@ func TestStore_RangeIDFence(t *testing.T) {
 			wantIDs: []int64{},
 		},
 		{
-			name: "queues are independent per shard and source cluster",
+			name: "when one queue is claimed then other shards and source clusters are not fenced",
 			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
 				return []error{
 					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 9)),
@@ -525,7 +545,7 @@ func TestStore_RangeIDFence(t *testing.T) {
 			wantIDs: []int64{},
 		},
 		{
-			name: "duplicate id under a valid range id is a condition failure",
+			name: "when a message id is enqueued twice under the same range id then the second is a condition failure",
 			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
 				return []error{
 					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(1, "a", 10, 5)),
@@ -536,7 +556,7 @@ func TestStore_RangeIDFence(t *testing.T) {
 			wantIDs: []int64{10},
 		},
 		{
-			name: "duplicate id under a stale range id is a fence rejection",
+			name: "when a message id is enqueued again under a lower range id then the fence rejection wins",
 			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
 				return []error{
 					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(1, "a", 10, 6)),

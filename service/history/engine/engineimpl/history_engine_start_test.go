@@ -25,9 +25,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 
+	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/service/history/engine/testdata"
 )
 
@@ -49,4 +51,19 @@ func TestHistoryEngineStartStop_AsyncWorkflowQueueConsumerEnabled(t *testing.T) 
 	defer h.eft.Engine.Stop()
 	require.Eventually(t, func() bool { return h.reads.Load() > 0 }, 10*time.Second, 10*time.Millisecond,
 		"enabled consumer must be polling the manager")
+}
+
+func TestNewEngineSkipsDisabledQueue(t *testing.T) {
+	t.Cleanup(func() { goleak.VerifyNone(t) })
+
+	eft := testdata.NewEngineForTest(t, NewEngineWithShardContext)
+
+	queueProcessors := eft.Engine.(*historyEngineImpl).queueProcessors
+	assert.Contains(t, queueProcessors, persistence.HistoryTaskCategoryTransfer)
+	assert.Contains(t, queueProcessors, persistence.HistoryTaskCategoryTimer)
+	assert.NotContains(t, queueProcessors, persistence.HistoryTaskCategoryVisibility)
+
+	// start and stop only the queues that were created
+	eft.Engine.Start()
+	eft.Engine.Stop()
 }

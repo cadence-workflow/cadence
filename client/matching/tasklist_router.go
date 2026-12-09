@@ -4,18 +4,15 @@ package matching
 
 import (
 	"context"
-	"fmt"
-	"net"
-	"strconv"
 	"time"
 
 	"github.com/cadence-workflow/shard-manager/service/sharddistributor/client/spectatorclient"
 
 	"github.com/uber/cadence/common/log"
-	"github.com/uber/cadence/common/log/tag"
 	"github.com/uber/cadence/common/membership"
 	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/service"
+	"github.com/uber/cadence/common/shardmanager"
 )
 
 const (
@@ -32,7 +29,6 @@ type taskListRouter struct {
 	resolver               membership.Resolver
 	taskListDifferentiator *TaskListDifferentiator
 	spectator              spectatorclient.Spectator
-	logger                 log.Logger
 	metricsScope           metrics.Scope
 }
 
@@ -50,7 +46,6 @@ func NewTaskListRouter(
 		resolver:               resolver,
 		taskListDifferentiator: taskListDifferentiator,
 		spectator:              spectator,
-		logger:                 logger,
 		metricsScope:           metricsScope,
 	}
 }
@@ -75,33 +70,7 @@ func (r *taskListRouter) lookUpInShardDistributor(key string) (membership.HostIn
 	if err != nil {
 		return membership.HostInfo{}, err
 	}
-
-	portMap := make(membership.PortMap)
-	for _, portType := range []string{membership.PortTchannel, membership.PortGRPC} {
-		portString, ok := owner.Metadata[portType]
-		if !ok {
-			r.logger.Warn(fmt.Sprintf("Port %s not found in metadata", portType), tag.Value(owner))
-			continue
-		}
-
-		port, err := strconv.ParseUint(portString, 10, 16)
-		if err != nil {
-			r.logger.Warn(fmt.Sprintf("Failed to convert %s port to int", portType), tag.Error(err), tag.Value(owner))
-			continue
-		}
-		// This is safe because the conversion above ensures the port is within the uint16 range
-		portMap[portType] = uint16(port)
-	}
-
-	hostaddress := owner.Metadata["hostIP"]
-	if hostaddress == "" {
-		return membership.HostInfo{}, fmt.Errorf("hostIP not found in metadata")
-	}
-
-	address := net.JoinHostPort(hostaddress, strconv.Itoa(int(portMap[membership.PortTchannel])))
-
-	hostInfo := membership.NewDetailedHostInfo(address, owner.ExecutorID, portMap)
-	return hostInfo, nil
+	return shardmanager.HostInfoFromOwner(owner)
 }
 
 func (r *taskListRouter) emitRoutingPathMetric(path string) {

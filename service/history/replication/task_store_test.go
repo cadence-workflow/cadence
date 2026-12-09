@@ -144,6 +144,42 @@ func TestTaskStore(t *testing.T) {
 	})
 }
 
+func TestTaskStoreGetDomain(t *testing.T) {
+	tests := map[string]struct {
+		task       *types.ReplicationTask
+		wantDomain *cache.DomainCacheEntry
+	}{
+		"history task": {
+			task:       &types.ReplicationTask{HistoryTaskV2Attributes: &types.HistoryTaskV2Attributes{DomainID: testDomainID}},
+			wantDomain: testDomain,
+		},
+		"sync activity task": {
+			task:       &types.ReplicationTask{SyncActivityTaskAttributes: &types.SyncActivityTaskAttributes{DomainID: testDomainID}},
+			wantDomain: testDomain,
+		},
+		"failover marker task": {
+			task:       &types.ReplicationTask{FailoverMarkerAttributes: &types.FailoverMarkerAttributes{DomainID: testDomainID}},
+			wantDomain: testDomain,
+		},
+		"workflow preparing ended task": {
+			task:       &types.ReplicationTask{WorkflowPreparingEndedTaskAttributes: &types.WorkflowPreparingEndedTaskAttributes{DomainID: testDomainID}},
+			wantDomain: testDomain,
+		},
+		"task without domain info": {
+			task: &types.ReplicationTask{SourceTaskID: 123},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ts := createTestTaskStore(t, fakeDomainCache{testDomainID: testDomain}, nil)
+			domain, err := ts.getDomain(tc.task)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.wantDomain, domain)
+		})
+	}
+}
+
 func TestTaskStoreWithBudgetManager(t *testing.T) {
 	ctx := context.Background()
 

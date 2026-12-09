@@ -1403,6 +1403,19 @@ func (t *InternalReplicationTaskInfo) ToTask() (Task, error) {
 			},
 			DomainID: t.DomainID,
 		}, nil
+	case ReplicationTaskTypeWorkflowPreparingEnded:
+		return &WorkflowPreparingEndedTask{
+			WorkflowIdentifier: WorkflowIdentifier{
+				DomainID:   t.DomainID,
+				WorkflowID: t.WorkflowID,
+				RunID:      t.RunID,
+			},
+			TaskData: TaskData{
+				Version:             t.Version,
+				TaskID:              t.TaskID,
+				VisibilityTimestamp: t.CreationTime,
+			},
+		}, nil
 	default:
 		return nil, fmt.Errorf("unknown task type: %d", t.TaskType)
 	}

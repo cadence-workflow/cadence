@@ -86,6 +86,7 @@ type (
 		replicationTaskFetchers  replication.TaskFetchers
 		queueTaskProcessor       task.Processor
 		asyncWorkflowScheduler   asyncworkflowqueue.Scheduler
+		visibilityTaskProcessor  task.Processor
 		failoverCoordinator      failover.Coordinator
 		workflowIDCache          workflowcache.WFCache
 		ratelimitAggregator      algorithm.RequestWeighted
@@ -178,6 +179,7 @@ func (h *handlerImpl) Start() {
 	taskProcessor, err = task.NewProcessor(
 		taskPriorityAssigner,
 		h.config,
+		h.config.TaskSchedulerWorkerCount,
 		h.GetLogger(),
 		h.GetMetricsClient(),
 		h.GetTimeSource(),
@@ -203,6 +205,12 @@ func (h *handlerImpl) Start() {
 	)
 	h.asyncWorkflowScheduler.Start()
 
+	h.visibilityTaskProcessor, err = newVisibilityTaskProcessor(h.Resource, h.config, taskRateLimiter)
+	if err != nil {
+		h.GetLogger().Fatal("Creating visibility task processor failed", tag.Error(err))
+	}
+	h.visibilityTaskProcessor.Start()
+
 	h.queueFactories = []queue.Factory{
 		queuev2.NewTransferQueueFactory(
 			h.queueTaskProcessor,
@@ -211,6 +219,10 @@ func (h *handlerImpl) Start() {
 		),
 		queuev2.NewTimerQueueFactory(
 			h.queueTaskProcessor,
+			h.GetArchiverClient(),
+		),
+		queuev2.NewVisibilityQueueFactory(
+			h.visibilityTaskProcessor,
 			h.GetArchiverClient(),
 		),
 	}
@@ -237,6 +249,35 @@ func (h *handlerImpl) Start() {
 	h.startWG.Done()
 }
 
+// newVisibilityTaskProcessor creates the task processor of the visibility queue.
+// The visibility queue has its own task processor, so a visibility backlog doesn't take workers from transfer and timer tasks.
+// It also has its own priority assigner, so visibility tasks don't use up the per-domain priority budget of the shared processor.
+// It shares the rate limiter of the shared processor, so visibility tasks still count against the domain's task scheduling budget,
+// as they did when they were transfer tasks.
+func newVisibilityTaskProcessor(res resource.Resource, config *config.Config, rateLimiter task.RateLimiter) (task.Processor, error) {
+	logger := res.GetLogger().WithTags(tag.ComponentVisibilityQueue)
+	processor, err := task.NewProcessor(
+		task.NewPriorityAssigner(
+			res.GetClusterMetadata().GetCurrentClusterName(),
+			res.GetDomainCache(),
+			res.GetActiveClusterManager(),
+			logger,
+			res.GetMetricsClient(),
+			config,
+		),
+		config,
+		config.VisibilityTaskSchedulerWorkerCount,
+		logger,
+		res.GetMetricsClient(),
+		res.GetTimeSource(),
+		res.GetDomainCache(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	return task.NewRateLimitedProcessor(processor, rateLimiter), nil
+}
+
 // Stop stops the handler
 func (h *handlerImpl) Stop() {
 	h.prepareToShutDown()
@@ -248,6 +289,7 @@ func (h *handlerImpl) Stop() {
 	// all shard consumers are stopped by the controller; now drain the host-level scheduler
 	h.asyncWorkflowScheduler.Stop()
 	h.queueTaskProcessor.Stop()
+	h.visibilityTaskProcessor.Stop()
 	h.historyEventNotifier.Stop()
 	h.failoverCoordinator.Stop()
 }

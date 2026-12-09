@@ -356,6 +356,17 @@ func TestTaskSerializerThriftRW(t *testing.T) {
 			},
 		},
 		{
+			category: persistence.HistoryTaskCategoryReplication,
+			task: &persistence.WorkflowPreparingEndedTask{
+				WorkflowIdentifier: workflowIdentifier,
+				TaskData: persistence.TaskData{
+					Version:             24,
+					TaskID:              24,
+					VisibilityTimestamp: time.Unix(24, 24),
+				},
+			},
+		},
+		{
 			category: persistence.HistoryTaskCategoryVisibility,
 			task: &persistence.RecordWorkflowStartedTask{
 				WorkflowIdentifier: workflowIdentifier,
