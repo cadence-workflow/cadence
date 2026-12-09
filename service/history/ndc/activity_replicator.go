@@ -315,7 +315,7 @@ func (r *activityReplicatorImpl) shouldApplySyncActivity(
 			}
 		}
 	} else {
-		return false, &types.InternalServiceError{Message: "The workflow version histories is corrupted."}
+		return false, ErrCorruptedVersionHistories
 	}
 
 	return true, nil

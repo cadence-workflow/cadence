@@ -99,6 +99,9 @@ func (e *taskExecutorImpl) execute(
 	case types.ReplicationTaskTypeFailoverMarker:
 		scope = metrics.FailoverMarkerScope
 		err = e.handleFailoverReplicationTask(replicationTask)
+	case types.ReplicationTaskTypeWorkflowPreparingEnded:
+		scope = metrics.WorkflowPreparingEndedTaskScope
+		err = e.handleWorkflowPreparingEndedTask(replicationTask, forceApply)
 	default:
 		e.logger.Error("Unknown task type.")
 		scope = metrics.ReplicatorScope
@@ -218,6 +221,107 @@ func (e *taskExecutorImpl) handleActivityTask(
 	}
 	// should try again after backfill the history
 	return syncActivityAction()
+}
+
+func (e *taskExecutorImpl) handleWorkflowPreparingEndedTask(
+	task *types.ReplicationTask,
+	forceApply bool,
+) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			attr := task.WorkflowPreparingEndedTaskAttributes
+			e.logger.Error(
+				"handleWorkflowPreparingEndedTask encountered panic.",
+				tag.WorkflowDomainID(attr.GetDomainID()),
+				tag.WorkflowID(attr.GetWorkflowID()),
+				tag.WorkflowRunID(attr.GetRunID()),
+				tag.Value(r),
+			)
+			panic(r)
+		}
+	}()
+
+	attr := task.WorkflowPreparingEndedTaskAttributes
+	doContinue, err := e.filterTask(attr.GetDomainID(), forceApply)
+	if err != nil || !doContinue {
+		return err
+	}
+
+	replicationLatencyStart := time.Now()
+	replicationStopWatch := e.metricsClient.StartTimer(metrics.WorkflowPreparingEndedTaskScope, metrics.CadenceLatency)
+	defer func() {
+		replicationStopWatch.Stop()
+		e.metricsClient.Scope(metrics.WorkflowPreparingEndedTaskScope).ExponentialHistogram(metrics.CadenceLatencyHistogram, time.Since(replicationLatencyStart))
+	}()
+	request := &types.ReplicateWorkflowPreparingEndedRequest{
+		DomainID:       attr.DomainID,
+		WorkflowID:     attr.WorkflowID,
+		RunID:          attr.RunID,
+		VersionHistory: attr.GetVersionHistory(),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), replicationTimeout)
+	defer cancel()
+
+	var preparingEndedAction func() error
+	// Check if the number of shards between clusters are equal. If not, redirect the request.
+	if e.shard.GetShardID() != common.WorkflowIDToHistoryShard(attr.WorkflowID, e.shard.GetConfig().NumberOfShards) {
+		preparingEndedAction = func() error {
+			return e.shard.GetService().GetClientBean().GetHistoryClient().ReplicateWorkflowPreparingEnded(ctx, request)
+		}
+	} else {
+		preparingEndedAction = func() error {
+			return e.historyEngine.ReplicateWorkflowPreparingEnded(ctx, request)
+		}
+	}
+
+	err = preparingEndedAction()
+	retryErr, ok := toRetryTaskV2Error(err)
+	if !ok {
+		return err
+	}
+	// Handle resend error
+	e.metricsClient.IncCounter(metrics.HistoryRereplicationByWorkflowPreparingEndedReplicationScope, metrics.CadenceClientRequests)
+	resendLatencyStart := time.Now()
+	stopwatch := e.metricsClient.StartTimer(metrics.HistoryRereplicationByWorkflowPreparingEndedReplicationScope, metrics.CadenceClientLatency)
+	defer func() {
+		stopwatch.Stop()
+		e.metricsClient.Scope(metrics.HistoryRereplicationByWorkflowPreparingEndedReplicationScope).ExponentialHistogram(metrics.CadenceClientLatencyHistogram, time.Since(resendLatencyStart))
+	}()
+
+	resendErr := e.historyResender.SendSingleWorkflowHistory(
+		e.sourceCluster,
+		retryErr.GetDomainID(),
+		retryErr.GetWorkflowID(),
+		retryErr.GetRunID(),
+		retryErr.StartEventID,
+		retryErr.StartEventVersion,
+		retryErr.EndEventID,
+		retryErr.EndEventVersion,
+	)
+	switch {
+	case resendErr == nil:
+		break
+	case errors.Is(resendErr, ndc.ErrSkipTask):
+		e.logger.Warn(
+			"dropped the workflow preparing ended task, the workflow does not exist",
+			tag.WorkflowDomainID(retryErr.GetDomainID()),
+			tag.WorkflowID(retryErr.GetWorkflowID()),
+			tag.WorkflowRunID(retryErr.GetRunID()),
+		)
+		return nil
+	default:
+		e.logger.Error(
+			"failed to resend the history for the workflow preparing ended task",
+			tag.WorkflowDomainID(retryErr.GetDomainID()),
+			tag.WorkflowID(retryErr.GetWorkflowID()),
+			tag.WorkflowRunID(retryErr.GetRunID()),
+			tag.Error(resendErr),
+		)
+		// should return the replication error, not the resending error
+		return err
+	}
+	// should try again after backfill the history
+	return preparingEndedAction()
 }
 
 func (e *taskExecutorImpl) handleHistoryReplicationTaskV2(
