@@ -260,6 +260,9 @@ func (m *TaskStore) getDomain(task *types.ReplicationTask) (*cache.DomainCacheEn
 	if domainID := task.GetFailoverMarkerAttributes().GetDomainID(); domainID != "" {
 		return m.domains.GetDomainByID(domainID)
 	}
+	if domainID := task.GetWorkflowPreparingEndedTaskAttributes().GetDomainID(); domainID != "" {
+		return m.domains.GetDomainByID(domainID)
+	}
 
 	return nil, nil
 }
