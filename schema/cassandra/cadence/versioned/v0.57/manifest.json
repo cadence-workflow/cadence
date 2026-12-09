@@ -1,0 +1,8 @@
+{
+  "CurrVersion": "0.57",
+  "MinCompatibleVersion": "0.57",
+  "Description": "Adding skip_visibility to transfer task",
+  "SchemaUpdateCqlFiles": [
+    "transfer_task.cql"
+  ]
+}

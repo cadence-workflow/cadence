@@ -142,6 +142,7 @@ CREATE TYPE transfer_task (
   original_task_list         text,         -- the original task list of the task if the task is a sticky decision task
   original_task_list_kind    int,          -- enum TaskListKind {Normal, Sticky, Ephemeral},
   semaphore_name             text,
+  skip_visibility            boolean,      -- whether a close execution task skips recording the workflow close, because the visibility queue records it
 );
 
 CREATE TYPE replication_task (
