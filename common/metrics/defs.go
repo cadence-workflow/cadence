@@ -1593,6 +1593,8 @@ const (
 	VisibilityTaskUpsertWorkflowSearchAttributesScope
 	// VisibilityTaskRecordWorkflowClosedScope is the scope used for record workflow closed task processing by visibility queue processor
 	VisibilityTaskRecordWorkflowClosedScope
+	// VisibilityTaskDeleteWorkflowVisibilityScope is the scope used for delete workflow visibility task processing by visibility queue processor
+	VisibilityTaskDeleteWorkflowVisibilityScope
 	NumHistoryScopes
 )
 
@@ -2405,6 +2407,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		VisibilityTaskRecordWorkflowStartedScope:                        {operation: "VisibilityTaskRecordWorkflowStarted"},
 		VisibilityTaskUpsertWorkflowSearchAttributesScope:               {operation: "VisibilityTaskUpsertWorkflowSearchAttributes"},
 		VisibilityTaskRecordWorkflowClosedScope:                         {operation: "VisibilityTaskRecordWorkflowClosed"},
+		VisibilityTaskDeleteWorkflowVisibilityScope:                     {operation: "VisibilityTaskDeleteWorkflowVisibility"},
 	},
 	// Matching Scope Names
 	Matching: {

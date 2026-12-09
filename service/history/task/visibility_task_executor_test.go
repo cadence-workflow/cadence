@@ -125,6 +125,7 @@ func TestVisibilityTaskExecutor_Execute(t *testing.T) {
 	version := constants.TestGlobalDomainEntry.GetFailoverVersion()
 	taskData := persistence.TaskData{Version: version, TaskID: 59}
 	errTest := errors.New("test error")
+	unknownDomainID := "1f4a7c1e-0b1d-4c5e-9b9e-3b2a6c7d8e9f"
 
 	tests := map[string]struct {
 		// setup returns the task to execute after setting expectations on env
@@ -372,6 +373,45 @@ func TestVisibilityTaskExecutor_Execute(t *testing.T) {
 			},
 			wantErr: errTest,
 		},
+		"delete workflow visibility deletes the record without loading the workflow": {
+			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
+				env.visibilityMgr.EXPECT().DeleteWorkflowExecution(gomock.Any(), &persistence.VisibilityDeleteWorkflowExecutionRequest{
+					DomainID:   constants.TestDomainID,
+					Domain:     constants.TestDomainName,
+					WorkflowID: constants.TestWorkflowID,
+					RunID:      constants.TestRunID,
+					TaskID:     taskData.TaskID,
+				}).Return(nil).Times(1)
+				return &persistence.DeleteWorkflowVisibilityTask{
+					WorkflowIdentifier: testWorkflowIdentifier,
+					TaskData:           taskData,
+				}
+			},
+		},
+		"delete workflow visibility returns the visibility delete error": {
+			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
+				env.visibilityMgr.EXPECT().DeleteWorkflowExecution(gomock.Any(), gomock.Any()).Return(errTest).Times(1)
+				return &persistence.DeleteWorkflowVisibilityTask{
+					WorkflowIdentifier: testWorkflowIdentifier,
+					TaskData:           taskData,
+				}
+			},
+			wantErr: errTest,
+		},
+		"delete workflow visibility returns the domain cache error": {
+			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
+				env.shard.Resource.DomainCache.EXPECT().GetDomainName(unknownDomainID).Return("", errTest).AnyTimes()
+				return &persistence.DeleteWorkflowVisibilityTask{
+					WorkflowIdentifier: persistence.WorkflowIdentifier{
+						DomainID:   unknownDomainID,
+						WorkflowID: constants.TestWorkflowID,
+						RunID:      constants.TestRunID,
+					},
+					TaskData: taskData,
+				}
+			},
+			wantErr: errTest,
+		},
 		"deleted workflow is skipped": {
 			setup: func(t *testing.T, env *visibilityTaskExecutorTestEnv) persistence.Task {
 				env.expectLoad(nil, &types.EntityNotExistsError{})
@@ -431,6 +471,10 @@ func TestGetVisibilityTaskMetricsScope(t *testing.T) {
 		"record workflow closed": {
 			taskType: persistence.TransferTaskTypeRecordWorkflowClosed,
 			want:     metrics.VisibilityTaskRecordWorkflowClosedScope,
+		},
+		"delete workflow visibility": {
+			taskType: persistence.TransferTaskTypeDeleteWorkflowVisibility,
+			want:     metrics.VisibilityTaskDeleteWorkflowVisibilityScope,
 		},
 		"unknown task type": {
 			taskType: persistence.TransferTaskTypeActivityTask,
