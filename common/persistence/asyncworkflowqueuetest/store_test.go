@@ -426,3 +426,169 @@ func TestStoreNameAndClose(t *testing.T) {
 	assert.NotEmpty(t, s.GetName())
 	assert.NotPanics(t, s.Close)
 }
+
+func enqueueAt(shardID int, source string, id, rangeID int64) *persistence.EnqueueAsyncWorkflowMessageRequest {
+	r := enqueueReq(shardID, source, id)
+	r.RangeID = rangeID
+	return r
+}
+
+func claim(shardID int, source string, rangeID int64) *persistence.ClaimAsyncWorkflowQueueRequest {
+	return &persistence.ClaimAsyncWorkflowQueueRequest{ShardID: shardID, SourceCluster: source, RangeID: rangeID}
+}
+
+type fenceResult int
+
+const (
+	ok fenceResult = iota
+	lost
+	dup
+)
+
+func TestStore_RangeIDFence(t *testing.T) {
+	ctx := context.Background()
+
+	tests := []struct {
+		name string
+		// run returns the errors of the steps that are expected to be checked, in order.
+		run     func(m persistence.AsyncWorkflowQueueManager, s *asyncworkflowqueuetest.Store) []error
+		wantErr []fenceResult
+		wantIDs []int64
+	}{
+		{
+			name: "when an enqueue has a higher range id than the queue then it is written",
+			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
+				return []error{
+					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(1, "a", 10, 5)),
+					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(1, "a", 11, 6)),
+				}
+			},
+			wantErr: []fenceResult{ok, ok},
+			wantIDs: []int64{10, 11},
+		},
+		{
+			name: "when an enqueue has a lower range id than the queue then it is rejected and nothing is written",
+			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
+				return []error{
+					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(1, "a", 10, 6)),
+					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(1, "a", 11, 5)),
+				}
+			},
+			wantErr: []fenceResult{ok, lost},
+			wantIDs: []int64{10},
+		},
+		{
+			name: "when a queue is claimed then a lower range id enqueue is rejected and an equal one is written",
+			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
+				return []error{
+					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 7)),
+					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(1, "a", 10, 6)),
+					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(1, "a", 11, 7)),
+				}
+			},
+			wantErr: []fenceResult{ok, lost, ok},
+			wantIDs: []int64{11},
+		},
+		{
+			name: "when a claim has a lower range id than the queue then it is rejected",
+			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
+				return []error{
+					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 7)),
+					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 6)),
+				}
+			},
+			wantErr: []fenceResult{ok, lost},
+			wantIDs: []int64{},
+		},
+		{
+			name: "when a claim has the same range id as the queue then it succeeds",
+			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
+				return []error{
+					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 7)),
+					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 7)),
+				}
+			},
+			wantErr: []fenceResult{ok, ok},
+			wantIDs: []int64{},
+		},
+		{
+			name: "when a claim has a higher range id than the queue then it succeeds and the previous range id is rejected",
+			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
+				return []error{
+					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 7)),
+					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 8)),
+					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 7)),
+				}
+			},
+			wantErr: []fenceResult{ok, ok, lost},
+			wantIDs: []int64{},
+		},
+		{
+			name: "when a queue is claimed then no message is written",
+			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
+				return []error{m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 7))}
+			},
+			wantErr: []fenceResult{ok},
+			wantIDs: []int64{},
+		},
+		{
+			name: "when one queue is claimed then other shards and source clusters are not fenced",
+			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
+				return []error{
+					m.ClaimAsyncWorkflowQueue(ctx, claim(1, "a", 9)),
+					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(2, "a", 10, 1)),
+					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(1, "b", 11, 1)),
+					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(1, "a", 12, 1)),
+				}
+			},
+			wantErr: []fenceResult{ok, ok, ok, lost},
+			wantIDs: []int64{},
+		},
+		{
+			name: "when a message id is enqueued twice under the same range id then the second is a condition failure",
+			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
+				return []error{
+					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(1, "a", 10, 5)),
+					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(1, "a", 10, 5)),
+				}
+			},
+			wantErr: []fenceResult{ok, dup},
+			wantIDs: []int64{10},
+		},
+		{
+			name: "when a message id is enqueued again under a lower range id then the fence rejection wins",
+			run: func(m persistence.AsyncWorkflowQueueManager, _ *asyncworkflowqueuetest.Store) []error {
+				return []error{
+					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(1, "a", 10, 6)),
+					m.EnqueueAsyncWorkflowMessage(ctx, enqueueAt(1, "a", 10, 5)),
+				}
+			},
+			wantErr: []fenceResult{ok, lost},
+			wantIDs: []int64{10},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := asyncworkflowqueuetest.NewStore()
+			m := asyncworkflowqueuetest.NewManager(s)
+
+			errs := tc.run(m, s)
+
+			require.Len(t, errs, len(tc.wantErr))
+			for i, err := range errs {
+				var lostErr *persistence.ShardOwnershipLostError
+				var condErr *persistence.ConditionFailedError
+				switch tc.wantErr[i] {
+				case lost:
+					assert.ErrorAs(t, err, &lostErr, "step %d", i)
+				case dup:
+					assert.ErrorAs(t, err, &condErr, "step %d", i)
+				default:
+					assert.NoError(t, err, "step %d", i)
+				}
+			}
+			assert.Equal(t, tc.wantIDs, messageIDs(s.Rows(1, "a")))
+		})
+	}
+}

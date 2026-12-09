@@ -1028,6 +1028,8 @@ const (
 	PersistenceDeleteHistoryDLQTasksScope
 	// PersistenceEnqueueAsyncWorkflowMessageScope tracks EnqueueAsyncWorkflowMessage calls to the persistence layer
 	PersistenceEnqueueAsyncWorkflowMessageScope
+	// PersistenceClaimAsyncWorkflowQueueScope tracks ClaimAsyncWorkflowQueue calls to the persistence layer
+	PersistenceClaimAsyncWorkflowQueueScope
 	// PersistenceReadAsyncWorkflowMessagesScope tracks ReadAsyncWorkflowMessages calls to the persistence layer
 	PersistenceReadAsyncWorkflowMessagesScope
 	// PersistenceGetAsyncWorkflowAckLevelsScope tracks GetAsyncWorkflowAckLevels calls to the persistence layer
@@ -2118,6 +2120,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		PersistenceUpdateHistoryDLQAckLevelScope:                {operation: "UpdateHistoryDLQAckLevel"},
 		PersistenceDeleteHistoryDLQTasksScope:                   {operation: "DeleteHistoryDLQTasks"},
 		PersistenceEnqueueAsyncWorkflowMessageScope:             {operation: "EnqueueAsyncWorkflowMessage"},
+		PersistenceClaimAsyncWorkflowQueueScope:                 {operation: "ClaimAsyncWorkflowQueue"},
 		PersistenceReadAsyncWorkflowMessagesScope:               {operation: "ReadAsyncWorkflowMessages"},
 		PersistenceGetAsyncWorkflowAckLevelsScope:               {operation: "GetAsyncWorkflowAckLevels"},
 		PersistenceUpdateAsyncWorkflowAckLevelScope:             {operation: "UpdateAsyncWorkflowAckLevel"},

@@ -477,6 +477,7 @@ func prepareMockForTest(t *testing.T, input interface{}, expectedErr error) {
 		mocked.EXPECT().GetAllHistoryTreeBranches(gomock.Any(), gomock.Any()).Return(&persistence.GetAllHistoryTreeBranchesResponse{}, expectedErr).Times(1)
 	case *persistence.MockAsyncWorkflowQueueManager:
 		mocked.EXPECT().EnqueueAsyncWorkflowMessage(gomock.Any(), gomock.Any()).Return(expectedErr).Times(1)
+		mocked.EXPECT().ClaimAsyncWorkflowQueue(gomock.Any(), gomock.Any()).Return(expectedErr).Times(1)
 		mocked.EXPECT().ReadAsyncWorkflowMessages(gomock.Any(), gomock.Any()).Return(&persistence.ReadAsyncWorkflowMessagesResponse{}, expectedErr).Times(1)
 		mocked.EXPECT().GetAsyncWorkflowAckLevels(gomock.Any(), gomock.Any()).Return(&persistence.GetAsyncWorkflowAckLevelsResponse{}, expectedErr).Times(1)
 		mocked.EXPECT().UpdateAsyncWorkflowAckLevel(gomock.Any(), gomock.Any()).Return(expectedErr).Times(1)

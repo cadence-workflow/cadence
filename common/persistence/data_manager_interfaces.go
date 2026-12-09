@@ -2200,14 +2200,15 @@ type (
 
 	// AsyncWorkflowQueueManager manages the per-history-shard FIFO queue of async workflow requests
 	// (StartWorkflowExecutionAsync / SignalWithStartWorkflowExecutionAsync). Message ids are minted by the
-	// caller. Enqueue is fenced on shard ownership: the store must return ShardOwnershipLostError unless the
-	// shard's range id still equals the request's RangeID, and a successful enqueue means the row was durable
-	// while it still did. How a store enforces that is its own detail. Ack-level updates and range deletes
-	// are unconditional.
+	// caller. Each (shard, source cluster) queue keeps the highest range id that has claimed it. An enqueue
+	// claims the queue for its RangeID, and ClaimAsyncWorkflowQueue claims it without writing a message. An
+	// enqueue or claim with a lower range id returns ShardOwnershipLostError and writes nothing. Ack-level
+	// updates and range deletes are not fenced.
 	AsyncWorkflowQueueManager interface {
 		Closeable
 		GetName() string
 		EnqueueAsyncWorkflowMessage(ctx context.Context, request *EnqueueAsyncWorkflowMessageRequest) error
+		ClaimAsyncWorkflowQueue(ctx context.Context, request *ClaimAsyncWorkflowQueueRequest) error
 		ReadAsyncWorkflowMessages(ctx context.Context, request *ReadAsyncWorkflowMessagesRequest) (*ReadAsyncWorkflowMessagesResponse, error)
 		GetAsyncWorkflowAckLevels(ctx context.Context, request *GetAsyncWorkflowAckLevelsRequest) (*GetAsyncWorkflowAckLevelsResponse, error)
 		UpdateAsyncWorkflowAckLevel(ctx context.Context, request *UpdateAsyncWorkflowAckLevelRequest) error
@@ -2326,13 +2327,21 @@ type (
 		ShardID         int
 		SourceCluster   string
 		MessageID       int64 // minted by the caller (shard task id); strictly increasing per (shard, source_cluster) for one owner
-		RangeID         int64 // shard range id held when MessageID was minted; the store rejects the write once the shard's range id differs
+		RangeID         int64 // shard range id held when MessageID was minted; the store rejects the write once a higher range id has claimed the queue
 		DomainName      string
 		WorkflowID      string
 		RequestID       string
 		RequestType     AsyncWorkflowRequestType
 		Payload         []byte
 		PayloadEncoding constants.EncodingType
+	}
+
+	// ClaimAsyncWorkflowQueueRequest raises the range id of the (shard, source_cluster) queue to RangeID
+	// without writing a message. A queue that already holds a higher range id returns ShardOwnershipLostError.
+	ClaimAsyncWorkflowQueueRequest struct {
+		ShardID       int
+		SourceCluster string
+		RangeID       int64
 	}
 
 	// ReadAsyncWorkflowMessagesRequest reads up to PageSize rows with MessageID > ExclusiveMinMessageID, ascending.

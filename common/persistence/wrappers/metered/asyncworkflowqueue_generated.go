@@ -38,6 +38,19 @@ func NewAsyncWorkflowQueueManager(
 	}
 }
 
+func (c *meteredAsyncWorkflowQueueManager) ClaimAsyncWorkflowQueue(ctx context.Context, request *_sourcePersistence.ClaimAsyncWorkflowQueueRequest) (err error) {
+	op := func() error {
+		err = c.wrapped.ClaimAsyncWorkflowQueue(ctx, request)
+		c.emptyMetric("AsyncWorkflowQueueManager.ClaimAsyncWorkflowQueue", request, err, err)
+		return err
+	}
+
+	retryCount := getRetryCountFromContext(ctx)
+
+	err = c.call(metrics.PersistenceClaimAsyncWorkflowQueueScope, op, append(getCustomMetricTags(request), metrics.IsRetryTag(retryCount > 0))...)
+	return
+}
+
 func (c *meteredAsyncWorkflowQueueManager) Close() {
 	c.wrapped.Close()
 	return

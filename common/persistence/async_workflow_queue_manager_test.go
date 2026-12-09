@@ -409,6 +409,63 @@ func TestAsyncWorkflowQueueManager_UpdateAsyncWorkflowAckLevel(t *testing.T) {
 	}
 }
 
+func TestAsyncWorkflowQueueManager_ClaimAsyncWorkflowQueue(t *testing.T) {
+	tests := []asyncWorkflowCase[ClaimAsyncWorkflowQueueRequest]{
+		{name: "when the request is valid then the store is called"},
+		{
+			name:   "when the range id is zero then the store is called",
+			mutate: func(r *ClaimAsyncWorkflowQueueRequest) { r.RangeID = 0 },
+		},
+		{
+			name:   "when the shard id is zero then the store is called",
+			mutate: func(r *ClaimAsyncWorkflowQueueRequest) { r.ShardID = 0 },
+		},
+		{
+			name:     "when the store fails then its error is returned unchanged",
+			storeErr: errAsyncWorkflowStore,
+		},
+		{
+			name:           "when the shard id is negative then the request is rejected as a bad request",
+			mutate:         func(r *ClaimAsyncWorkflowQueueRequest) { r.ShardID = -1 },
+			wantBadRequest: true,
+		},
+		{
+			name:           "when the source cluster is empty then the request is rejected as a bad request",
+			mutate:         func(r *ClaimAsyncWorkflowQueueRequest) { r.SourceCluster = "" },
+			wantBadRequest: true,
+		},
+		{
+			name:           "when the range id is negative then the request is rejected as a bad request",
+			mutate:         func(r *ClaimAsyncWorkflowQueueRequest) { r.RangeID = -1 },
+			wantBadRequest: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			store := NewMockAsyncWorkflowQueueStore(ctrl)
+			mgr := newTestAsyncWorkflowQueueManager(t, store)
+
+			req := &ClaimAsyncWorkflowQueueRequest{ShardID: 3, SourceCluster: "cluster-a", RangeID: 7}
+			if tc.mutate != nil {
+				tc.mutate(req)
+			}
+			if !tc.wantBadRequest {
+				store.EXPECT().ClaimAsyncWorkflowQueue(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ context.Context, got *ClaimAsyncWorkflowQueueRequest) error {
+						assert.Same(t, req, got)
+						return tc.storeErr
+					}).Times(1)
+			}
+
+			err := mgr.ClaimAsyncWorkflowQueue(context.Background(), req)
+
+			assertAsyncWorkflowErr(t, err, tc.wantBadRequest, tc.storeErr)
+		})
+	}
+}
+
 func TestAsyncWorkflowQueueManager_RangeDeleteAsyncWorkflowMessages(t *testing.T) {
 	tests := []asyncWorkflowCase[RangeDeleteAsyncWorkflowMessagesRequest]{
 		{name: "valid request"},
