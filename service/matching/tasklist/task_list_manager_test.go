@@ -505,6 +505,7 @@ func TestCheckIdleTaskList(t *testing.T) {
 		mockClock := clock.NewMockedTimeSource()
 		tlm := createTestTaskListManagerWithConfig(t, testlogger.New(t), ctrl, cfg, mockClock)
 		require.NoError(t, tlm.Start(context.Background()))
+		t.Cleanup(tlm.Stop)
 
 		require.EqualValues(t, 0, atomic.LoadInt32(&tlm.stopped), "idle check interval had not passed yet")
 
@@ -520,6 +521,7 @@ func TestCheckIdleTaskList(t *testing.T) {
 		mockClock := clock.NewMockedTimeSource()
 		tlm := createTestTaskListManagerWithConfig(t, testlogger.New(t), ctrl, cfg, mockClock)
 		require.NoError(t, tlm.Start(context.Background()))
+		t.Cleanup(tlm.Stop)
 
 		// GetTask calls MarkAlive() synchronously before blocking for a task.
 		// Use a short real-time timeout so the call returns quickly.
@@ -547,6 +549,7 @@ func TestCheckIdleTaskList(t *testing.T) {
 		mockClock := clock.NewMockedTimeSource()
 		tlm := createTestTaskListManagerWithConfig(t, testlogger.New(t), ctrl, cfg, mockClock)
 		require.NoError(t, tlm.Start(context.Background()))
+		t.Cleanup(tlm.Stop)
 
 		domainID := uuid.New()
 		workflowID := uuid.New()
