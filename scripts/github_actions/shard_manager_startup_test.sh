@@ -4,8 +4,9 @@
 #
 # Starts etcd and a Shard Manager server built from the shard-manager version
 # pinned in go.mod, runs the test with SHARD_MANAGER=1 and stops both again.
-# Needs Go, curl, and the local ports in PORTS below free. Runs on Linux, and
-# on macOS with ETCD_SHA256 set.
+# Needs Go, curl, and these local ports free: 2379 and 2380 for etcd, 7942 and
+# 7943 for Shard Manager, and the ports of the Cadence services in
+# config/development.yaml. Runs on Linux, and on macOS with ETCD_SHA256 set.
 
 set -euo pipefail
 
@@ -15,9 +16,6 @@ readonly SHARD_MANAGER_MODULE="github.com/cadence-workflow/shard-manager"
 readonly SHARD_MANAGER_REPO="https://github.com/cadence-workflow/shard-manager"
 readonly SHARD_MANAGER_ADDRESS="127.0.0.1:7943"
 readonly SHARD_MANAGER_NAMESPACE="cadence-matching-dev"
-# etcd (2379, 2380), Shard Manager (7942 pprof, 7943 gRPC) and the Cadence
-# services in config/development.yaml (RPC, gRPC and pprof ports).
-readonly PORTS=(2379 2380 7942 7943 7833 7834 7835 7933 7934 7935 7936 7937 7938 7939 7940)
 
 work_dir=""
 etcd_pid=""
@@ -64,16 +62,6 @@ fail() {
   exit 1
 }
 
-check_ports_free() {
-  local port
-  for port in "${PORTS[@]}"; do
-    if (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
-      echo "port ${port} is already in use; stop whatever listens on it and retry" >&2
-      exit 1
-    fi
-  done
-}
-
 # Waits up to 60 seconds for a check to pass while the process stays alive.
 wait_until_ready() {
   local name="$1"
@@ -85,6 +73,12 @@ wait_until_ready() {
       fail "${name} exited during startup"
     fi
     if "$@" >/dev/null 2>&1; then
+      # The check can also pass against a process that was already listening
+      # on the port. Ours then fails to bind and exits, so look once more.
+      sleep 1
+      if ! kill -0 "${pid}" 2>/dev/null; then
+        fail "${name} exited during startup; is its port already in use?"
+      fi
       echo "${name} is ready"
       return 0
     fi
@@ -192,7 +186,6 @@ shard_manager_ready() {
 
 main() {
   cd "$(git rev-parse --show-toplevel)"
-  check_ports_free
   work_dir="$(mktemp -d)"
   trap cleanup EXIT
   trap 'exit 130' INT
