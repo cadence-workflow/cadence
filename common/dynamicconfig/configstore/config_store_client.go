@@ -66,8 +66,8 @@ var ErrPersistenceNotConfigured = errors.New("persistence is not configured for 
 var defaultConfigValues = &csc.ClientConfig{
 	PollInterval:        time.Second * 10,
 	UpdateRetryAttempts: 1,
-	FetchTimeout:        2,
-	UpdateTimeout:       2,
+	FetchTimeout:        time.Second * 2,
+	UpdateTimeout:       time.Second * 2,
 }
 
 type configStoreClient struct {
