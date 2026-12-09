@@ -80,39 +80,40 @@ var (
 )
 
 type historyEngineImpl struct {
-	currentClusterName        string
-	shard                     shard.Context
-	timeSource                clock.TimeSource
-	decisionHandler           decision.Handler
-	clusterMetadata           cluster.Metadata
-	historyV2Mgr              persistence.HistoryManager
-	executionManager          persistence.ExecutionManager
-	visibilityMgr             persistence.VisibilityManager
-	queueProcessors           map[persistence.HistoryTaskCategory]queue.Processor
-	nDCReplicator             ndc.HistoryReplicator
-	nDCActivityReplicator     ndc.ActivityReplicator
-	historyEventNotifier      events.Notifier
-	tokenSerializer           common.TaskTokenSerializer
-	executionCache            execution.Cache
-	metricsClient             metrics.Client
-	logger                    log.Logger
-	throttledLogger           log.Logger
-	activeClusterManager      activecluster.Manager
-	config                    *config.Config
-	archivalClient            archiver.Client
-	workflowResetter          reset.WorkflowResetter
-	replicationTaskProcessors []replication.TaskProcessor
-	replicationAckManager     replication.TaskAckManager
-	replicationTaskStore      *replication.TaskStore
-	replicationHydrator       replication.TaskHydrator
-	replicationMetricsEmitter *replication.MetricsEmitterImpl
-	eventsReapplier           ndc.EventsReapplier
-	matchingClient            matching.Client
-	rawMatchingClient         matching.Client
-	clientChecker             client.VersionChecker
-	replicationDLQHandler     replication.DLQHandler
-	failoverMarkerNotifier    failover.MarkerNotifier
-	dlqProcessor              taskdlq.Processor
+	currentClusterName          string
+	shard                       shard.Context
+	timeSource                  clock.TimeSource
+	decisionHandler             decision.Handler
+	clusterMetadata             cluster.Metadata
+	historyV2Mgr                persistence.HistoryManager
+	executionManager            persistence.ExecutionManager
+	visibilityMgr               persistence.VisibilityManager
+	queueProcessors             map[persistence.HistoryTaskCategory]queue.Processor
+	nDCReplicator               ndc.HistoryReplicator
+	nDCActivityReplicator       ndc.ActivityReplicator
+	nDCPreparingEndedReplicator ndc.WorkflowPreparingEndedReplicator
+	historyEventNotifier        events.Notifier
+	tokenSerializer             common.TaskTokenSerializer
+	executionCache              execution.Cache
+	metricsClient               metrics.Client
+	logger                      log.Logger
+	throttledLogger             log.Logger
+	activeClusterManager        activecluster.Manager
+	config                      *config.Config
+	archivalClient              archiver.Client
+	workflowResetter            reset.WorkflowResetter
+	replicationTaskProcessors   []replication.TaskProcessor
+	replicationAckManager       replication.TaskAckManager
+	replicationTaskStore        *replication.TaskStore
+	replicationHydrator         replication.TaskHydrator
+	replicationMetricsEmitter   *replication.MetricsEmitterImpl
+	eventsReapplier             ndc.EventsReapplier
+	matchingClient              matching.Client
+	rawMatchingClient           matching.Client
+	clientChecker               client.VersionChecker
+	replicationDLQHandler       replication.DLQHandler
+	failoverMarkerNotifier      failover.MarkerNotifier
+	dlqProcessor                taskdlq.Processor
 
 	// lifecycleCtx is the parent context for background components owned by this
 	// engine (currently the DLQ processor). It is created in Start and canceled in
@@ -236,11 +237,16 @@ func NewEngineWithShardContext(
 	openExecutionCheck := invariant.NewConcreteExecutionExists(pRetry, shard.GetDomainCache())
 
 	for _, factory := range queueFactories {
-		historyEngImpl.queueProcessors[factory.Category()] = factory.CreateQueue(
+		processor := factory.CreateQueue(
 			shard,
 			executionCache,
 			openExecutionCheck,
 		)
+		// a factory returns nil if its queue is disabled for the shard
+		if processor == nil {
+			continue
+		}
+		historyEngImpl.queueProcessors[factory.Category()] = processor
 	}
 
 	historyEngImpl.eventsReapplier = ndc.NewEventsReapplier(shard.GetMetricsClient(), logger)
@@ -252,6 +258,11 @@ func NewEngineWithShardContext(
 		logger,
 	)
 	historyEngImpl.nDCActivityReplicator = ndc.NewActivityReplicator(
+		shard,
+		executionCache,
+		logger,
+	)
+	historyEngImpl.nDCPreparingEndedReplicator = ndc.NewWorkflowPreparingEndedReplicator(
 		shard,
 		executionCache,
 		logger,
@@ -412,6 +423,10 @@ func (e *historyEngineImpl) SyncShardStatus(ctx context.Context, request *types.
 func (e *historyEngineImpl) SyncActivity(ctx context.Context, request *types.SyncActivityRequest) (retError error) {
 
 	return e.nDCActivityReplicator.SyncActivity(ctx, request)
+}
+
+func (e *historyEngineImpl) ReplicateWorkflowPreparingEnded(ctx context.Context, request *types.ReplicateWorkflowPreparingEndedRequest) error {
+	return e.nDCPreparingEndedReplicator.ReplicateWorkflowPreparingEnded(ctx, request)
 }
 
 func (e *historyEngineImpl) newDomainNotActiveError(

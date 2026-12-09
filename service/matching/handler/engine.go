@@ -54,6 +54,7 @@ import (
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/rpc"
 	"github.com/uber/cadence/common/service"
+	"github.com/uber/cadence/common/shardmanager"
 	"github.com/uber/cadence/common/types"
 	"github.com/uber/cadence/service/matching/config"
 	"github.com/uber/cadence/service/matching/event"
@@ -273,12 +274,9 @@ func (e *matchingEngineImpl) setupExecutor(shardDistributorExecutorClient execut
 		Config:                cfg,
 		TimeSource:            smTimeSource,
 		Enabled:               e.taskListDifferentiator.ShardDistributorEnabled,
-		Metadata: map[string]string{
-			"tchannel": fmt.Sprintf("%d", e.config.RPCConfig.Port),
-			"grpc":     fmt.Sprintf("%d", e.config.RPCConfig.GRPCPort),
-			"hostIP":   hostIP.String(),
-		},
-		DrainObserver: e.drainObserver,
+		Metadata:              shardmanager.ExecutorMetadata(hostIP.String(), e.config.RPCConfig.Port, e.config.RPCConfig.GRPCPort),
+		DrainObserver:         e.drainObserver,
+		HedgeShare:            func() float64 { return e.config.ShardDistributorHedgeShare() },
 	}
 	executor, err := executorclient.NewExecutor[tasklist.ShardProcessor](params)
 	if err != nil {

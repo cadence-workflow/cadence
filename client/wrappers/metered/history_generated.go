@@ -725,6 +725,30 @@ func (c *historyClient) ReplicateEventsV2(ctx context.Context, rp1 *types.Replic
 	return err
 }
 
+func (c *historyClient) ReplicateWorkflowPreparingEnded(ctx context.Context, rp1 *types.ReplicateWorkflowPreparingEndedRequest, p1 ...yarpc.CallOption) (err error) {
+	retryCount := getRetryCountFromContext(ctx)
+
+	var scope metrics.Scope
+	if retryCount == -1 {
+		scope = c.metricsClient.Scope(metrics.HistoryClientReplicateWorkflowPreparingEndedScope)
+	} else {
+		scope = c.metricsClient.Scope(metrics.HistoryClientReplicateWorkflowPreparingEndedScope, metrics.IsRetryTag(retryCount > 0))
+	}
+
+	scope.IncCounter(metrics.CadenceClientRequests)
+
+	clientLatencyStart := time.Now()
+	sw := scope.StartTimer(metrics.CadenceClientLatency)
+	err = c.client.ReplicateWorkflowPreparingEnded(ctx, rp1, p1...)
+	sw.Stop()
+	scope.ExponentialHistogram(metrics.CadenceClientLatencyHistogram, time.Since(clientLatencyStart))
+
+	if err != nil {
+		scope.IncCounter(metrics.CadenceClientFailures)
+	}
+	return err
+}
+
 func (c *historyClient) RequestCancelWorkflowExecution(ctx context.Context, hp1 *types.HistoryRequestCancelWorkflowExecutionRequest, p1 ...yarpc.CallOption) (err error) {
 	retryCount := getRetryCountFromContext(ctx)
 

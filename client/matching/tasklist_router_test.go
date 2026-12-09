@@ -1,6 +1,7 @@
 package matching
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/cadence-workflow/shard-manager/service/sharddistributor/client/spectatorclient"
@@ -59,6 +60,38 @@ func TestTaskListRouter_FromTaskList(t *testing.T) {
 			host, err := router.FromTaskList(testDomainID, "test-key")
 			require.NoError(t, err)
 			assert.Equal(t, "127.0.0.1:7933", host.GetAddress())
+		})
+	}
+}
+
+func TestTaskListRouter_FromTaskList_ShardDistributorErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		owner   *spectatorclient.ShardOwner
+		err     error
+		wantErr string
+	}{
+		{
+			name:    "spectator error",
+			err:     errors.New("spectator unavailable"),
+			wantErr: "spectator unavailable",
+		},
+		{
+			name: "owner without tchannel port",
+			owner: &spectatorclient.ShardOwner{
+				ExecutorID: "test-owner",
+				Metadata:   map[string]string{"hostIP": "127.0.0.1", "grpc": "7833"},
+			},
+			wantErr: "tchannel port not found in metadata",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			router, _, shardDistributorMock := newTestTaskListRouter(t)
+			shardDistributorMock.EXPECT().GetShardOwner(gomock.Any(), "test-key").Return(tt.owner, tt.err)
+
+			_, err := router.FromTaskList(testDomainID, "test-key")
+			assert.ErrorContains(t, err, tt.wantErr)
 		})
 	}
 }

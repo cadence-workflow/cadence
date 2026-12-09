@@ -62,8 +62,7 @@ func (e *mutableStateBuilder) DeleteSemaphoreInfo(
 // It refuses the acquire if the run already has a hold.
 func (e *mutableStateBuilder) AddSemaphoreAcquireInitiatedEvent(
 	decisionCompletedEventID int64,
-	semaphoreName string,
-	waitTimeoutSeconds int32,
+	request *types.AcquireSemaphoreDecisionAttributes,
 ) (*types.HistoryEvent, *persistence.SemaphoreInfo, error) {
 
 	opTag := tag.WorkflowActionSemaphoreAcquireInitiated
@@ -76,11 +75,11 @@ func (e *mutableStateBuilder) AddSemaphoreAcquireInitiatedEvent(
 		e.logWarn(mutableStateInvalidHistoryActionMsg, opTag,
 			tag.WorkflowEventID(e.GetNextEventID()),
 			tag.ErrorTypeInvalidHistoryAction,
-			tag.SemaphoreName(semaphoreName))
+			tag.SemaphoreName(request.GetSemaphoreName()))
 		return nil, nil, e.createCallerError(opTag)
 	}
 
-	event := e.hBuilder.AddSemaphoreAcquireInitiatedEvent(decisionCompletedEventID, semaphoreName, waitTimeoutSeconds)
+	event := e.hBuilder.AddSemaphoreAcquireInitiatedEvent(decisionCompletedEventID, request)
 	semaphoreInfo, err := e.ReplicateSemaphoreAcquireInitiatedEvent(event)
 	if err != nil {
 		return nil, nil, err

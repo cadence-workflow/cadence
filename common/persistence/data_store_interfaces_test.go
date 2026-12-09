@@ -267,6 +267,24 @@ func TestInternalReplicationTaskInfo_ToTask(t *testing.T) {
 				DomainID: "domain-id",
 			},
 		},
+		{
+			name: "workflow preparing ended task",
+			mutate: func(i *InternalReplicationTaskInfo) {
+				i.TaskType = ReplicationTaskTypeWorkflowPreparingEnded
+			},
+			expected: &WorkflowPreparingEndedTask{
+				WorkflowIdentifier: WorkflowIdentifier{
+					DomainID:   "domain-id",
+					WorkflowID: "wf-id",
+					RunID:      "run-id",
+				},
+				TaskData: TaskData{
+					Version:             7,
+					TaskID:              42,
+					VisibilityTimestamp: creationTime,
+				},
+			},
+		},
 	}
 
 	for _, tc := range cases {

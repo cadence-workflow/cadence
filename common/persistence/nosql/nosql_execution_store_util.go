@@ -297,6 +297,9 @@ func (d *nosqlExecutionStore) prepareReplicationTasksForWorkflowTxn(domainID, wo
 		case persistence.ReplicationTaskTypeFailoverMarker:
 			version = task.GetVersion()
 
+		case persistence.ReplicationTaskTypeWorkflowPreparingEnded:
+			version = task.GetVersion()
+
 		default:
 			return nil, &types.InternalServiceError{
 				Message: fmt.Sprintf("Unknown replication type: %v", task.GetTaskType()),
@@ -489,7 +492,8 @@ func (d *nosqlExecutionStore) prepareUpdateWorkflowExecutionTxn(
 	// validate workflow state & close status
 	if err := persistence.ValidateUpdateWorkflowStateCloseStatus(
 		executionInfo.State,
-		executionInfo.CloseStatus); err != nil {
+		executionInfo.CloseStatus,
+		executionInfo.ImportInProgress); err != nil {
 		return nil, err
 	}
 

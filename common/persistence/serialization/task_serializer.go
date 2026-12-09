@@ -522,6 +522,10 @@ func (s *taskSerializerImpl) serializeReplicationTask(task persistence.Task) (pe
 		info.ScheduledID = t.ScheduledID
 	case *persistence.FailoverMarkerTask:
 		info.DomainID = MustParseUUID(t.DomainID)
+	case *persistence.WorkflowPreparingEndedTask:
+		info.DomainID = MustParseUUID(t.DomainID)
+		info.WorkflowID = t.WorkflowID
+		info.RunID = MustParseUUID(t.RunID)
 	default:
 		return persistence.DataBlob{}, &types.InternalServiceError{
 			Message: fmt.Sprintf("Unknown replication task: %v", task.GetTaskType()),
@@ -567,6 +571,15 @@ func (s *taskSerializerImpl) deserializeReplicationTask(blob *persistence.DataBl
 	case persistence.ReplicationTaskTypeFailoverMarker:
 		task = &persistence.FailoverMarkerTask{
 			DomainID: info.DomainID.String(),
+			TaskData: taskData,
+		}
+	case persistence.ReplicationTaskTypeWorkflowPreparingEnded:
+		task = &persistence.WorkflowPreparingEndedTask{
+			WorkflowIdentifier: persistence.WorkflowIdentifier{
+				DomainID:   info.DomainID.String(),
+				WorkflowID: info.GetWorkflowID(),
+				RunID:      info.RunID.String(),
+			},
 			TaskData: taskData,
 		}
 	}

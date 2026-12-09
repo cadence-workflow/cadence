@@ -199,6 +199,7 @@ func builderForPassThrough(t *testing.T, injector any, limiter quotas.Limiter, e
 		object = NewAsyncWorkflowQueueManager(mocked, limiter, callerBypass)
 		if expectCalls {
 			mocked.EXPECT().EnqueueAsyncWorkflowMessage(gomock.Any(), gomock.Any()).Return(expectedErr)
+			mocked.EXPECT().ClaimAsyncWorkflowQueue(gomock.Any(), gomock.Any()).Return(expectedErr)
 			mocked.EXPECT().ReadAsyncWorkflowMessages(gomock.Any(), gomock.Any()).Return(&persistence.ReadAsyncWorkflowMessagesResponse{}, expectedErr)
 			mocked.EXPECT().GetAsyncWorkflowAckLevels(gomock.Any(), gomock.Any()).Return(&persistence.GetAsyncWorkflowAckLevelsResponse{}, expectedErr)
 			mocked.EXPECT().UpdateAsyncWorkflowAckLevel(gomock.Any(), gomock.Any()).Return(expectedErr)

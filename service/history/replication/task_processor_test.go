@@ -467,6 +467,82 @@ func (s *taskProcessorSuite) TestGenerateDLQRequest_ReplicationTaskTypeSyncActiv
 	s.NotNil(request.Task, "task blob should be serialized")
 }
 
+func TestGenerateDLQRequest_WorkflowPreparingEnded(t *testing.T) {
+	domainID := uuid.New()
+	workflowID := uuid.New()
+	runID := uuid.New()
+	domainName := "test-domain"
+	errDomainCache := errors.New("domain cache error")
+	task := &types.ReplicationTask{
+		TaskType:     types.ReplicationTaskTypeWorkflowPreparingEnded.Ptr(),
+		SourceTaskID: 123,
+		WorkflowPreparingEndedTaskAttributes: &types.WorkflowPreparingEndedTaskAttributes{
+			DomainID:   domainID,
+			WorkflowID: workflowID,
+			RunID:      runID,
+		},
+	}
+
+	testCases := []struct {
+		name        string
+		mockFn      func(domainCache *cache.MockDomainCache)
+		wantRequest *persistence.PutReplicationTaskToDLQRequest
+		wantErr     error
+	}{
+		{
+			name: "Valid: generates the DLQ request",
+			mockFn: func(domainCache *cache.MockDomainCache) {
+				domainCache.EXPECT().GetDomainName(domainID).Return(domainName, nil)
+			},
+			wantRequest: &persistence.PutReplicationTaskToDLQRequest{
+				SourceClusterName: "standby",
+				TaskInfo: &persistence.ReplicationTaskInfo{
+					DomainID:   domainID,
+					WorkflowID: workflowID,
+					RunID:      runID,
+					TaskID:     123,
+					TaskType:   persistence.ReplicationTaskTypeWorkflowPreparingEnded,
+				},
+				Task:       task,
+				DomainName: domainName,
+				ShardID:    common.Ptr(0),
+			},
+		},
+		{
+			name: "Invalid: domain name lookup error is returned",
+			mockFn: func(domainCache *cache.MockDomainCache) {
+				domainCache.EXPECT().GetDomainName(domainID).Return("", errDomainCache)
+			},
+			wantErr: errDomainCache,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			controller := gomock.NewController(t)
+			mockShard := shard.NewTestContext(
+				t,
+				controller,
+				&persistence.ShardInfo{
+					ShardID: 0,
+					RangeID: 1,
+				},
+				config.NewForTest(),
+			)
+			defer mockShard.Finish(t)
+			tc.mockFn(mockShard.Resource.DomainCache)
+			processor := &taskProcessorImpl{
+				sourceCluster: "standby",
+				shard:         mockShard,
+			}
+
+			request, err := processor.generateDLQRequest(task)
+			assert.Equal(t, tc.wantErr, err)
+			assert.Equal(t, tc.wantRequest, request)
+		})
+	}
+}
+
 func (s *taskProcessorSuite) TestGenerateDLQRequest_InvalidTaskType() {
 	domainID := uuid.New()
 	workflowID := uuid.New()

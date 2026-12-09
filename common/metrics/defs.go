@@ -432,6 +432,8 @@ const (
 	HistoryClientSyncShardStatusScope
 	// HistoryClientSyncActivityScope tracks RPC calls to history service
 	HistoryClientSyncActivityScope
+	// HistoryClientReplicateWorkflowPreparingEndedScope tracks RPC calls to history service
+	HistoryClientReplicateWorkflowPreparingEndedScope
 	// HistoryClientGetReplicationTasksScope tracks RPC calls to history service
 	HistoryClientGetReplicationTasksScope
 	// HistoryClientGetDLQReplicationTasksScope tracks RPC calls to history service
@@ -854,6 +856,8 @@ const (
 	HistoryRereplicationByHistoryMetadataReplicationScope
 	// HistoryRereplicationByActivityReplicationScope tracks history replication calls made by activity replication
 	HistoryRereplicationByActivityReplicationScope
+	// HistoryRereplicationByWorkflowPreparingEndedReplicationScope tracks history replication calls made by workflow preparing ended replication
+	HistoryRereplicationByWorkflowPreparingEndedReplicationScope
 
 	// PersistenceAppendHistoryNodesScope tracks AppendHistoryNodes calls made by service to persistence layer
 	PersistenceAppendHistoryNodesScope
@@ -1024,6 +1028,8 @@ const (
 	PersistenceDeleteHistoryDLQTasksScope
 	// PersistenceEnqueueAsyncWorkflowMessageScope tracks EnqueueAsyncWorkflowMessage calls to the persistence layer
 	PersistenceEnqueueAsyncWorkflowMessageScope
+	// PersistenceClaimAsyncWorkflowQueueScope tracks ClaimAsyncWorkflowQueue calls to the persistence layer
+	PersistenceClaimAsyncWorkflowQueueScope
 	// PersistenceReadAsyncWorkflowMessagesScope tracks ReadAsyncWorkflowMessages calls to the persistence layer
 	PersistenceReadAsyncWorkflowMessagesScope
 	// PersistenceGetAsyncWorkflowAckLevelsScope tracks GetAsyncWorkflowAckLevels calls to the persistence layer
@@ -1323,6 +1329,8 @@ const (
 	HistorySyncShardStatusScope
 	// HistorySyncActivityScope tracks HistoryActivity API calls received by service
 	HistorySyncActivityScope
+	// HistoryReplicateWorkflowPreparingEndedScope tracks ReplicateWorkflowPreparingEnded API calls received by service
+	HistoryReplicateWorkflowPreparingEndedScope
 	// HistoryDescribeMutableStateScope tracks HistoryActivity API calls received by service
 	HistoryDescribeMutableStateScope
 	// GetReplicationMessages tracks GetReplicationMessages API calls received by service
@@ -1549,6 +1557,8 @@ const (
 	HistoryReplicationV2TaskScope
 	// SyncActivityTaskScope is the scope used by sync activity information processing
 	SyncActivityTaskScope
+	// WorkflowPreparingEndedTaskScope is the scope used by workflow preparing ended replication task processing
+	WorkflowPreparingEndedTaskScope
 	// LargeExecutionSizeShardScope is the scope to track large history size for hotshard detection
 	LargeExecutionSizeShardScope
 	// LargeExecutionCountShardScope is the scope to track large history count for hotshard detection
@@ -1571,6 +1581,14 @@ const (
 	AsyncWorkflowQueueConsumerScope
 	// AsyncWorkflowQueueGCScope is the scope used by the history shard async workflow queue garbage collector
 	AsyncWorkflowQueueGCScope
+	// VisibilityQueueProcessorV2Scope is the scope used by all metric emitted by visibility queue processor
+	VisibilityQueueProcessorV2Scope
+	// VisibilityTaskRecordWorkflowStartedScope is the scope used for record workflow started task processing by visibility queue processor
+	VisibilityTaskRecordWorkflowStartedScope
+	// VisibilityTaskUpsertWorkflowSearchAttributesScope is the scope used for upsert search attributes task processing by visibility queue processor
+	VisibilityTaskUpsertWorkflowSearchAttributesScope
+	// VisibilityTaskRecordWorkflowClosedScope is the scope used for record workflow closed task processing by visibility queue processor
+	VisibilityTaskRecordWorkflowClosedScope
 	NumHistoryScopes
 )
 
@@ -1805,6 +1823,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		HistoryClientReplicateEventsV2Scope:                 {operation: "HistoryClientReplicateEventsV2", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientSyncShardStatusScope:                   {operation: "HistoryClientSyncShardStatus", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientSyncActivityScope:                      {operation: "HistoryClientSyncActivity", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
+		HistoryClientReplicateWorkflowPreparingEndedScope:   {operation: "HistoryClientReplicateWorkflowPreparingEnded", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientGetReplicationTasksScope:               {operation: "HistoryClientGetReplicationTasks", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientGetDLQReplicationTasksScope:            {operation: "HistoryClientGetDLQReplicationTasks", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientQueryWorkflowScope:                     {operation: "HistoryClientQueryWorkflow", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
@@ -2013,12 +2032,13 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		MessagingClientPublishBatchScope: {operation: "MessagingClientPublishBatch"},
 		MessagingClientConsumerScope:     {operation: "MessagingClientConsumerScope"},
 
-		DomainCacheScope:                                      {operation: "DomainCache"},
-		HistoryRereplicationByTransferTaskScope:               {operation: "HistoryRereplicationByTransferTask"},
-		HistoryRereplicationByTimerTaskScope:                  {operation: "HistoryRereplicationByTimerTask"},
-		HistoryRereplicationByHistoryReplicationScope:         {operation: "HistoryRereplicationByHistoryReplication"},
-		HistoryRereplicationByHistoryMetadataReplicationScope: {operation: "HistoryRereplicationByHistoryMetadataReplication"},
-		HistoryRereplicationByActivityReplicationScope:        {operation: "HistoryRereplicationByActivityReplication"},
+		DomainCacheScope:                                             {operation: "DomainCache"},
+		HistoryRereplicationByTransferTaskScope:                      {operation: "HistoryRereplicationByTransferTask"},
+		HistoryRereplicationByTimerTaskScope:                         {operation: "HistoryRereplicationByTimerTask"},
+		HistoryRereplicationByHistoryReplicationScope:                {operation: "HistoryRereplicationByHistoryReplication"},
+		HistoryRereplicationByHistoryMetadataReplicationScope:        {operation: "HistoryRereplicationByHistoryMetadataReplication"},
+		HistoryRereplicationByActivityReplicationScope:               {operation: "HistoryRereplicationByActivityReplication"},
+		HistoryRereplicationByWorkflowPreparingEndedReplicationScope: {operation: "HistoryRereplicationByWorkflowPreparingEndedReplication"},
 
 		ElasticsearchRecordWorkflowExecutionStartedScope:           {operation: "RecordWorkflowExecutionStarted"},
 		ElasticsearchRecordWorkflowExecutionClosedScope:            {operation: "RecordWorkflowExecutionClosed"},
@@ -2100,6 +2120,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		PersistenceUpdateHistoryDLQAckLevelScope:                {operation: "UpdateHistoryDLQAckLevel"},
 		PersistenceDeleteHistoryDLQTasksScope:                   {operation: "DeleteHistoryDLQTasks"},
 		PersistenceEnqueueAsyncWorkflowMessageScope:             {operation: "EnqueueAsyncWorkflowMessage"},
+		PersistenceClaimAsyncWorkflowQueueScope:                 {operation: "ClaimAsyncWorkflowQueue"},
 		PersistenceReadAsyncWorkflowMessagesScope:               {operation: "ReadAsyncWorkflowMessages"},
 		PersistenceGetAsyncWorkflowAckLevelsScope:               {operation: "GetAsyncWorkflowAckLevels"},
 		PersistenceUpdateAsyncWorkflowAckLevelScope:             {operation: "UpdateAsyncWorkflowAckLevel"},
@@ -2251,6 +2272,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		HistoryReplicateEventsV2Scope:                                   {operation: "ReplicateEventsV2"},
 		HistorySyncShardStatusScope:                                     {operation: "SyncShardStatus"},
 		HistorySyncActivityScope:                                        {operation: "SyncActivity"},
+		HistoryReplicateWorkflowPreparingEndedScope:                     {operation: "ReplicateWorkflowPreparingEnded"},
 		HistoryDescribeMutableStateScope:                                {operation: "DescribeMutableState"},
 		HistoryGetReplicationMessagesScope:                              {operation: "GetReplicationMessages"},
 		HistoryGetDLQReplicationMessagesScope:                           {operation: "GetDLQReplicationMessages"},
@@ -2361,6 +2383,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		FailoverMarkerScope:                                             {operation: "FailoverMarker"},
 		HistoryReplicationV2TaskScope:                                   {operation: "HistoryReplicationV2Task"},
 		SyncActivityTaskScope:                                           {operation: "SyncActivityTask"},
+		WorkflowPreparingEndedTaskScope:                                 {operation: "WorkflowPreparingEndedTask"},
 		LargeExecutionSizeShardScope:                                    {operation: "LargeExecutionSizeShard"},
 		LargeExecutionCountShardScope:                                   {operation: "LargeExecutionCountShard"},
 		LargeExecutionBlobShardScope:                                    {operation: "LargeExecutionBlobShard"},
@@ -2372,6 +2395,10 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		HistoryTaskDLQProcessorScope:                                    {operation: "HistoryTaskDLQProcessor"},
 		AsyncWorkflowQueueConsumerScope:                                 {operation: "AsyncWorkflowQueueConsumer"},
 		AsyncWorkflowQueueGCScope:                                       {operation: "AsyncWorkflowQueueGC"},
+		VisibilityQueueProcessorV2Scope:                                 {operation: "VisibilityQueueProcessorV2"},
+		VisibilityTaskRecordWorkflowStartedScope:                        {operation: "VisibilityTaskRecordWorkflowStarted"},
+		VisibilityTaskUpsertWorkflowSearchAttributesScope:               {operation: "VisibilityTaskUpsertWorkflowSearchAttributes"},
+		VisibilityTaskRecordWorkflowClosedScope:                         {operation: "VisibilityTaskRecordWorkflowClosed"},
 	},
 	// Matching Scope Names
 	Matching: {
@@ -2685,6 +2712,7 @@ const (
 
 	AsyncRequestPayloadSize
 	AsyncRequestPayloadSizeHistogram
+	AsyncRequestMissingRequestID
 
 	// limiter-side metrics
 	GlobalRatelimiterStartupUsageHistogram
@@ -3735,6 +3763,7 @@ var MetricDefs = map[ServiceIdx]map[MetricIdx]metricDefinition{
 
 		AsyncRequestPayloadSize:          {metricName: "async_request_payload_size_per_domain", metricRollupName: "async_request_payload_size", metricType: Timer},
 		AsyncRequestPayloadSizeHistogram: {metricName: "async_request_payload_size_per_domain_counts", metricRollupName: "async_request_payload_size_counts", metricType: Histogram, intExponentialBuckets: Mid8B16MB},
+		AsyncRequestMissingRequestID:     {metricName: "async_request_missing_request_id_per_domain", metricRollupName: "async_request_missing_request_id", metricType: Counter},
 
 		GlobalRatelimiterStartupUsageHistogram:  {metricName: "global_ratelimiter_startup_usage_histogram", metricType: Histogram, buckets: GlobalRatelimiterUsageHistogram},
 		GlobalRatelimiterFailingUsageHistogram:  {metricName: "global_ratelimiter_failing_usage_histogram", metricType: Histogram, buckets: GlobalRatelimiterUsageHistogram},

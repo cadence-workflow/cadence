@@ -11,6 +11,7 @@ import (
 
 	"github.com/uber/cadence/client/matching"
 	"github.com/uber/cadence/common"
+	"github.com/uber/cadence/common/log"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/types"
 )
@@ -96,7 +97,7 @@ func newTestClient(ctrl *gomock.Controller, rawClient matching.Client, tracker m
 	provider := matching.NewMockPartitionConfigProvider(ctrl)
 	provider.EXPECT().UpdatePartitionConfig(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
 
-	return matching.NewClient(rawClient, peerResolver, loadBalancer, provider, tracker)
+	return matching.NewClient(rawClient, peerResolver, loadBalancer, provider, tracker, log.NewNoop())
 }
 
 func newRootTaskList() *types.TaskList {

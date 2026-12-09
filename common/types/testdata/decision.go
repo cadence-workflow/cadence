@@ -202,6 +202,7 @@ var (
 	AcquireSemaphoreDecisionAttributes = types.AcquireSemaphoreDecisionAttributes{
 		SemaphoreName:      "semaphore-name",
 		WaitTimeoutSeconds: common.Int32Ptr(Duration1),
+		Control:            Control,
 	}
 	ReleaseSemaphoreDecisionAttributes = types.ReleaseSemaphoreDecisionAttributes{
 		InitiatedEventID: EventID1,
