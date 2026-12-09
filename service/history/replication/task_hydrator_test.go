@@ -286,6 +286,107 @@ func TestTaskHydrator_HydrateSyncActivityTask(t *testing.T) {
 	}
 }
 
+func TestTaskHydrator_HydrateWorkflowPreparingEndedTask(t *testing.T) {
+	task := &persistence.WorkflowPreparingEndedTask{
+		WorkflowIdentifier: persistence.WorkflowIdentifier{
+			DomainID:   testDomainID,
+			WorkflowID: testWorkflowID,
+			RunID:      testRunID,
+		},
+		TaskData: persistence.TaskData{
+			TaskID:              testTaskID,
+			Version:             testVersion,
+			VisibilityTimestamp: time.Unix(0, testCreationTime),
+		},
+	}
+
+	versionHistories := &persistence.VersionHistories{
+		CurrentVersionHistoryIndex: 0,
+		Histories: []*persistence.VersionHistory{
+			{
+				BranchToken: testBranchTokenVersionHistory,
+				Items: []*persistence.VersionHistoryItem{
+					{EventID: testFirstEventID, Version: testVersion},
+				},
+			},
+		},
+	}
+
+	tests := []struct {
+		name       string
+		msProvider mutableStateProvider
+		expectTask *types.ReplicationTask
+		expectErr  string
+	}{
+		{
+			name: "Valid: hydrates the task with the current version history",
+			msProvider: &fakeMutableStateProvider{
+				workflows: map[definition.WorkflowIdentifier]mutableState{
+					testWorkflowIdentifier: &fakeMutableState{versionHistories: versionHistories},
+				},
+			},
+			expectTask: &types.ReplicationTask{
+				TaskType:     types.ReplicationTaskTypeWorkflowPreparingEnded.Ptr(),
+				SourceTaskID: testTaskID,
+				CreationTime: common.Int64Ptr(testCreationTime),
+				WorkflowPreparingEndedTaskAttributes: &types.WorkflowPreparingEndedTaskAttributes{
+					DomainID:   testDomainID,
+					WorkflowID: testWorkflowID,
+					RunID:      testRunID,
+					VersionHistory: &types.VersionHistory{
+						Items:       []*types.VersionHistoryItem{{EventID: testFirstEventID, Version: testVersion}},
+						BranchToken: testBranchTokenVersionHistory,
+					},
+				},
+			},
+		},
+		{
+			name: "Valid: workflow does not exist returns no task",
+			msProvider: &fakeMutableStateProvider{
+				workflows: map[definition.WorkflowIdentifier]mutableState{},
+			},
+			expectTask: nil,
+		},
+		{
+			name: "Invalid: run without version histories returns a data inconsistency error",
+			msProvider: &fakeMutableStateProvider{
+				workflows: map[definition.WorkflowIdentifier]mutableState{
+					testWorkflowIdentifier: &fakeMutableState{},
+				},
+			},
+			expectErr: "workflow preparing ended task has no version histories",
+		},
+		{
+			name: "Invalid: bad version histories return an error",
+			msProvider: &fakeMutableStateProvider{
+				workflows: map[definition.WorkflowIdentifier]mutableState{
+					testWorkflowIdentifier: &fakeMutableState{versionHistories: &persistence.VersionHistories{}},
+				},
+			},
+			expectErr: "getting branch index: 0, available branch count: 0",
+		},
+		{
+			name:       "Invalid: error loading mutable state",
+			msProvider: &fakeMutableStateProvider{},
+			expectErr:  "error loading mutable state",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			th := TaskHydrator{msProvider: tt.msProvider}
+			actualTask, err := th.Hydrate(context.Background(), task)
+			if tt.expectErr != "" {
+				assert.EqualError(t, err, tt.expectErr)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, tt.expectTask, actualTask)
+			}
+			assert.True(t, th.msProvider.(*fakeMutableStateProvider).released)
+		})
+	}
+}
+
 func TestTaskHydrator_HydrateHistoryReplicationTask(t *testing.T) {
 	task := &persistence.HistoryReplicationTask{
 		TaskData: persistence.TaskData{

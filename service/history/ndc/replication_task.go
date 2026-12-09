@@ -90,6 +90,8 @@ var (
 	ErrLastEventIsNotContinueAsNew = &types.BadRequestError{Message: "last event is not continue as new"}
 	// ErrEmptyHistoryRawEventBatch indicate that one single batch of history raw events is of size 0
 	ErrEmptyHistoryRawEventBatch = &types.BadRequestError{Message: "encounter empty history batch"}
+	// ErrCorruptedVersionHistories is returned if the version histories of the workflow are corrupted
+	ErrCorruptedVersionHistories = &types.InternalServiceError{Message: "The workflow version histories is corrupted."}
 )
 
 func newReplicationTask(

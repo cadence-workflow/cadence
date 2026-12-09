@@ -102,6 +102,8 @@ func (h TaskHydrator) Hydrate(ctx context.Context, task persistence.Task) (retTa
 	switch t := task.(type) {
 	case *persistence.SyncActivityTask:
 		return hydrateSyncActivityTask(t, ms)
+	case *persistence.WorkflowPreparingEndedTask:
+		return hydrateWorkflowPreparingEndedTask(t, ms)
 	case *persistence.HistoryReplicationTask:
 		versionHistories := ms.GetVersionHistories()
 		if versionHistories != nil {
@@ -172,6 +174,32 @@ func hydrateSyncActivityTask(task *persistence.SyncActivityTask, ms mutableState
 			LastWorkerIdentity: activityInfo.LastWorkerIdentity,
 			LastFailureDetails: activityInfo.LastFailureDetails,
 			VersionHistory:     versionHistory,
+		},
+		CreationTime: common.Ptr(task.VisibilityTimestamp.UnixNano()),
+	}, nil
+}
+
+func hydrateWorkflowPreparingEndedTask(task *persistence.WorkflowPreparingEndedTask, ms mutableState) (*types.ReplicationTask, error) {
+	// An imported run always has version histories, so a nil value means that the mutable state is corrupted.
+	// The standby cluster cannot apply the task without a version history, so do not send the task.
+	versionHistories := ms.GetVersionHistories()
+	if versionHistories == nil {
+		return nil, &types.InternalDataInconsistencyError{Message: "workflow preparing ended task has no version histories"}
+	}
+	currentVersionHistory, err := versionHistories.GetCurrentVersionHistory()
+	if err != nil {
+		return nil, err
+	}
+	versionHistory := currentVersionHistory.ToInternalType()
+
+	return &types.ReplicationTask{
+		TaskType:     types.ReplicationTaskTypeWorkflowPreparingEnded.Ptr(),
+		SourceTaskID: task.TaskID,
+		WorkflowPreparingEndedTaskAttributes: &types.WorkflowPreparingEndedTaskAttributes{
+			DomainID:       task.DomainID,
+			WorkflowID:     task.WorkflowID,
+			RunID:          task.RunID,
+			VersionHistory: versionHistory,
 		},
 		CreationTime: common.Ptr(task.VisibilityTimestamp.UnixNano()),
 	}, nil

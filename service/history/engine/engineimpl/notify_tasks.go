@@ -136,6 +136,8 @@ func hydrateReplicationTask(
 		info.ScheduledID = t.ScheduledID
 	case *persistence.FailoverMarkerTask:
 		// No specific fields, but supported
+	case *persistence.WorkflowPreparingEndedTask:
+		// No specific fields, but supported
 	default:
 		return nil, errors.New("unknown replication task")
 	}

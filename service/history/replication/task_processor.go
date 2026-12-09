@@ -501,6 +501,8 @@ func (p *taskProcessorImpl) processTaskOnce(replicationTask *types.ReplicationTa
 			domainID = replicationTask.SyncActivityTaskAttributes.GetDomainID()
 		case types.ReplicationTaskTypeFailoverMarker:
 			domainID = replicationTask.FailoverMarkerAttributes.GetDomainID()
+		case types.ReplicationTaskTypeWorkflowPreparingEnded:
+			domainID = replicationTask.WorkflowPreparingEndedTaskAttributes.GetDomainID()
 		}
 		var domainName string
 		if domainID != "" {
@@ -629,6 +631,26 @@ func (p *taskProcessorImpl) generateDLQRequest(
 				FirstEventID: events[0].ID,
 				NextEventID:  events[len(events)-1].ID + 1,
 				Version:      events[0].Version,
+			},
+			Task:       replicationTask,
+			DomainName: domainName,
+			ShardID:    common.Ptr(p.shard.GetShardID()),
+		}, nil
+
+	case types.ReplicationTaskTypeWorkflowPreparingEnded:
+		taskAttributes := replicationTask.GetWorkflowPreparingEndedTaskAttributes()
+		domainName, err := p.shard.GetDomainCache().GetDomainName(taskAttributes.GetDomainID())
+		if err != nil {
+			return nil, err
+		}
+		return &persistence.PutReplicationTaskToDLQRequest{
+			SourceClusterName: p.sourceCluster,
+			TaskInfo: &persistence.ReplicationTaskInfo{
+				DomainID:   taskAttributes.GetDomainID(),
+				WorkflowID: taskAttributes.GetWorkflowID(),
+				RunID:      taskAttributes.GetRunID(),
+				TaskID:     replicationTask.GetSourceTaskID(),
+				TaskType:   persistence.ReplicationTaskTypeWorkflowPreparingEnded,
 			},
 			Task:       replicationTask,
 			DomainName: domainName,
