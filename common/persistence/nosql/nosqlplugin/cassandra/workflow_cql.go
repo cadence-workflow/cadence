@@ -112,7 +112,8 @@ const (
 		`version: ?, ` +
 		`original_task_list: ?, ` +
 		`original_task_list_kind: ?, ` +
-		`semaphore_name: ?` +
+		`semaphore_name: ?, ` +
+		`skip_visibility: ?` +
 		`}`
 
 	templateCrossClusterTaskType = templateTransferTaskType

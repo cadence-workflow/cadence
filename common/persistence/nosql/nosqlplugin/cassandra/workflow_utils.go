@@ -579,6 +579,7 @@ func createTransferTasks(
 			task.OriginalTaskList,
 			int32(task.OriginalTaskListKind),
 			task.SemaphoreName,
+			task.SkipVisibility,
 			taskBlob,
 			taskEncoding,
 			// NOTE: use a constant here instead of task.VisibilityTimestamp so that we can query tasks with the same visibilityTimestamp

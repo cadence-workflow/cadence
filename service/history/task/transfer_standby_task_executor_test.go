@@ -628,6 +628,28 @@ func (s *transferStandbyTaskExecutorSuite) TestProcessCloseExecution() {
 	s.Nil(err)
 }
 
+func (s *transferStandbyTaskExecutorSuite) TestProcessCloseExecution_SkipVisibility() {
+	transferTask := s.newTransferTaskFromInfo(&persistence.CloseExecutionTask{
+		WorkflowIdentifier: persistence.WorkflowIdentifier{
+			DomainID:   s.domainID,
+			WorkflowID: constants.TestWorkflowID,
+			RunID:      constants.TestRunID,
+		},
+		TaskData: persistence.TaskData{
+			Version:             s.version,
+			VisibilityTimestamp: time.Now(),
+			TaskID:              int64(59),
+		},
+		SkipVisibility: true,
+	})
+
+	_, err := s.transferStandbyTaskExecutor.Execute(transferTask)
+	s.NoError(err)
+	// the visibility queue records the workflow close, so the task doesn't even load the workflow
+	s.mockExecutionMgr.AssertNotCalled(s.T(), "GetWorkflowExecution", mock.Anything, mock.Anything)
+	s.mockVisibilityMgr.AssertNotCalled(s.T(), "RecordWorkflowExecutionClosed", mock.Anything, mock.Anything)
+}
+
 func (s *transferStandbyTaskExecutorSuite) TestProcessRecordWorkflowClosedTask() {
 	workflowExecution, mutableState, decisionCompletionID, err := test.SetupWorkflowWithCompletedDecision(s.T(), s.mockShard, s.domainID)
 	s.NoError(err)

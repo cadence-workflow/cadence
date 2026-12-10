@@ -564,6 +564,7 @@ func TestTransferTaskInfo(t *testing.T) {
 		ScheduleID:              int64(rand.Intn(1000)),
 		Version:                 int64(rand.Intn(1000)),
 		OriginalTaskList:        "OriginalTaskList",
+		SkipVisibility:          true,
 	}
 	actual := transferTaskInfoFromThrift(transferTaskInfoToThrift(expected))
 	assert.Equal(t, expected, actual)

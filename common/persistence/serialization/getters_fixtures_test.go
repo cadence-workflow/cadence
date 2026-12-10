@@ -122,6 +122,7 @@ var expectedNil = map[string]map[string]any{
 		"GetOriginalTaskList":        "",
 		"GetOriginalTaskListKind":    types.TaskListKindNormal,
 		"GetSemaphoreName":           "",
+		"GetSkipVisibility":          false,
 	},
 	"*serialization.TimerTaskInfo": {
 		"GetDomainID":        []uint8(nil),
@@ -376,6 +377,7 @@ var expectedEmpty = map[string]map[string]any{
 		"GetOriginalTaskList":        "",
 		"GetOriginalTaskListKind":    types.TaskListKindNormal,
 		"GetSemaphoreName":           "",
+		"GetSkipVisibility":          false,
 	},
 	"*serialization.TimerTaskInfo": {
 		"GetDomainID":        []uint8(nil),
@@ -632,6 +634,7 @@ var expectedNonEmpty = map[string]map[string]any{
 		"GetOriginalTaskList":        "originalTaskList",
 		"GetOriginalTaskListKind":    types.TaskListKindEphemeral,
 		"GetSemaphoreName":           "semaphoreName",
+		"GetSkipVisibility":          true,
 	},
 	"*serialization.TimerTaskInfo": {
 		"GetDomainID":        []byte(taskDomainID),

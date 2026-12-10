@@ -676,6 +676,7 @@ func Test_parseTransferTaskInfo(t *testing.T) {
 		"original_task_list":         "original_task_list",
 		"original_task_list_kind":    2,
 		"semaphore_name":             "semaphore_name",
+		"skip_visibility":            true,
 	}
 	expected := &persistence.TransferTaskInfo{
 		DomainID:                "domain_id",
@@ -696,6 +697,7 @@ func Test_parseTransferTaskInfo(t *testing.T) {
 		OriginalTaskList:        "original_task_list",
 		OriginalTaskListKind:    types.TaskListKindEphemeral,
 		SemaphoreName:           "semaphore_name",
+		SkipVisibility:          true,
 	}
 	assert.Equal(t, expected, parseTransferTaskInfo(testInput))
 

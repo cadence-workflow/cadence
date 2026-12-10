@@ -713,6 +713,7 @@ func transferTaskInfoToThrift(info *TransferTaskInfo) *sqlblobs.TransferTaskInfo
 		OriginalTaskList:         &info.OriginalTaskList,
 		OriginalTaskListKind:     thrift.FromTaskListKind(&info.OriginalTaskListKind),
 		SemaphoreName:            &info.SemaphoreName,
+		SkipVisibility:           &info.SkipVisibility,
 	}
 	if len(info.TargetDomainIDs) > 0 {
 		thriftTaskInfo.TargetDomainIDs = [][]byte{}
@@ -744,6 +745,7 @@ func transferTaskInfoFromThrift(info *sqlblobs.TransferTaskInfo) *TransferTaskIn
 		OriginalTaskList:        info.GetOriginalTaskList(),
 		OriginalTaskListKind:    taskListKindFromThrift(info.OriginalTaskListKind),
 		SemaphoreName:           info.GetSemaphoreName(),
+		SkipVisibility:          info.GetSkipVisibility(),
 	}
 	if len(info.GetTargetDomainIDs()) > 0 {
 		transferTaskInfo.TargetDomainIDs = []UUID{}

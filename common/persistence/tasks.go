@@ -139,6 +139,9 @@ type (
 		WorkflowIdentifier
 		TaskData
 		TaskList string
+		// SkipVisibility means the visibility queue records the workflow close,
+		// so this task only replies to the parent and applies the parent close policy.
+		SkipVisibility bool
 	}
 
 	// DeleteHistoryEventTask identifies a timer task for deletion of history events of completed execution.
@@ -747,7 +750,7 @@ func (a *CloseExecutionTask) GetOriginalTaskListKind() types.TaskListKind {
 }
 
 func (a *CloseExecutionTask) ByteSize() uint64 {
-	return a.WorkflowIdentifier.ByteSize() + a.TaskData.ByteSize() + uint64(len(a.TaskList))
+	return a.WorkflowIdentifier.ByteSize() + a.TaskData.ByteSize() + uint64(len(a.TaskList)) + 1
 }
 
 func (a *CloseExecutionTask) ToTransferTaskInfo() (*TransferTaskInfo, error) {
@@ -763,6 +766,7 @@ func (a *CloseExecutionTask) ToTransferTaskInfo() (*TransferTaskInfo, error) {
 		TargetDomainID:      a.DomainID,
 		TargetWorkflowID:    TransferTaskTransferTargetWorkflowID,
 		TargetRunID:         TransferTaskTransferTargetRunID,
+		SkipVisibility:      a.SkipVisibility,
 	}, nil
 }
 

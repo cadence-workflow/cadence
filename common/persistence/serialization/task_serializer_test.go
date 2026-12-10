@@ -88,6 +88,18 @@ func TestTaskSerializerThriftRW(t *testing.T) {
 		},
 		{
 			category: persistence.HistoryTaskCategoryTransfer,
+			task: &persistence.CloseExecutionTask{
+				WorkflowIdentifier: workflowIdentifier,
+				TaskData: persistence.TaskData{
+					Version:             3,
+					TaskID:              3,
+					VisibilityTimestamp: time.Unix(3, 3),
+				},
+				SkipVisibility: true,
+			},
+		},
+		{
+			category: persistence.HistoryTaskCategoryTransfer,
 			task: &persistence.CancelExecutionTask{
 				WorkflowIdentifier: workflowIdentifier,
 				TaskData: persistence.TaskData{

@@ -355,7 +355,8 @@ func (t *transferActiveTaskExecutor) processCloseExecution(
 	ctx context.Context,
 	task *persistence.CloseExecutionTask,
 ) error {
-	return t.processCloseExecutionTaskHelper(ctx, task, true, true, true)
+	// with SkipVisibility, the visibility queue records the workflow close
+	return t.processCloseExecutionTaskHelper(ctx, task, !task.SkipVisibility, true, true)
 }
 
 func (t *transferActiveTaskExecutor) processRecordWorkflowClosed(
@@ -500,9 +501,12 @@ func (t *transferActiveTaskExecutor) processCloseExecutionTaskHelper(
 	domainName := mutableState.GetDomainEntry().GetInfo().Name
 	children := mutableState.GetPendingChildExecutionInfos()
 
-	record, err := t.newClosedVisibilityRecord(ctx, mutableState, domainEntry, completionEvent)
-	if err != nil {
-		return err
+	var record *visibilityRecord
+	if recordWorkflowClosed {
+		record, err = t.newClosedVisibilityRecord(ctx, mutableState, domainEntry, completionEvent)
+		if err != nil {
+			return err
+		}
 	}
 
 	// we've gathered all necessary information from mutable state.

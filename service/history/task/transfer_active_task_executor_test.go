@@ -865,6 +865,57 @@ func (s *transferActiveTaskExecutorSuite) testProcessCloseExecutionWithParent(
 	}
 }
 
+func (s *transferActiveTaskExecutorSuite) TestProcessCloseExecution_SkipVisibility() {
+	workflowExecution, mutableState, decisionCompletionID, err := test.SetupWorkflowWithCompletedDecision(s.T(), s.mockShard, s.domainID)
+	s.NoError(err)
+	executionInfo := mutableState.GetExecutionInfo()
+	parentInitiatedID := int64(3222)
+	parentExecution := types.WorkflowExecution{
+		WorkflowID: "some random parent workflow ID",
+		RunID:      uuid.New(),
+	}
+	executionInfo.ParentDomainID = constants.TestDomainID
+	executionInfo.ParentWorkflowID = parentExecution.WorkflowID
+	executionInfo.ParentRunID = parentExecution.RunID
+	executionInfo.InitiatedID = parentInitiatedID
+
+	event := test.AddCompleteWorkflowEvent(mutableState, decisionCompletionID, nil)
+
+	transferTask := s.newTransferTaskFromInfo(&persistence.CloseExecutionTask{
+		WorkflowIdentifier: persistence.WorkflowIdentifier{
+			DomainID:   s.domainID,
+			WorkflowID: workflowExecution.GetWorkflowID(),
+			RunID:      workflowExecution.GetRunID(),
+		},
+		TaskData: persistence.TaskData{
+			Version: s.version,
+			TaskID:  int64(59),
+		},
+		SkipVisibility: true,
+	})
+
+	persistenceMutableState, err := test.CreatePersistenceMutableState(s.T(), mutableState, event.ID, event.Version)
+	s.NoError(err)
+	s.mockExecutionMgr.On("GetWorkflowExecution", mock.Anything, mock.Anything).Return(&persistence.GetWorkflowExecutionResponse{State: persistenceMutableState}, nil)
+	startVersion, err := mutableState.GetStartVersion()
+	s.NoError(err)
+	// the task still replies to the parent
+	s.mockHistoryClient.EXPECT().RecordChildExecutionCompleted(gomock.Any(), &types.RecordChildExecutionCompletedRequest{
+		DomainUUID:          constants.TestDomainID,
+		WorkflowExecution:   &parentExecution,
+		InitiatedID:         parentInitiatedID,
+		CompletedExecution:  &workflowExecution,
+		CompletionEvent:     event,
+		FirstExecutionRunID: executionInfo.FirstExecutionRunID,
+		ChildStartVersion:   common.Int64Ptr(startVersion),
+	}).Return(nil).Times(1)
+
+	_, err = s.transferActiveTaskExecutor.Execute(transferTask)
+	s.NoError(err)
+	// the visibility queue records the workflow close
+	s.mockVisibilityMgr.AssertNotCalled(s.T(), "RecordWorkflowExecutionClosed", mock.Anything, mock.Anything)
+}
+
 func (s *transferActiveTaskExecutorSuite) TestProcessCloseExecution_NoParent() {
 
 	workflowExecution, mutableState, decisionCompletionID, err := test.SetupWorkflowWithCompletedDecision(s.T(), s.mockShard, s.domainID)

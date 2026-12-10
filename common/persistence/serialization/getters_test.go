@@ -173,6 +173,7 @@ func TestGettersForInfos(t *testing.T) {
 			OriginalTaskList:        "originalTaskList",
 			OriginalTaskListKind:    types.TaskListKindEphemeral,
 			SemaphoreName:           "semaphoreName",
+			SkipVisibility:          true,
 		},
 		&TimerTaskInfo{
 			DomainID:        taskDomainID,
