@@ -21,13 +21,17 @@
 package authorization
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/MicahParks/keyfunc/v2"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/yarpc/api/encoding"
@@ -297,6 +301,12 @@ func Test_oauthAuthority_validateTTL(t *testing.T) {
 			ttlConfig: 1,
 			wantErr:   assert.Error,
 		},
+		{
+			name:      "Claims with TTL but without IAT will fail TTL validation instead of panicking",
+			claims:    &JWTClaims{TTL: 60},
+			ttlConfig: 500,
+			wantErr:   assert.Error,
+		},
 	}
 
 	for _, tt := range tests {
@@ -453,6 +463,37 @@ func Test_oauthAuthority_parseExternal(t *testing.T) {
 			wantGroups: "",
 			wantAdmin:  false,
 		},
+		{
+			name: "admin and TTL decoded from the token are cleared when no admin path is configured",
+			config: config.OAuthAuthorizer{
+				Provider: &config.OAuthProvider{},
+			},
+			mapToken:  map[string]interface{}{"admin": true, "ttl": float64(60)},
+			claims:    &JWTClaims{Admin: true, TTL: 60},
+			wantErr:   assert.NoError,
+			wantAdmin: false,
+		},
+		{
+			name: "admin decoded from the token is overridden by the configured admin path",
+			config: config.OAuthAuthorizer{
+				Provider: &config.OAuthProvider{
+					AdminAttributePath: "\"cognito:groups\" | contains(@, 'not-a-group')",
+				},
+			},
+			mapToken:  claim,
+			claims:    &JWTClaims{Admin: true},
+			wantErr:   assert.NoError,
+			wantAdmin: false,
+		},
+		{
+			name: "groups decoded from the token are kept when no groups path is configured",
+			config: config.OAuthAuthorizer{
+				Provider: &config.OAuthProvider{},
+			},
+			claims:     &JWTClaims{Groups: "group1"},
+			wantErr:    assert.NoError,
+			wantGroups: "group1",
+		},
 	}
 
 	for _, tt := range tests {
@@ -461,10 +502,202 @@ func Test_oauthAuthority_parseExternal(t *testing.T) {
 				config: tt.config,
 			}
 			actualClaim := &JWTClaims{}
+			if tt.claims != nil {
+				actualClaim = tt.claims
+			}
 			err := a.parseExternal(tt.mapToken, actualClaim)
 			tt.wantErr(t, err)
 			assert.Equal(t, tt.wantGroups, actualClaim.Groups)
 			assert.Equal(t, tt.wantAdmin, actualClaim.Admin)
+			if err == nil {
+				assert.Zero(t, actualClaim.TTL)
+			}
 		})
 	}
+}
+
+// TestOAuthAuthorizeClaimHandling signs real tokens with an internal key and an external
+// (JWKS) key and runs them through Authorize, covering how claims grant or deny access.
+func TestOAuthAuthorizeClaimHandling(t *testing.T) {
+	const (
+		domainName = "test-domain"
+		idpKID     = "idp-key"
+	)
+
+	internalKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	externalKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	jwks := keyfunc.NewGiven(map[string]keyfunc.GivenKey{
+		idpKID: keyfunc.NewGivenRSA(&externalKey.PublicKey, keyfunc.GivenKeyOptions{Algorithm: jwt.SigningMethodRS256.Name}),
+	})
+
+	now := time.Now()
+	validClaims := func(extra jwt.MapClaims) jwt.MapClaims {
+		claims := jwt.MapClaims{"iat": now.Unix(), "exp": now.Add(time.Minute).Unix()}
+		for k, v := range extra {
+			claims[k] = v
+		}
+		return claims
+	}
+
+	tests := []struct {
+		name string
+		// signing
+		signWithExternalKey bool
+		kid                 string
+		claims              jwt.MapClaims
+		// authorizer setup
+		withInternalKey bool
+		withJWKS        bool
+		provider        *config.OAuthProvider
+		domainData      map[string]string
+		permission      Permission
+		// expectation
+		want Decision
+	}{
+		{
+			name:            "internal token without groups is denied when domain read groups is empty",
+			claims:          validClaims(jwt.MapClaims{"Groups": ""}),
+			withInternalKey: true,
+			domainData:      map[string]string{constants.DomainDataKeyForReadGroups: ""},
+			permission:      PermissionRead,
+			want:            DecisionDeny,
+		},
+		{
+			name:            "internal token without groups is denied when domain read groups has extra spaces",
+			claims:          validClaims(jwt.MapClaims{"Groups": ""}),
+			withInternalKey: true,
+			domainData:      map[string]string{constants.DomainDataKeyForReadGroups: "a  b "},
+			permission:      PermissionRead,
+			want:            DecisionDeny,
+		},
+		{
+			name:            "internal token with a matching group is allowed",
+			claims:          validClaims(jwt.MapClaims{"Groups": "x b"}),
+			withInternalKey: true,
+			domainData:      map[string]string{constants.DomainDataKeyForReadGroups: "a  b "},
+			permission:      PermissionRead,
+			want:            DecisionAllow,
+		},
+		{
+			name:            "internal token with TTL but without iat is denied without panicking",
+			claims:          jwt.MapClaims{"TTL": 60, "Groups": "a"},
+			withInternalKey: true,
+			domainData:      map[string]string{constants.DomainDataKeyForReadGroups: "a"},
+			permission:      PermissionRead,
+			want:            DecisionDeny,
+		},
+		{
+			name:                "external token claiming admin is not admin when no admin path is configured",
+			signWithExternalKey: true,
+			kid:                 idpKID,
+			claims:              validClaims(jwt.MapClaims{"iss": "https://idp.example", "admin": true}),
+			withJWKS:            true,
+			provider:            &config.OAuthProvider{},
+			domainData:          map[string]string{constants.DomainDataKeyForReadGroups: "a"},
+			permission:          PermissionRead,
+			want:                DecisionDeny,
+		},
+		{
+			name:                "external token is admin when the configured admin path says so",
+			signWithExternalKey: true,
+			kid:                 idpKID,
+			claims:              validClaims(jwt.MapClaims{"iss": "https://idp.example", "is_admin": true}),
+			withJWKS:            true,
+			provider:            &config.OAuthProvider{AdminAttributePath: "is_admin"},
+			domainData:          map[string]string{},
+			permission:          PermissionRead,
+			want:                DecisionAllow,
+		},
+		{
+			name:                "external token using the internal issuer is rejected when no internal key is configured",
+			signWithExternalKey: true,
+			kid:                 idpKID,
+			claims:              validClaims(jwt.MapClaims{"iss": jwtInternalIssuer, "is_admin": false, "Admin": true}),
+			withJWKS:            true,
+			provider:            &config.OAuthProvider{AdminAttributePath: "is_admin"},
+			domainData:          map[string]string{},
+			permission:          PermissionRead,
+			want:                DecisionDeny,
+		},
+		{
+			name:                "external token using the internal issuer is rejected when an internal key is configured",
+			signWithExternalKey: true,
+			kid:                 idpKID,
+			claims:              validClaims(jwt.MapClaims{"iss": jwtInternalIssuer, "Admin": true}),
+			withInternalKey:     true,
+			withJWKS:            true,
+			provider:            &config.OAuthProvider{},
+			domainData:          map[string]string{},
+			permission:          PermissionRead,
+			want:                DecisionDeny,
+		},
+		{
+			name:                "external token with a raw groups claim is still allowed when no groups path is configured",
+			signWithExternalKey: true,
+			kid:                 idpKID,
+			claims:              validClaims(jwt.MapClaims{"iss": "https://idp.example", "groups": "a"}),
+			withJWKS:            true,
+			provider:            &config.OAuthProvider{},
+			domainData:          map[string]string{constants.DomainDataKeyForReadGroups: "a"},
+			permission:          PermissionRead,
+			want:                DecisionAllow,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			signingKey := internalKey
+			if tt.signWithExternalKey {
+				signingKey = externalKey
+			}
+			token := jwt.NewWithClaims(jwt.SigningMethodRS256, tt.claims)
+			if tt.kid != "" {
+				token.Header["kid"] = tt.kid
+			}
+			signed, err := token.SignedString(signingKey)
+			require.NoError(t, err)
+
+			ctx, call := encoding.NewInboundCall(context.Background())
+			require.NoError(t, call.ReadFromRequest(&transport.Request{
+				Headers: transport.NewHeaders().With(common.AuthorizationTokenHeaderName, signed),
+			}))
+
+			domainCache := cache.NewMockDomainCache(gomock.NewController(t))
+			domainCache.EXPECT().GetDomain(domainName).Return(newClaimsTestDomainEntry(domainName, tt.domainData), nil).AnyTimes()
+
+			authority := &oauthAuthority{
+				config:      config.OAuthAuthorizer{MaxJwtTTL: 3600, Provider: tt.provider},
+				domainCache: domainCache,
+				log:         log.NewNoop(),
+				parser: jwt.NewParser(
+					jwt.WithValidMethods([]string{jwt.SigningMethodRS256.Name}),
+					jwt.WithIssuedAt(),
+				),
+			}
+			if tt.withInternalKey {
+				authority.publicKey = &internalKey.PublicKey
+			}
+			if tt.withJWKS {
+				authority.jwks = jwks
+			}
+
+			result, err := authority.Authorize(ctx, &Attributes{DomainName: domainName, Permission: tt.permission})
+			assert.NoError(t, err)
+			assert.Equal(t, tt.want, result.Decision)
+		})
+	}
+}
+
+func newClaimsTestDomainEntry(name string, data map[string]string) *cache.DomainCacheEntry {
+	return cache.NewGlobalDomainCacheEntryForTest(
+		&persistence.DomainInfo{ID: name + "-id", Name: name, Data: data},
+		&persistence.DomainConfig{Retention: 1},
+		&persistence.DomainReplicationConfig{
+			ActiveClusterName: cluster.TestCurrentClusterName,
+			Clusters:          []*persistence.ClusterReplicationConfig{{ClusterName: cluster.TestCurrentClusterName}},
+		},
+		1,
+	)
 }
