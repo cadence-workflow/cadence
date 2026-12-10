@@ -28,6 +28,9 @@ import (
 
 	fuzz "github.com/google/gofuzz"
 	"github.com/stretchr/testify/assert"
+
+	"github.com/uber/cadence/common/constants"
+	"github.com/uber/cadence/common/types"
 )
 
 func TestTaskCommonMethods(t *testing.T) {
@@ -57,6 +60,7 @@ func TestTaskCommonMethods(t *testing.T) {
 		&HistoryReplicationTask{TaskData: TaskData{Version: 1, TaskID: 1, VisibilityTimestamp: timeNow}},
 		&SyncActivityTask{TaskData: TaskData{Version: 1, TaskID: 1, VisibilityTimestamp: timeNow}},
 		&FailoverMarkerTask{TaskData: TaskData{Version: 1, TaskID: 1, VisibilityTimestamp: timeNow}},
+		&WorkflowPreparingEndedTask{TaskData: TaskData{Version: 1, TaskID: 1, VisibilityTimestamp: timeNow}},
 	}
 
 	for _, task := range tasks {
@@ -109,6 +113,8 @@ func TestTaskCommonMethods(t *testing.T) {
 			assert.Equal(t, ReplicationTaskTypeSyncActivity, ty.GetTaskType())
 		case *FailoverMarkerTask:
 			assert.Equal(t, ReplicationTaskTypeFailoverMarker, ty.GetTaskType())
+		case *WorkflowPreparingEndedTask:
+			assert.Equal(t, ReplicationTaskTypeWorkflowPreparingEnded, ty.GetTaskType())
 		default:
 			t.Fatalf("Unhandled task type: %T", t)
 		}
@@ -189,6 +195,45 @@ func TestTimerTaskMapping(t *testing.T) {
 			assert.Equal(t, task, task2)
 		}
 	}
+}
+
+func TestWorkflowPreparingEndedTask(t *testing.T) {
+	task := &WorkflowPreparingEndedTask{
+		WorkflowIdentifier: WorkflowIdentifier{
+			DomainID:   "domain-id",
+			WorkflowID: "workflow-id",
+			RunID:      "run-id",
+		},
+		TaskData: TaskData{
+			Version: 10,
+			TaskID:  20,
+		},
+	}
+
+	assert.Equal(t, HistoryTaskCategoryReplication, task.GetTaskCategory())
+	assert.Equal(t, "", task.GetTaskList())
+	assert.Equal(t, "", task.GetOriginalTaskList())
+	assert.Equal(t, types.TaskListKindNormal, task.GetOriginalTaskListKind())
+	assert.Equal(t, task.WorkflowIdentifier.ByteSize()+task.TaskData.ByteSize(), task.ByteSize())
+
+	info, err := task.ToInternalReplicationTaskInfo()
+	assert.NoError(t, err)
+	assert.Equal(t, &types.ReplicationTaskInfo{
+		DomainID:     "domain-id",
+		WorkflowID:   "workflow-id",
+		RunID:        "run-id",
+		TaskType:     ReplicationTaskTypeWorkflowPreparingEnded,
+		TaskID:       20,
+		Version:      10,
+		FirstEventID: constants.EmptyEventID,
+		NextEventID:  constants.EmptyEventID,
+		ScheduledID:  constants.EmptyEventID,
+	}, info)
+
+	_, err = task.ToTransferTaskInfo()
+	assert.Error(t, err)
+	_, err = task.ToTimerTaskInfo()
+	assert.Error(t, err)
 }
 
 func TestHistoryTaskKeyComparison(t *testing.T) {
@@ -655,6 +700,7 @@ func TestIsTaskCorruptedWithAllTaskTypes(t *testing.T) {
 		&HistoryReplicationTask{WorkflowIdentifier: validIdentifier, TaskData: TaskData{Version: 1, TaskID: 1, VisibilityTimestamp: timeNow}},
 		&SyncActivityTask{WorkflowIdentifier: validIdentifier, TaskData: TaskData{Version: 1, TaskID: 1, VisibilityTimestamp: timeNow}},
 		&FailoverMarkerTask{TaskData: TaskData{Version: 1, TaskID: 1, VisibilityTimestamp: timeNow}, DomainID: "test-domain"},
+		&WorkflowPreparingEndedTask{WorkflowIdentifier: validIdentifier, TaskData: TaskData{Version: 1, TaskID: 1, VisibilityTimestamp: timeNow}},
 	}
 
 	// Test all task types with empty identifiers
@@ -683,6 +729,7 @@ func TestIsTaskCorruptedWithAllTaskTypes(t *testing.T) {
 		&HistoryReplicationTask{WorkflowIdentifier: emptyIdentifier, TaskData: TaskData{Version: 1, TaskID: 1, VisibilityTimestamp: timeNow}},
 		&SyncActivityTask{WorkflowIdentifier: emptyIdentifier, TaskData: TaskData{Version: 1, TaskID: 1, VisibilityTimestamp: timeNow}},
 		&FailoverMarkerTask{TaskData: TaskData{Version: 1, TaskID: 1, VisibilityTimestamp: timeNow}, DomainID: ""},
+		&WorkflowPreparingEndedTask{WorkflowIdentifier: emptyIdentifier, TaskData: TaskData{Version: 1, TaskID: 1, VisibilityTimestamp: timeNow}},
 	}
 
 	t.Run("All task types with valid identifiers should not be corrupted", func(t *testing.T) {
@@ -759,6 +806,42 @@ func TestHistoryTaskKeyGreaterOrEqual(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, tc.a.GreaterOrEqual(tc.b))
+		})
+	}
+}
+
+func TestVisibilityTaskTypesCategory(t *testing.T) {
+	tests := map[string]struct {
+		category HistoryTaskCategory
+		want     HistoryTaskCategory
+	}{
+		"unset means transfer": {
+			want: HistoryTaskCategoryTransfer,
+		},
+		"transfer": {
+			category: HistoryTaskCategoryTransfer,
+			want:     HistoryTaskCategoryTransfer,
+		},
+		"visibility": {
+			category: HistoryTaskCategoryVisibility,
+			want:     HistoryTaskCategoryVisibility,
+		},
+		"other categories mean transfer": {
+			category: HistoryTaskCategoryTimer,
+			want:     HistoryTaskCategoryTransfer,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			tasks := []Task{
+				&RecordWorkflowStartedTask{TaskCategory: tc.category},
+				&UpsertWorkflowSearchAttributesTask{TaskCategory: tc.category},
+				&RecordWorkflowClosedTask{TaskCategory: tc.category},
+			}
+			for _, task := range tasks {
+				assert.Equal(t, tc.want, task.GetTaskCategory(), "%T", task)
+			}
 		})
 	}
 }

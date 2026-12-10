@@ -17,7 +17,7 @@
 - Chris Warren (https://github.com/c-warren) (Uber Technologies, Inc.)
 - Diana Zawadzki (https://github.com/zawadzkidiana) (Uber Technologies, Inc.)
 - Felipe Imanishi (https://github.com/fimanishi) (Uber Technologies, Inc.)
-- Gaziza Yestemirova (https://github.com/gazi-yestemirova) (Uber Technologies, Inc.)
+- Gaziza Yestemirova (https://github.com/gazizayestemir) (Uber Technologies, Inc.)
 - Jakob Haahr Taankvist (https://github.com/jakobht) (Uber Technologies, Inc.)
 - Kevin Burns (https://github.com/Bueller87) (Uber Technologies, Inc.)
 - Nate Mortensen (https://github.com/natemort) (Uber Technologies, Inc.)

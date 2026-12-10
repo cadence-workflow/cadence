@@ -158,7 +158,10 @@ type (
 		Closeable
 		GetName() string
 		// EnqueueAsyncWorkflowMessage inserts one message. A message id that already exists for the (shard, source cluster) queue returns *ConditionFailedError.
+		// A request whose RangeID is lower than the queue's returns *ShardOwnershipLostError and writes nothing.
 		EnqueueAsyncWorkflowMessage(ctx context.Context, request *InternalEnqueueAsyncWorkflowMessageRequest) error
+		// ClaimAsyncWorkflowQueue raises the queue's range id to the request's. A queue that already holds a higher one returns *ShardOwnershipLostError.
+		ClaimAsyncWorkflowQueue(ctx context.Context, request *ClaimAsyncWorkflowQueueRequest) error
 		ReadAsyncWorkflowMessages(ctx context.Context, request *ReadAsyncWorkflowMessagesRequest) (*ReadAsyncWorkflowMessagesResponse, error)
 		GetAsyncWorkflowAckLevels(ctx context.Context, request *GetAsyncWorkflowAckLevelsRequest) (*GetAsyncWorkflowAckLevelsResponse, error)
 		UpdateAsyncWorkflowAckLevel(ctx context.Context, request *InternalUpdateAsyncWorkflowAckLevelRequest) error
@@ -1399,6 +1402,19 @@ func (t *InternalReplicationTaskInfo) ToTask() (Task, error) {
 				VisibilityTimestamp: t.CreationTime,
 			},
 			DomainID: t.DomainID,
+		}, nil
+	case ReplicationTaskTypeWorkflowPreparingEnded:
+		return &WorkflowPreparingEndedTask{
+			WorkflowIdentifier: WorkflowIdentifier{
+				DomainID:   t.DomainID,
+				WorkflowID: t.WorkflowID,
+				RunID:      t.RunID,
+			},
+			TaskData: TaskData{
+				Version:             t.Version,
+				TaskID:              t.TaskID,
+				VisibilityTimestamp: t.CreationTime,
+			},
 		}, nil
 	default:
 		return nil, fmt.Errorf("unknown task type: %d", t.TaskType)

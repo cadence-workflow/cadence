@@ -2209,6 +2209,20 @@ func (m *MockAsyncWorkflowQueueManager) EXPECT() *MockAsyncWorkflowQueueManagerM
 	return m.recorder
 }
 
+// ClaimAsyncWorkflowQueue mocks base method.
+func (m *MockAsyncWorkflowQueueManager) ClaimAsyncWorkflowQueue(ctx context.Context, request *ClaimAsyncWorkflowQueueRequest) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClaimAsyncWorkflowQueue", ctx, request)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ClaimAsyncWorkflowQueue indicates an expected call of ClaimAsyncWorkflowQueue.
+func (mr *MockAsyncWorkflowQueueManagerMockRecorder) ClaimAsyncWorkflowQueue(ctx, request any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimAsyncWorkflowQueue", reflect.TypeOf((*MockAsyncWorkflowQueueManager)(nil).ClaimAsyncWorkflowQueue), ctx, request)
+}
+
 // Close mocks base method.
 func (m *MockAsyncWorkflowQueueManager) Close() {
 	m.ctrl.T.Helper()

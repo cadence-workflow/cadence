@@ -6578,8 +6578,13 @@ func Test_createShardNameFromShardID(t *testing.T) {
 }
 
 func TestReplicateWorkflowPreparingEnded(t *testing.T) {
-	engine := &historyEngineImpl{}
-	err := engine.ReplicateWorkflowPreparingEnded(context.Background(), &types.ReplicateWorkflowPreparingEndedRequest{})
-	var badRequestErr *types.BadRequestError
-	assert.ErrorAs(t, err, &badRequestErr)
+	ctrl := gomock.NewController(t)
+	replicator := ndc.NewMockWorkflowPreparingEndedReplicator(ctrl)
+	engine := &historyEngineImpl{nDCPreparingEndedReplicator: replicator}
+	request := &types.ReplicateWorkflowPreparingEndedRequest{WorkflowID: "workflow-id"}
+	errReplicator := errors.New("replicator error")
+
+	replicator.EXPECT().ReplicateWorkflowPreparingEnded(gomock.Any(), request).Return(errReplicator)
+	err := engine.ReplicateWorkflowPreparingEnded(context.Background(), request)
+	assert.Equal(t, errReplicator, err)
 }

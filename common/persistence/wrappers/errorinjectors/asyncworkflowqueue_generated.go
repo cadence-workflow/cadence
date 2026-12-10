@@ -36,6 +36,21 @@ func NewAsyncWorkflowQueueManager(
 	}
 }
 
+func (c *injectorAsyncWorkflowQueueManager) ClaimAsyncWorkflowQueue(ctx context.Context, request *_sourcePersistence.ClaimAsyncWorkflowQueueRequest) (err error) {
+	fakeErr := generateFakeError(c.errorRate, c.starttime)
+	var forwardCall bool
+	if forwardCall = shouldForwardCallToPersistence(fakeErr); forwardCall {
+		err = c.wrapped.ClaimAsyncWorkflowQueue(ctx, request)
+	}
+
+	if fakeErr != nil {
+		logErr(c.logger, "AsyncWorkflowQueueManager.ClaimAsyncWorkflowQueue", fakeErr, forwardCall, err)
+		err = fakeErr
+		return
+	}
+	return
+}
+
 func (c *injectorAsyncWorkflowQueueManager) Close() {
 	c.wrapped.Close()
 	return

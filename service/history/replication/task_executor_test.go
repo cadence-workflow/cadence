@@ -570,3 +570,139 @@ func (s *taskExecutorSuite) TestProcess_UnknownTask() {
 	s.Error(err)
 	s.ErrorIs(err, ErrUnknownReplicationTask)
 }
+
+func TestHandleWorkflowPreparingEndedTask(t *testing.T) {
+	const (
+		sourceCluster      = "source-cluster"
+		sameShardWorkflow  = "6d89f939-e6a4-4c26-a0ed-626ce27bcc9c" // belong to shard 0
+		otherShardWorkflow = "abc"                                  // belong to shard 1
+	)
+	retryErr := &types.RetryTaskV2Error{
+		DomainID:          "test-domain-id",
+		WorkflowID:        "test-wf-id",
+		RunID:             "test-run-id",
+		StartEventID:      common.Ptr(int64(11)),
+		StartEventVersion: common.Ptr(int64(100)),
+	}
+	resendErr := fmt.Errorf("resend error")
+	applyErr := fmt.Errorf("apply error")
+
+	testCases := []struct {
+		name       string
+		workflowID string
+		mockFn     func(engine *engine.MockEngine, client *historyClient.MockClient, resender *ndc.MockHistoryResender, request *types.ReplicateWorkflowPreparingEndedRequest)
+		wantErr    error
+	}{
+		{
+			name:       "Valid: same shard applies with the engine",
+			workflowID: sameShardWorkflow,
+			mockFn: func(engine *engine.MockEngine, _ *historyClient.MockClient, _ *ndc.MockHistoryResender, request *types.ReplicateWorkflowPreparingEndedRequest) {
+				engine.EXPECT().ReplicateWorkflowPreparingEnded(gomock.Any(), request).Return(nil)
+			},
+		},
+		{
+			name:       "Valid: different shard applies with the history client",
+			workflowID: otherShardWorkflow,
+			mockFn: func(_ *engine.MockEngine, client *historyClient.MockClient, _ *ndc.MockHistoryResender, request *types.ReplicateWorkflowPreparingEndedRequest) {
+				client.EXPECT().ReplicateWorkflowPreparingEnded(gomock.Any(), request).Return(nil)
+			},
+		},
+		{
+			name:       "Valid: retry error resends the history and applies again",
+			workflowID: sameShardWorkflow,
+			mockFn: func(engine *engine.MockEngine, _ *historyClient.MockClient, resender *ndc.MockHistoryResender, request *types.ReplicateWorkflowPreparingEndedRequest) {
+				engine.EXPECT().ReplicateWorkflowPreparingEnded(gomock.Any(), request).Return(retryErr)
+				resender.EXPECT().SendSingleWorkflowHistory(
+					sourceCluster,
+					"test-domain-id",
+					"test-wf-id",
+					"test-run-id",
+					common.Ptr(int64(11)),
+					common.Ptr(int64(100)),
+					nil,
+					nil,
+				).Return(nil)
+				engine.EXPECT().ReplicateWorkflowPreparingEnded(gomock.Any(), request).Return(nil)
+			},
+		},
+		{
+			name:       "Valid: retry error with a skipped resend drops the task",
+			workflowID: sameShardWorkflow,
+			mockFn: func(engine *engine.MockEngine, _ *historyClient.MockClient, resender *ndc.MockHistoryResender, request *types.ReplicateWorkflowPreparingEndedRequest) {
+				engine.EXPECT().ReplicateWorkflowPreparingEnded(gomock.Any(), request).Return(retryErr)
+				resender.EXPECT().SendSingleWorkflowHistory(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(ndc.ErrSkipTask)
+			},
+		},
+		{
+			name:       "Invalid: retry error with a failed resend returns the retry error",
+			workflowID: sameShardWorkflow,
+			mockFn: func(engine *engine.MockEngine, _ *historyClient.MockClient, resender *ndc.MockHistoryResender, request *types.ReplicateWorkflowPreparingEndedRequest) {
+				engine.EXPECT().ReplicateWorkflowPreparingEnded(gomock.Any(), request).Return(retryErr)
+				resender.EXPECT().SendSingleWorkflowHistory(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(resendErr)
+			},
+			wantErr: retryErr,
+		},
+		{
+			name:       "Invalid: apply error is returned",
+			workflowID: sameShardWorkflow,
+			mockFn: func(engine *engine.MockEngine, _ *historyClient.MockClient, _ *ndc.MockHistoryResender, request *types.ReplicateWorkflowPreparingEndedRequest) {
+				engine.EXPECT().ReplicateWorkflowPreparingEnded(gomock.Any(), request).Return(applyErr)
+			},
+			wantErr: applyErr,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			controller := gomock.NewController(t)
+			mockShard := shard.NewTestContext(
+				t,
+				controller,
+				&persistence.ShardInfo{
+					ShardID: 0,
+					RangeID: 1,
+				},
+				config.NewForTestByShardNumber(2),
+			)
+			defer mockShard.Finish(t)
+			mockEngine := engine.NewMockEngine(controller)
+			mockResender := ndc.NewMockHistoryResender(controller)
+			executor := NewTaskExecutor(
+				sourceCluster,
+				mockShard,
+				mockShard.Resource.DomainCache,
+				mockResender,
+				mockEngine,
+				metrics.NewClient(tally.NoopScope, metrics.History, metrics.MigrationConfig{}),
+				mockShard.GetLogger(),
+			).(*taskExecutorImpl)
+
+			attributes := &types.WorkflowPreparingEndedTaskAttributes{
+				DomainID:   uuid.New(),
+				WorkflowID: tc.workflowID,
+				RunID:      uuid.New(),
+				VersionHistory: &types.VersionHistory{
+					BranchToken: []byte("branch-token"),
+					Items:       []*types.VersionHistoryItem{{EventID: 10, Version: 100}},
+				},
+			}
+			task := &types.ReplicationTask{
+				TaskType:                             types.ReplicationTaskTypeWorkflowPreparingEnded.Ptr(),
+				WorkflowPreparingEndedTaskAttributes: attributes,
+			}
+			request := &types.ReplicateWorkflowPreparingEndedRequest{
+				DomainID:       attributes.DomainID,
+				WorkflowID:     attributes.WorkflowID,
+				RunID:          attributes.RunID,
+				VersionHistory: attributes.VersionHistory,
+			}
+			tc.mockFn(mockEngine, mockShard.Resource.HistoryClient, mockResender, request)
+
+			scope, err := executor.execute(task, true)
+			require.Equal(t, metrics.WorkflowPreparingEndedTaskScope, scope)
+			require.Equal(t, tc.wantErr, err)
+		})
+	}
+}
