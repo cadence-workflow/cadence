@@ -508,7 +508,7 @@ func TestExportWorkflowExecution_NextPage(t *testing.T) {
 			token := exportContinuationToken{
 				BranchToken:      []byte("branch-token"),
 				MaxEventID:       maxEventID,
-				ShardID:          3,
+				ShardID:          common.WorkflowIDToHistoryShard(execution.WorkflowID, wh.config.NumHistoryShards),
 				Execution:        execution,
 				DomainID:         tc.domainID,
 				DomainName:       exportTestDomain,
@@ -517,6 +517,16 @@ func TestExportWorkflowExecution_NextPage(t *testing.T) {
 			}
 			nextPageToken, err := json.Marshal(token)
 			require.NoError(t, err)
+			// The branch token of the next page token is checked with the branches of the execution.
+			deps.mockHistoryClient.EXPECT().GetMutableState(gomock.Any(), &types.GetMutableStateRequest{
+				DomainUUID: exportTestDomainID,
+				Execution:  execution,
+			}).Return(&types.GetMutableStateResponse{
+				Execution: execution,
+				VersionHistories: &types.VersionHistories{
+					Histories: []*types.VersionHistory{{BranchToken: token.BranchToken}},
+				},
+			}, nil).AnyTimes()
 			if tc.invalid {
 				nextPageToken = []byte("not json")
 			}
