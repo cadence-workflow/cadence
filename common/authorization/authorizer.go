@@ -28,7 +28,6 @@ import (
 	"fmt"
 	"os"
 	"reflect"
-	"strings"
 
 	clientworker "go.uber.org/cadence/worker"
 
@@ -100,7 +99,7 @@ func (d domainData) Groups(groupType string) []string {
 	if !ok {
 		return nil
 	}
-	return strings.Split(res, groupSeparator)
+	return splitGroups(res)
 }
 
 // Authorizer is an interface for authorization
