@@ -385,9 +385,9 @@ func (m *sqlHistoryStore) DeleteHistoryBranch(
 
 	branch := request.BranchInfo
 	treeID := branch.TreeID
-	brsToDelete := branch.Ancestors
+	rangesToDelete := branch.Ancestors
 	beginNodeID := persistenceutils.GetBeginNodeID(branch)
-	brsToDelete = append(brsToDelete, &types.HistoryBranchRange{
+	rangesToDelete = append(rangesToDelete, &types.HistoryBranchRange{
 		BranchID:    branch.BranchID,
 		BeginNodeID: beginNodeID,
 	})
@@ -421,16 +421,16 @@ func (m *sqlHistoryStore) DeleteHistoryBranch(
 
 		done := false
 		// for each branch range to delete, we iterate from bottom to up, and delete up to the point according to usedNodes
-		for i := len(brsToDelete) - 1; i >= 0; i-- {
-			br := brsToDelete[i]
-			maxReferredEndNodeID, ok := usedNodes[br.BranchID]
+		for i := len(rangesToDelete) - 1; i >= 0; i-- {
+			branchRange := rangesToDelete[i]
+			maxReferredEndNodeID, ok := usedNodes[branchRange.BranchID]
 			batchSize := _defaultHistoryNodeDeleteBatch
 			if m.dc != nil {
 				batchSize = m.dc.HistoryNodeDeleteBatchSize()
 			}
 			nodeFilter := &sqlplugin.HistoryNodeFilter{
 				TreeID:   serialization.MustParseUUID(treeID),
-				BranchID: serialization.MustParseUUID(br.BranchID),
+				BranchID: serialization.MustParseUUID(branchRange.BranchID),
 				ShardID:  request.ShardID,
 				PageSize: batchSize,
 			}
@@ -445,7 +445,7 @@ func (m *sqlHistoryStore) DeleteHistoryBranch(
 				done = true
 			} else {
 				// No any branch is using this range, we can delete all of it
-				nodeFilter.MinNodeID = &br.BeginNodeID
+				nodeFilter.MinNodeID = &branchRange.BeginNodeID
 			}
 			for {
 				result, err := tx.DeleteFromHistoryNode(ctx, nodeFilter)

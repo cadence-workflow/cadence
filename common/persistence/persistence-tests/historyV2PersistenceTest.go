@@ -890,7 +890,7 @@ func (s *HistoryV2PersistenceSuite) deleteHistoryBranch(ctx context.Context, bra
 	}
 	branch := thrift.ToHistoryBranch(&branchThrift)
 	beginNodeID := persistenceutils.GetBeginNodeID(*branch)
-	brsToDelete := append(branch.Ancestors, &types.HistoryBranchRange{
+	rangesToDelete := append(branch.Ancestors, &types.HistoryBranchRange{
 		BranchID:    branch.BranchID,
 		BeginNodeID: beginNodeID,
 	})
@@ -906,9 +906,9 @@ func (s *HistoryV2PersistenceSuite) deleteHistoryBranch(ctx context.Context, bra
 		validBRsMaxEndNode := persistenceutils.GetBranchesUsedNodeIDs(brs, branch.BranchID)
 
 		minNodeID := beginNodeID
-		for i := len(brsToDelete) - 1; i >= 0; i-- {
-			br := brsToDelete[i]
-			maxReferredEndNodeID, ok := validBRsMaxEndNode[br.BranchID]
+		for i := len(rangesToDelete) - 1; i >= 0; i-- {
+			branchRange := rangesToDelete[i]
+			maxReferredEndNodeID, ok := validBRsMaxEndNode[branchRange.BranchID]
 			if ok {
 				if maxReferredEndNodeID == persistenceutils.HistoryBranchFullyInUseNodeID {
 					// A live branch still owns these nodes; do not trim them.
@@ -917,7 +917,7 @@ func (s *HistoryV2PersistenceSuite) deleteHistoryBranch(ctx context.Context, bra
 				minNodeID = maxReferredEndNodeID
 				break
 			} else {
-				minNodeID = br.BeginNodeID
+				minNodeID = branchRange.BeginNodeID
 			}
 		}
 

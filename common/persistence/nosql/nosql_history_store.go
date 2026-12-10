@@ -366,10 +366,10 @@ func (h *nosqlHistoryStore) DeleteHistoryBranch(
 
 	branch := request.BranchInfo
 	treeID := branch.TreeID
-	brsToDelete := branch.Ancestors
+	rangesToDelete := branch.Ancestors
 	beginNodeID := persistenceutils.GetBeginNodeID(branch)
 	// delete this branch and all its inherited branches
-	brsToDelete = append(brsToDelete, &types.HistoryBranchRange{
+	rangesToDelete = append(rangesToDelete, &types.HistoryBranchRange{
 		BranchID:    branch.BranchID,
 		BeginNodeID: beginNodeID,
 	})
@@ -405,12 +405,12 @@ func (h *nosqlHistoryStore) DeleteHistoryBranch(
 	usedNodes := persistenceutils.GetBranchesUsedNodeIDs(rsp.Branches, branch.BranchID)
 
 	// for each branch range to delete, we iterate from bottom to up, and delete up to the point according to usedNodes
-	// brsToDelete here includes both the current branch being operated on and its ancestors
-	for i := len(brsToDelete) - 1; i >= 0; i-- {
+	// rangesToDelete here includes both the current branch being operated on and its ancestors
+	for i := len(rangesToDelete) - 1; i >= 0; i-- {
 
-		br := brsToDelete[i]
+		branchRange := rangesToDelete[i]
 
-		maxReferredEndNodeID, branchIsReferenced := usedNodes[br.BranchID]
+		maxReferredEndNodeID, branchIsReferenced := usedNodes[branchRange.BranchID]
 		if branchIsReferenced {
 			if maxReferredEndNodeID == persistenceutils.HistoryBranchFullyInUseNodeID {
 				// A live branch still owns these nodes; do not trim them.
@@ -420,7 +420,7 @@ func (h *nosqlHistoryStore) DeleteHistoryBranch(
 			nodeFilter := &nosqlplugin.HistoryNodeFilter{
 				ShardID:   request.ShardID,
 				TreeID:    treeID,
-				BranchID:  br.BranchID,
+				BranchID:  branchRange.BranchID,
 				MinNodeID: maxReferredEndNodeID,
 			}
 			nodeFilters = append(nodeFilters, nodeFilter)
@@ -430,8 +430,8 @@ func (h *nosqlHistoryStore) DeleteHistoryBranch(
 			nodeFilter := &nosqlplugin.HistoryNodeFilter{
 				ShardID:   request.ShardID,
 				TreeID:    treeID,
-				BranchID:  br.BranchID,
-				MinNodeID: br.BeginNodeID,
+				BranchID:  branchRange.BranchID,
+				MinNodeID: branchRange.BeginNodeID,
 			}
 			nodeFilters = append(nodeFilters, nodeFilter)
 		}

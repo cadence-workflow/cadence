@@ -168,7 +168,7 @@ const HistoryBranchFullyInUseNodeID int64 = math.MaxInt64
 // Ancestor ranges from those other branches contribute their max EndNodeID for
 // branches that are not themselves still live (including the branch being deleted).
 // Algorithm:
-// 1. Mark each live branch except excludeBranchID as HistoryBranchFullyInUseNodeID.
+// 1. mark all branches for the tree present in the tree table as `fully in use` except the excluded branch, so that none of their nodes are trimmed;
 // 2. Loop over ancestor references from non-excluded branches.
 // 3. Live branches stay at HistoryBranchFullyInUseNodeID;
 // 4. Other referenced branch IDs get the largest EndNodeID.
@@ -186,13 +186,11 @@ func GetBranchesUsedNodeIDs(branches []*types.HistoryBranch, excludeBranchID str
 			continue
 		}
 		for _, an := range b.Ancestors {
-			if _, ok := used[an.BranchID]; !ok {
-				used[an.BranchID] = an.EndNodeID
-				continue
-			}
+			// branch is marked as in use already
 			if used[an.BranchID] == HistoryBranchFullyInUseNodeID {
 				continue
 			}
+			// keep the last EndNodeID referenced by a live branch, nodes before it are still in use
 			used[an.BranchID] = max(used[an.BranchID], an.EndNodeID)
 		}
 	}
