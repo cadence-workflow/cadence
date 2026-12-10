@@ -1561,6 +1561,7 @@ func TestProcessCloseExecution_StandbyChildCompletionWait(t *testing.T) {
 		parent               *types.ParentExecutionInfo
 		continuedAsNew       bool
 		recordWorkflowClosed bool
+		skipVisibility       bool
 		// the result of the domain cache for the domain of otherDomainParentInfo
 		parentDomainEntry *cache.DomainCacheEntry
 		parentDomainErr   error
@@ -1617,6 +1618,26 @@ func TestProcessCloseExecution_StandbyChildCompletionWait(t *testing.T) {
 			parentHistoryLength: common.Int64Ptr(4),
 			wantRedispatch:      true,
 		},
+		{
+			name:           "skip visibility and flag disabled",
+			parent:         parentInfo,
+			skipVisibility: true,
+		},
+		{
+			name:                "skip visibility and parent has the completion",
+			flagEnabled:         true,
+			parent:              parentInfo,
+			skipVisibility:      true,
+			parentHistoryLength: common.Int64Ptr(10),
+		},
+		{
+			name:                "skip visibility and parent does not have the completion",
+			flagEnabled:         true,
+			parent:              parentInfo,
+			skipVisibility:      true,
+			parentHistoryLength: common.Int64Ptr(4),
+			wantRedispatch:      true,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1667,9 +1688,14 @@ func TestProcessCloseExecution_StandbyChildCompletionWait(t *testing.T) {
 			persistenceMutableState, err := test.CreatePersistenceMutableState(t, mutableState, closeEvent.ID, closeEvent.Version)
 			require.NoError(t, err)
 
-			mockShard.Resource.ExecutionMgr.On("GetWorkflowExecution", mock.Anything, mock.Anything).Return(&persistence.GetWorkflowExecutionResponse{State: persistenceMutableState}, nil)
-			mockShard.Resource.VisibilityMgr.On("RecordWorkflowExecutionClosed", mock.Anything, mock.Anything).Return(nil).Once()
-			mockShard.Resource.ArchivalMetadata.On("GetVisibilityConfig").Return(archiver.NewDisabledArchvialConfig())
+			// with SkipVisibility and the flag disabled, the task has no work and does not load the workflow
+			if !tc.skipVisibility || tc.flagEnabled {
+				mockShard.Resource.ExecutionMgr.On("GetWorkflowExecution", mock.Anything, mock.Anything).Return(&persistence.GetWorkflowExecutionResponse{State: persistenceMutableState}, nil)
+			}
+			if !tc.skipVisibility {
+				mockShard.Resource.VisibilityMgr.On("RecordWorkflowExecutionClosed", mock.Anything, mock.Anything).Return(nil).Once()
+				mockShard.Resource.ArchivalMetadata.On("GetVisibilityConfig").Return(archiver.NewDisabledArchvialConfig())
+			}
 			if tc.parentHistoryLength != nil {
 				mockShard.Resource.HistoryClient.EXPECT().
 					DescribeWorkflowExecution(gomock.Any(), &types.HistoryDescribeWorkflowExecutionRequest{
@@ -1707,12 +1733,16 @@ func TestProcessCloseExecution_StandbyChildCompletionWait(t *testing.T) {
 				VisibilityTimestamp: now,
 				TaskID:              int64(59),
 			}
-			var taskInfo persistence.Task = &persistence.CloseExecutionTask{WorkflowIdentifier: workflowIdentifier, TaskData: taskData}
+			var taskInfo persistence.Task = &persistence.CloseExecutionTask{WorkflowIdentifier: workflowIdentifier, TaskData: taskData, SkipVisibility: tc.skipVisibility}
 			if tc.recordWorkflowClosed {
 				taskInfo = &persistence.RecordWorkflowClosedTask{WorkflowIdentifier: workflowIdentifier, TaskData: taskData}
 			}
 
 			_, err = executor.Execute(NewHistoryTask(mockShard, taskInfo, QueueTypeStandbyTransfer, mockShard.GetLogger(), nil, nil, nil, nil, nil))
+			if tc.skipVisibility {
+				// the visibility queue records the workflow close
+				mockShard.Resource.VisibilityMgr.AssertNotCalled(t, "RecordWorkflowExecutionClosed", mock.Anything, mock.Anything)
+			}
 			if tc.wantRedispatch {
 				require.True(t, isRedispatchErr(err), "got %v", err)
 				return

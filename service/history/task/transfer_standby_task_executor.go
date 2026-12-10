@@ -290,9 +290,16 @@ func (t *transferStandbyTaskExecutor) processCloseExecution(
 ) error {
 
 	if transferTask.SkipVisibility {
-		// recording the workflow close is the only work of a standby close execution task,
-		// and the visibility queue does it instead
-		return nil
+		domainName, err := t.shard.GetDomainCache().GetDomainName(transferTask.DomainID)
+		if err != nil {
+			return err
+		}
+		canWaitForParent := repliesToParent && t.config.EnableStandbyChildCompletionWait(domainName)
+		if !canWaitForParent {
+			// the visibility queue records the workflow close, and the task does not wait for the parent, so the task has
+			// no work
+			return nil
+		}
 	}
 
 	processTaskIfClosed := true
@@ -322,15 +329,17 @@ func (t *transferStandbyTaskExecutor) processCloseExecution(
 			return nil, err
 		}
 
-		record, err := t.newClosedVisibilityRecord(ctx, mutableState, domainEntry, completionEvent)
-		if err != nil {
-			return nil, err
-		}
-
-		// DO NOT REPLY TO PARENT
-		// since event replication should be done by active cluster
-		if err := t.recordWorkflowClosed(ctx, transferTask, record); err != nil {
-			return nil, err
+		// with SkipVisibility, the visibility queue records the workflow close
+		if !transferTask.SkipVisibility {
+			record, err := t.newClosedVisibilityRecord(ctx, mutableState, domainEntry, completionEvent)
+			if err != nil {
+				return nil, err
+			}
+			// DO NOT REPLY TO PARENT
+			// since event replication should be done by active cluster
+			if err := t.recordWorkflowClosed(ctx, transferTask, record); err != nil {
+				return nil, err
+			}
 		}
 
 		executionInfo := mutableState.GetExecutionInfo()
