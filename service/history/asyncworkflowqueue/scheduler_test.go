@@ -1,6 +1,7 @@
 package asyncworkflowqueue
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -63,8 +64,8 @@ func TestScheduler_SubmitExecutesAndAcks(t *testing.T) {
 	defer goleak.VerifyNone(t)
 
 	s := newTestScheduler(t, 2, 10)
-	s.Start()
-	defer s.Stop()
+	require.NoError(t, s.Start(context.Background()))
+	defer func() { require.NoError(t, s.Stop(context.Background())) }()
 
 	executed := make(chan struct{})
 	tk := newFakeTask(func() error { close(executed); return nil })
@@ -87,8 +88,8 @@ func TestScheduler_ExecuteErrorNacksWithError(t *testing.T) {
 	defer goleak.VerifyNone(t)
 
 	s := newTestScheduler(t, 1, 10)
-	s.Start()
-	defer s.Stop()
+	require.NoError(t, s.Start(context.Background()))
+	defer func() { require.NoError(t, s.Stop(context.Background())) }()
 
 	boom := errors.New("boom")
 	tk := newFakeTask(func() error { return boom })
@@ -106,8 +107,8 @@ func TestScheduler_SubmitAfterStopReturnsError(t *testing.T) {
 	defer goleak.VerifyNone(t)
 
 	s := newTestScheduler(t, 1, 10)
-	s.Start()
-	s.Stop()
+	require.NoError(t, s.Start(context.Background()))
+	require.NoError(t, s.Stop(context.Background()))
 
 	err := s.Submit(newFakeTask(func() error { return nil }))
 	assert.ErrorIs(t, err, ctask.ErrTaskProcessorClosed)
@@ -117,7 +118,7 @@ func TestScheduler_StopDrainsQueuedTasksWithNackNil(t *testing.T) {
 	defer goleak.VerifyNone(t)
 
 	s := newTestScheduler(t, 1, 10)
-	s.Start()
+	require.NoError(t, s.Start(context.Background()))
 
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -129,7 +130,7 @@ func TestScheduler_StopDrainsQueuedTasksWithNackNil(t *testing.T) {
 	require.NoError(t, s.Submit(queued))
 
 	stopped := make(chan struct{})
-	go func() { s.Stop(); close(stopped) }()
+	go func() { assert.NoError(t, s.Stop(context.Background())); close(stopped) }()
 
 	select {
 	case err := <-queued.nacked:
@@ -145,4 +146,42 @@ func TestScheduler_StopDrainsQueuedTasksWithNackNil(t *testing.T) {
 		t.Fatal("Stop did not return")
 	}
 	assert.Equal(t, ctask.TaskStateCanceled, queued.State())
+}
+
+func TestScheduler_StopReturnsWhenContextEndsBeforeTheWorkersExit(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	s := newTestScheduler(t, 1, 10)
+	require.NoError(t, s.Start(context.Background()))
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	require.NoError(t, s.Submit(newFakeTask(func() error { close(started); <-release; return nil })))
+	<-started // the only worker is busy, so the pool cannot finish stopping
+
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	assert.ErrorIs(t, s.Stop(expired), context.Canceled)
+
+	close(release)
+	// The pool keeps shutting down in the background; a second Stop waits for it.
+	require.NoError(t, s.Stop(context.Background()))
+}
+
+func TestScheduler_StopBeforeStartIsANoOpAndStartIsIdempotent(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	s := newTestScheduler(t, 1, 10)
+	require.NoError(t, s.Stop(context.Background()))
+	require.NoError(t, s.Start(context.Background()))
+	require.NoError(t, s.Start(context.Background()))
+
+	tk := newFakeTask(func() error { return nil })
+	require.NoError(t, s.Submit(tk))
+	select {
+	case <-tk.acked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("task was not acked")
+	}
+	require.NoError(t, s.Stop(context.Background()))
 }
