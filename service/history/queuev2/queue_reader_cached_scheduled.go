@@ -369,8 +369,10 @@ func (q *cachedScheduledQueueReader) prefetch() error {
 	q.prefetchTargetUpper = persistence.MinimumHistoryTaskKey
 	q.prefetchCancel = nil
 
+	// If the reader is being stopped during the prefetch, exit early.
 	if q.ctx.Err() != nil {
-		return nil // stopping
+		q.logger.Info("prefetch result discarded, reader is stopping")
+		return nil
 	}
 
 	if q.isDisabled() {
@@ -381,6 +383,8 @@ func (q *cachedScheduledQueueReader) prefetch() error {
 		return nil
 	}
 
+	// The cache was cleared during the fetch, so this result can miss tasks Inject dropped meanwhile.
+	// Installing it would mark those tasks as cached, and they would never fire.
 	if prefetchCtx.Err() != nil {
 		q.metrics.IncCounter(metrics.CachedQueuePrefetchGapDetectedCounter)
 		q.logger.Info("cache cleared during prefetch, discarding fetched data",
