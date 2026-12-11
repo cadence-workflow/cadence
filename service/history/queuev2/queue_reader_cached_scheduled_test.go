@@ -1755,6 +1755,7 @@ func TestCachedQueueReader_Prefetch(t *testing.T) {
 		wantErr               bool
 		wantLower             persistence.HistoryTaskKey
 		wantUpper             persistence.HistoryTaskKey
+		wantUncovered         []persistence.Task
 		wantOutcomeMetricName string
 		wantLatencyMetric     bool
 	}{
@@ -1974,6 +1975,138 @@ func TestCachedQueueReader_Prefetch(t *testing.T) {
 			wantUpper:         someUpper,
 			wantLatencyMetric: true, // fetch ran (DB round-trip) before the mode-switch discard, so latency is recorded
 		},
+		{
+			// The race behind #8866: the prefetch starts on an empty cache, a persistence error clears
+			// the cache mid-fetch, and a freshly persisted task is injected and dropped. The stale
+			// result must not be installed, or the cache would claim to cover the dropped task.
+			name:      "clear and inject during fetch on empty cache: discards stale result, task not covered",
+			initLower: persistence.MinimumHistoryTaskKey,
+			initUpper: persistence.MinimumHistoryTaskKey,
+			setupMocks: func(base *MockQueueReader, queue *MockInMemQueue, r *cachedScheduledQueueReader) {
+				queue.EXPECT().Len().Return(0).AnyTimes()
+				queue.EXPECT().Clear()
+				base.EXPECT().GetTask(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ *GetTaskRequest) (*GetTaskResponse, error) {
+						r.Clear()
+						r.Inject([]persistence.Task{t1})
+						// Data read before t1 was persisted.
+						return &GetTaskResponse{
+							Tasks:    nil,
+							Progress: &GetTaskProgress{NextTaskKey: maxKey},
+						}, nil
+					},
+				)
+			},
+			wantErr:               true,
+			wantLower:             persistence.MinimumHistoryTaskKey,
+			wantUpper:             persistence.MinimumHistoryTaskKey,
+			wantUncovered:         []persistence.Task{t1},
+			wantOutcomeMetricName: "cached_queue_prefetch_gap_detected",
+			wantLatencyMetric:     true,
+		},
+		{
+			name:      "clear during fetch on empty cache: discards stale result",
+			initLower: persistence.MinimumHistoryTaskKey,
+			initUpper: persistence.MinimumHistoryTaskKey,
+			setupMocks: func(base *MockQueueReader, queue *MockInMemQueue, r *cachedScheduledQueueReader) {
+				queue.EXPECT().Len().Return(0).AnyTimes()
+				queue.EXPECT().Clear()
+				base.EXPECT().GetTask(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ *GetTaskRequest) (*GetTaskResponse, error) {
+						r.Clear()
+						return &GetTaskResponse{
+							Tasks:    nil,
+							Progress: &GetTaskProgress{NextTaskKey: maxKey},
+						}, nil
+					},
+				)
+			},
+			wantErr:               true,
+			wantLower:             persistence.MinimumHistoryTaskKey,
+			wantUpper:             persistence.MinimumHistoryTaskKey,
+			wantOutcomeMetricName: "cached_queue_prefetch_gap_detected",
+			wantLatencyMetric:     true,
+		},
+		{
+			name:      "clear during fetch on non-empty cache: discards stale result",
+			initLower: someLower,
+			initUpper: someUpper,
+			setupMocks: func(base *MockQueueReader, queue *MockInMemQueue, r *cachedScheduledQueueReader) {
+				queue.EXPECT().Len().Return(0).AnyTimes()
+				queue.EXPECT().Clear()
+				base.EXPECT().GetTask(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ *GetTaskRequest) (*GetTaskResponse, error) {
+						r.Clear()
+						return &GetTaskResponse{
+							Tasks:    nil,
+							Progress: &GetTaskProgress{NextTaskKey: maxKey},
+						}, nil
+					},
+				)
+			},
+			wantErr:               true,
+			wantLower:             persistence.MinimumHistoryTaskKey,
+			wantUpper:             persistence.MinimumHistoryTaskKey,
+			wantOutcomeMetricName: "cached_queue_prefetch_gap_detected",
+			wantLatencyMetric:     true,
+		},
+		{
+			name:      "clear cancels the in-flight fetch: discarded, not counted as failure",
+			initLower: persistence.MinimumHistoryTaskKey,
+			initUpper: persistence.MinimumHistoryTaskKey,
+			setupMocks: func(base *MockQueueReader, queue *MockInMemQueue, r *cachedScheduledQueueReader) {
+				queue.EXPECT().Len().Return(0).AnyTimes()
+				queue.EXPECT().Clear()
+				base.EXPECT().GetTask(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(ctx context.Context, _ *GetTaskRequest) (*GetTaskResponse, error) {
+						r.Clear()
+						assert.ErrorIs(t, ctx.Err(), context.Canceled, "Clear must cancel the in-flight fetch")
+						return nil, context.Canceled
+					},
+				)
+			},
+			wantErr:               true,
+			wantLower:             persistence.MinimumHistoryTaskKey,
+			wantUpper:             persistence.MinimumHistoryTaskKey,
+			wantOutcomeMetricName: "cached_queue_prefetch_gap_detected",
+			wantLatencyMetric:     true,
+		},
+		{
+			name:      "mode switched to disabled and cache cleared during fetch: discarded, not counted",
+			initLower: someLower,
+			initUpper: someUpper,
+			setupMocks: func(base *MockQueueReader, queue *MockInMemQueue, r *cachedScheduledQueueReader) {
+				queue.EXPECT().Len().Return(0).AnyTimes()
+				queue.EXPECT().Clear()
+				base.EXPECT().GetTask(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ *GetTaskRequest) (*GetTaskResponse, error) {
+						r.options.Mode = dynamicproperties.GetStringPropertyFnFilteredByShardID("disabled")
+						r.Clear()
+						return nil, context.Canceled
+					},
+				)
+			},
+			wantLower:         persistence.MinimumHistoryTaskKey,
+			wantUpper:         persistence.MinimumHistoryTaskKey,
+			wantLatencyMetric: true,
+		},
+		{
+			name:      "stop during fetch: returns quietly, bounds unchanged",
+			initLower: someLower,
+			initUpper: someUpper,
+			setupMocks: func(base *MockQueueReader, queue *MockInMemQueue, r *cachedScheduledQueueReader) {
+				queue.EXPECT().Len().Return(0).AnyTimes()
+				base.EXPECT().GetTask(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ *GetTaskRequest) (*GetTaskResponse, error) {
+						r.cancel()
+						return nil, context.Canceled
+					},
+				)
+			},
+			wantLower:         someLower,
+			wantUpper:         someUpper,
+			wantLatencyMetric: true,
+		},
 	}
 
 	for _, tc := range tests {
@@ -2001,6 +2134,9 @@ func TestCachedQueueReader_Prefetch(t *testing.T) {
 			gotLower := r.inclusiveLowerBound
 			gotUpper := r.exclusiveUpperBound
 			gotBufferLen := len(r.pendingInjectBuffer)
+			for _, task := range tc.wantUncovered {
+				assert.False(t, r.isTaskCovered(task.GetTaskKey()), "task %v must not be served from cache", task.GetTaskKey())
+			}
 			r.mu.RUnlock()
 
 			if tc.wantErr {
