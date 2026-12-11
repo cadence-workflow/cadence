@@ -2,7 +2,6 @@ package matching
 
 import (
 	"regexp"
-	"strconv"
 
 	"github.com/dgryski/go-farm"
 
@@ -64,7 +63,7 @@ func (d *TaskListDifferentiator) TaskListShard(domainID, taskListName string) Ta
 	excludedAsShortLived := d.excludeShortLivedTaskLists() && uuidRegexp.MatchString(taskListName)
 
 	if d.shardTaskListsByHash() {
-		var shardIndex uint64
+		var shardIndex int
 		if d.hashDomainID() {
 			shardIndex = taskListShardIndex(domainID, taskListName, d.shardCount)
 		} else {
@@ -72,10 +71,10 @@ func (d *TaskListDifferentiator) TaskListShard(domainID, taskListName string) Ta
 		}
 		// Onboard the first percentageOnboarded percent of shards, so every task list in a shard
 		// gets the same decision.
-		if excludedAsShortLived || !d.percentageOnboarded.ShardOnboarded(int(shardIndex)) {
+		if excludedAsShortLived || !d.percentageOnboarded.ShardOnboarded(shardIndex) {
 			return TaskListShard{id: "", onboardedToShardDistributor: false}
 		}
-		return TaskListShard{id: formatShardID(shardIndex), onboardedToShardDistributor: true}
+		return TaskListShard{id: shardmanager.FormatShardKey(shardIndex), onboardedToShardDistributor: true}
 	}
 
 	hash := farm.Fingerprint64([]byte(taskListName))
@@ -104,32 +103,26 @@ func (d *TaskListDifferentiator) ShardCount() int {
 // TaskListToShard returns which of shardCount shards a task list hashes to by domain ID and name.
 func TaskListToShard(domainID, taskListName string, shardCount int) string {
 	shardIndex := taskListShardIndex(domainID, taskListName, shardCount)
-	return formatShardID(shardIndex)
+	return shardmanager.FormatShardKey(shardIndex)
 }
 
 // TaskListNameToShard returns which of shardCount shards a task list hashes to by name alone, which
 // is its shard while matching.hashDomainIDForShardManager is disabled.
 func TaskListNameToShard(taskListName string, shardCount int) string {
 	shardIndex := taskListNameShardIndex(taskListName, shardCount)
-	return formatShardID(shardIndex)
+	return shardmanager.FormatShardKey(shardIndex)
 }
 
 // The domain ID is hashed too, so task lists that share a name across domains spread over the shards.
-func taskListShardIndex(domainID, taskListName string, shardCount int) uint64 {
+func taskListShardIndex(domainID, taskListName string, shardCount int) int {
 	hash := farm.Fingerprint64([]byte(domainID + "/" + taskListName))
-	return hash % uint64(shardCount)
+	return int(hash % uint64(shardCount))
 }
 
 // taskListNameShardIndex puts every task list with the same name in the same shard, whatever its domain.
-func taskListNameShardIndex(taskListName string, shardCount int) uint64 {
+func taskListNameShardIndex(taskListName string, shardCount int) int {
 	hash := farm.Fingerprint64([]byte(taskListName))
-	return hash % uint64(shardCount)
-}
-
-// formatShardID formats a shard index the way the shard manager formats the shard IDs of a fixed
-// namespace.
-func formatShardID(shardIndex uint64) string {
-	return strconv.FormatUint(shardIndex, 10)
+	return int(hash % uint64(shardCount))
 }
 
 func isbelowPercentage(hash uint64, percentageOnboarded int) bool {
