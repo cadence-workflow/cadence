@@ -272,6 +272,7 @@ func TestNewConfig(t *testing.T) {
 		"EnableDeterministicChildWorkflowRequestID":              {dynamicproperties.EnableDeterministicChildWorkflowRequestID, true},
 		"EnableExistingChildWorkflowRunHandling":                 {dynamicproperties.EnableExistingChildWorkflowRunHandling, true},
 		"EnableChildWorkflowStaleBranchReplacement":              {dynamicproperties.EnableChildWorkflowStaleBranchReplacement, true},
+		"EnableStandbyChildCompletionWait":                       {dynamicproperties.EnableStandbyChildCompletionWait, true},
 		"GlobalRatelimiterNewDataWeight":                         {dynamicproperties.HistoryGlobalRatelimiterNewDataWeight, 17.0},
 		"GlobalRatelimiterUpdateInterval":                        {dynamicproperties.GlobalRatelimiterUpdateInterval, time.Second},
 		"GlobalRatelimiterDecayAfter":                            {dynamicproperties.HistoryGlobalRatelimiterDecayAfter, time.Second},

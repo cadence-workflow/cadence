@@ -1,0 +1,66 @@
+# Test that the parent gets the completion of a child that closed on the old active cluster, when the completed event of
+# the parent is not on the current branch of the new active cluster.
+#
+# Replication of shard 0 (shard of completion-lost-parent) sends one task per batch and waits 15s per batch, see the
+# dynamic config. The child is on shard 3, so it replicates without delay.
+# 1. At ~1s cluster0 writes the initiated event, starts the child and records its start in the parent. The child runs
+#    for 10s, and at ~11s cluster0 records the completion of the child in the parent.
+# 2. Cluster1 gets one task of the parent every 15s. When it has the started event, the domain fails over to cluster1.
+#    The started event comes with a decision task, so cluster1 completes that decision and writes events of the parent
+#    with its version.
+# 3. The completed event of the parent from cluster0 arrives later on a branch that is not the current branch.
+#    Replication reapplies only signals, so the current branch of the parent does not get the completion.
+# 4. Cluster1 got the close of the child before the failover. The close task of the child waits until the parent has the
+#    completion, so after the failover it runs as active and sends the completion to the parent.
+#
+# Without the wait of the standby close task, the parent never gets the completion of the child and times out.
+
+clusters:
+  cluster0:
+    grpcEndpoint: "cadence-cluster0:7833"
+  cluster1:
+    grpcEndpoint: "cadence-cluster1:7833"
+
+primaryCluster: "cluster0"
+
+domains:
+  test-domain:
+    activeClusterName: cluster0
+
+operations:
+  # the child completion-lost-child-0 is on shard 3
+  - op: start_workflow
+    at: 0s
+    workflowType: child-workflow-loop
+    workflowID: completion-lost-parent
+    cluster: cluster0
+    domain: test-domain
+    workflowExecutionStartToCloseTimeout: 200s
+    childWorkflowID: completion-lost-child
+    childWorkflowCount: 1
+    childWorkflowTimeout: 100s
+    childWorkflowDuration: 10s
+
+  # the started event arrives at ~45s to ~75s
+  - op: wait_for_history_event
+    at: 1s
+    workflowID: completion-lost-parent
+    cluster: cluster1
+    domain: test-domain
+    eventType: ChildWorkflowExecutionStarted
+    eventCount: 1
+    timeout: 120s
+
+  # runs as soon as the wait above returns
+  - op: change_active_clusters
+    at: 2s
+    domain: test-domain
+    newActiveCluster: cluster1
+
+  - op: validate
+    at: 150s
+    workflowID: completion-lost-parent
+    cluster: cluster1
+    domain: test-domain
+    want:
+      status: completed

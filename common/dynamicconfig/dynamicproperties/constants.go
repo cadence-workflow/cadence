@@ -2431,6 +2431,17 @@ const (
 	// Allowed filters: DomainName
 	EnableChildWorkflowStaleBranchReplacement
 
+	// EnableStandbyChildCompletionWait keeps the close task of a child pending on a standby cluster until the parent on
+	// this cluster has the completion of the child. If the domain fails over before the parent gets the completion, the
+	// task runs as active and sends the completion to the parent. Without it, the parent can miss the completion if the
+	// old active cluster did not record it, or if the recorded event is not on the current branch of the new active
+	// cluster.
+	// KeyName: history.enableStandbyChildCompletionWait
+	// Value type: Bool
+	// Default value: false
+	// Allowed filters: DomainName
+	EnableStandbyChildCompletionWait
+
 	// MatchingEnableClientAutoConfig enables auto config for domain and tasklist on client (worker) side
 	// KeyName: matching.enableClientAutoConfig
 	// Value type: Bool
@@ -5544,6 +5555,12 @@ var BoolKeys = map[BoolKey]DynamicBool{
 		KeyName:      "history.enableChildWorkflowStaleBranchReplacement",
 		Filters:      []Filter{DomainName},
 		Description:  "EnableChildWorkflowStaleBranchReplacement lets a child start replace a run that was started by an initiated event of the parent that is not on the current branch of the parent: a running run is terminated, and after a closed run a new execution starts whatever the workflow ID reuse policy. It applies only when EnableExistingChildWorkflowRunHandling is also enabled",
+		DefaultValue: false,
+	},
+	EnableStandbyChildCompletionWait: {
+		KeyName:      "history.enableStandbyChildCompletionWait",
+		Filters:      []Filter{DomainName},
+		Description:  "EnableStandbyChildCompletionWait keeps the close task of a child pending on a standby cluster until the parent on this cluster has the completion of the child, so after a failover the task sends the completion to the parent",
 		DefaultValue: false,
 	},
 	MatchingEnableClientAutoConfig: {

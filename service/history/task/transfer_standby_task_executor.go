@@ -22,9 +22,11 @@ package task
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/uber/cadence/client/history"
 	"github.com/uber/cadence/common/constants"
 	"github.com/uber/cadence/common/log"
 	"github.com/uber/cadence/common/log/tag"
@@ -44,9 +46,27 @@ type (
 		*transferTaskExecutorBase
 
 		clusterName            string
+		historyClient          history.Client
 		historyResender        ndc.HistoryResender
 		getRemoteClusterNameFn func(context.Context, persistence.Task) (string, error)
 		dlqWriter              TaskDLQWriter
+	}
+
+	// childCompletionInfo has the data that the close task of a child uses to check if the parent has the child
+	// completion event
+	childCompletionInfo struct {
+		parentDomainID   string
+		parentWorkflowID string
+		parentRunID      string
+		initiatedID      int64
+		childWorkflowID  string
+		childRunID       string
+		childFirstRunID  string
+		childDomainID    string
+		childDomainName  string
+		childStartTime   time.Time
+		childRetention   time.Duration
+		parentRetention  time.Duration
 	}
 )
 
@@ -71,6 +91,7 @@ func NewTransferStandbyTaskExecutor(
 			dlqWriter,
 		),
 		clusterName:     clusterName,
+		historyClient:   shard.GetService().GetHistoryClient(),
 		historyResender: historyResender,
 		getRemoteClusterNameFn: func(ctx context.Context, taskInfo persistence.Task) (string, error) {
 			if shard.GetConfig().EnableTransferQueueV2(shard.GetShardID()) {
@@ -110,12 +131,13 @@ func (t *transferStandbyTaskExecutor) Execute(task Task) (ExecuteResponse, error
 	case *persistence.DecisionTask:
 		return executeResponse, t.processDecisionTask(ctx, transferTask)
 	case *persistence.CloseExecutionTask:
-		return executeResponse, t.processCloseExecution(ctx, transferTask)
+		return executeResponse, t.processCloseExecution(ctx, transferTask, true)
 	case *persistence.RecordWorkflowClosedTask:
+		// the active task only records the visibility, it does not reply to the parent
 		return executeResponse, t.processCloseExecution(ctx, &persistence.CloseExecutionTask{
 			WorkflowIdentifier: transferTask.WorkflowIdentifier,
 			TaskData:           transferTask.TaskData,
-		})
+		}, false)
 	case *persistence.RecordChildExecutionCompletedTask:
 		// no action needed for standby
 		// check the comment in t.processCloseExecution()
@@ -264,12 +286,20 @@ func (t *transferStandbyTaskExecutor) processDecisionTask(
 func (t *transferStandbyTaskExecutor) processCloseExecution(
 	ctx context.Context,
 	transferTask *persistence.CloseExecutionTask,
+	repliesToParent bool,
 ) error {
 
 	if transferTask.SkipVisibility {
-		// recording the workflow close is the only work of a standby close execution task,
-		// and the visibility queue does it instead
-		return nil
+		domainName, err := t.shard.GetDomainCache().GetDomainName(transferTask.DomainID)
+		if err != nil {
+			return err
+		}
+		canWaitForParent := repliesToParent && t.config.EnableStandbyChildCompletionWait(domainName)
+		if !canWaitForParent {
+			// the visibility queue records the workflow close, and the task does not wait for the parent, so the task has
+			// no work
+			return nil
+		}
 	}
 
 	processTaskIfClosed := true
@@ -299,14 +329,45 @@ func (t *transferStandbyTaskExecutor) processCloseExecution(
 			return nil, err
 		}
 
-		record, err := t.newClosedVisibilityRecord(ctx, mutableState, domainEntry, completionEvent)
-		if err != nil {
-			return nil, err
+		// with SkipVisibility, the visibility queue records the workflow close
+		if !transferTask.SkipVisibility {
+			record, err := t.newClosedVisibilityRecord(ctx, mutableState, domainEntry, completionEvent)
+			if err != nil {
+				return nil, err
+			}
+			// DO NOT REPLY TO PARENT
+			// since event replication should be done by active cluster
+			if err := t.recordWorkflowClosed(ctx, transferTask, record); err != nil {
+				return nil, err
+			}
 		}
 
-		// DO NOT REPLY TO PARENT
-		// since event replication should be done by active cluster
-		return nil, t.recordWorkflowClosed(ctx, transferTask, record)
+		executionInfo := mutableState.GetExecutionInfo()
+		if !repliesToParent ||
+			!t.config.EnableStandbyChildCompletionWait(domainEntry.GetInfo().Name) ||
+			!mutableState.HasParentExecution() ||
+			executionInfo.CloseStatus == persistence.WorkflowCloseStatusContinuedAsNew {
+			return nil, nil
+		}
+		parentRetention, parentCanExistInCluster, err := t.getParentRetention(executionInfo)
+		if err != nil || !parentCanExistInCluster {
+			return nil, err
+		}
+		// the task waits until the parent has the completion, so it runs as active after a failover that comes before
+		return &childCompletionInfo{
+			parentDomainID:   executionInfo.ParentDomainID,
+			parentWorkflowID: executionInfo.ParentWorkflowID,
+			parentRunID:      executionInfo.ParentRunID,
+			initiatedID:      executionInfo.InitiatedID,
+			childWorkflowID:  executionInfo.WorkflowID,
+			childRunID:       executionInfo.RunID,
+			childFirstRunID:  executionInfo.FirstExecutionRunID,
+			childDomainID:    transferTask.DomainID,
+			childDomainName:  domainEntry.GetInfo().Name,
+			childStartTime:   executionInfo.StartTimestamp,
+			childRetention:   time.Duration(domainEntry.GetRetentionDays(executionInfo.WorkflowID)) * 24 * time.Hour,
+			parentRetention:  parentRetention,
+		}, nil
 	}
 
 	return t.processTransfer(
@@ -315,8 +376,152 @@ func (t *transferStandbyTaskExecutor) processCloseExecution(
 		transferTask,
 		0,
 		actionFn,
-		standbyTaskPostActionNoOp,
-	) // no op post action, since the entire workflow is finished
+		t.waitForChildCompletion(
+			getStandbyPostActionFn(
+				t.logger,
+				transferTask,
+				t.getCurrentTime,
+				t.config.StandbyTaskMissingEventsResendDelay(),
+				t.config.StandbyTaskMissingEventsDiscardDelay(),
+				standbyTaskPostActionNoOp,
+				standbyTaskPostActionWriteToDLQ(t.dlqWriter, t.shard, t.config.HistoryTaskDLQMode),
+			),
+		),
+	)
+}
+
+// waitForChildCompletion returns a post action that runs postActionFn while the parent on this cluster does not have the
+// completion of the child
+func (t *transferStandbyTaskExecutor) waitForChildCompletion(postActionFn standbyPostActionFn) standbyPostActionFn {
+	return func(ctx context.Context, task persistence.Task, postActionInfo interface{}, logger log.Logger) error {
+		if postActionInfo == nil {
+			return nil
+		}
+		hasCompletion, err := t.parentHasChildCompletion(ctx, postActionInfo.(*childCompletionInfo))
+		if err != nil {
+			// run the post action as if the parent does not have the completion, so that a persistent error does not stop
+			// the task from going to the DLQ or being discarded after the discard delay
+			logger.Warn("Standby close task of a child can not check the parent for the child completion", tag.Error(err))
+			return postActionFn(ctx, task, postActionInfo, logger)
+		}
+		if hasCompletion {
+			return nil
+		}
+		return postActionFn(ctx, task, postActionInfo, logger)
+	}
+}
+
+// getParentRetention returns the retention of the parent of the child. It returns false when the parent can not be on
+// this cluster, because the domain of the parent is not replicated to it.
+func (t *transferStandbyTaskExecutor) getParentRetention(executionInfo *persistence.WorkflowExecutionInfo) (time.Duration, bool, error) {
+	parentDomainEntry, err := t.shard.GetDomainCache().GetDomainByID(executionInfo.ParentDomainID)
+	var notExistsErr *types.EntityNotExistsError
+	if errors.As(err, &notExistsErr) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if !parentDomainEntry.IsGlobalDomain() || !parentDomainEntry.HasReplicationCluster(t.shard.GetClusterMetadata().GetCurrentClusterName()) {
+		return 0, false, nil
+	}
+	return time.Duration(parentDomainEntry.GetRetentionDays(executionInfo.ParentWorkflowID)) * 24 * time.Hour, true, nil
+}
+
+// parentMayAlreadyBeDeleted returns true when retention could have already deleted the parent. The parent closes after
+// the first run of the child chain starts, so retention can not delete the parent before that start time plus the
+// retention of the parent domain.
+func (t *transferStandbyTaskExecutor) parentMayAlreadyBeDeleted(ctx context.Context, info *childCompletionInfo) (bool, error) {
+	now := t.shard.GetTimeSource().Now()
+	// a run created before the first run ID was stored uses its own start time
+	chainStartTime := info.childStartTime
+	if info.childFirstRunID != "" && info.childFirstRunID != info.childRunID {
+		// the start time of a run does not change, so the first run is read from the database without its lock
+		resp, err := t.shard.GetWorkflowExecution(ctx, &persistence.GetWorkflowExecutionRequest{
+			DomainID: info.childDomainID,
+			Execution: types.WorkflowExecution{
+				WorkflowID: info.childWorkflowID,
+				RunID:      info.childFirstRunID,
+			},
+			DomainName: info.childDomainName,
+		})
+		var notExistsErr *types.EntityNotExistsError
+		switch {
+		case errors.As(err, &notExistsErr):
+			// retention of the child domain deleted the first run, so the chain started at least one child retention
+			// period ago. The chain also started before this run, so the earlier of the two times is used.
+			if childRetentionStart := now.Add(-info.childRetention); childRetentionStart.Before(chainStartTime) {
+				chainStartTime = childRetentionStart
+			}
+		case err != nil:
+			return false, err
+		default:
+			chainStartTime = resp.State.ExecutionInfo.StartTimestamp
+		}
+	}
+	return !now.Before(chainStartTime.Add(info.parentRetention)), nil
+}
+
+// parentHasChildCompletion returns true when the close task of the child can stop waiting. This is when the parent on
+// this cluster has the child completion event, the parent is closed, the parent is treated as deleted, or the pending
+// child of the parent is of another chain.
+func (t *transferStandbyTaskExecutor) parentHasChildCompletion(ctx context.Context, info *childCompletionInfo) (bool, error) {
+	parentDomainName, err := t.shard.GetDomainCache().GetDomainName(info.parentDomainID)
+	if err != nil {
+		return false, err
+	}
+	resp, err := t.historyClient.DescribeWorkflowExecution(ctx, &types.HistoryDescribeWorkflowExecutionRequest{
+		DomainUUID: info.parentDomainID,
+		Request: &types.DescribeWorkflowExecutionRequest{
+			Domain: parentDomainName,
+			Execution: &types.WorkflowExecution{
+				WorkflowID: info.parentWorkflowID,
+				RunID:      info.parentRunID,
+			},
+		},
+	})
+	var notExistsErr *types.EntityNotExistsError
+	if errors.As(err, &notExistsErr) {
+		parentMayAlreadyBeDeleted, err := t.parentMayAlreadyBeDeleted(ctx, info)
+		if err != nil || !parentMayAlreadyBeDeleted {
+			// retention can not have deleted the parent, so the parent is not on this cluster yet and gets the
+			// completion later
+			return false, err
+		}
+		// guard so that the task does not wait forever for a parent that is gone. With the history DLQ, the task goes
+		// back to the queue again and again, so it never stops without this.
+		t.logger.Warn("Standby CloseExecutionTask stops waiting for the parent because the parent is not found after its retention expired",
+			tag.WorkflowDomainID(info.parentDomainID),
+			tag.WorkflowID(info.parentWorkflowID),
+			tag.WorkflowRunID(info.parentRunID),
+			tag.WorkflowInitiatedID(info.initiatedID))
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+
+	parentInfo := resp.GetWorkflowExecutionInfo()
+	if parentInfo.CloseStatus != nil {
+		return true, nil
+	}
+	// the parent does not have the initiated event yet, so it gets the completion later
+	if parentInfo.HistoryLength < info.initiatedID {
+		return false, nil
+	}
+	for _, child := range resp.PendingChildren {
+		if child.InitiatedID != info.initiatedID || child.GetWorkflowID() != info.childWorkflowID {
+			continue
+		}
+		// the task waits when the run ID is empty (the parent has the initiated event but not the started event yet), this
+		// run, or the first run of this chain (the started event has the first run ID, and the last run of the chain sends
+		// the completion). A run ID of another chain never gets the completion of this run, so the task does not wait.
+		runID := child.GetRunID()
+		if runID == "" || runID == info.childRunID || runID == info.childFirstRunID {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func (t *transferStandbyTaskExecutor) processCancelExecution(

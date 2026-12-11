@@ -1,0 +1,39 @@
+# This file is used as dynamicconfig override for "child_failover_completion_dlq" replication simulation scenario configured via simulation/replication/testdata/replication_simulation_child_failover_completion_dlq.yaml
+system.writeVisibilityStoreName:
+  - value: "db"
+system.readVisibilityStoreName:
+  - value: "db"
+history.replicatorTaskBatchSize:
+  - value: 25
+    constraints: {}
+history.replicatorMinTaskBatchSize: # one task per batch for shard 0, the shard of completion-lost-parent
+  - value: 1
+    constraints:
+      shardID: 0
+history.replicatorMaxTaskBatchSize:
+  - value: 1
+    constraints:
+      shardID: 0
+history.ReplicationTaskProcessorStartWait: # wait before each replication batch of shard 0
+  - value: 15s
+    constraints:
+      shardID: 0
+  - value: 10ms
+history.ReplicationTaskProcessorStartWaitJitterCoefficient: # no jitter, so that the wait of shard 0 is always 15s
+  - value: 0
+    constraints:
+      shardID: 0
+history.enableStandbyChildCompletionWait:
+  - value: true
+history.standbyTaskMissingEventsResendDelay: # the age check looks at the resend time first, so it must be before the discard time
+  - value: 5s
+history.standbyTaskMissingEventsDiscardDelay: # the waiting close task of the child goes to the DLQ before the failover
+  - value: 10s
+history.historyTaskDLQMode:
+  - value: "enabled"
+history.historyTaskDLQProcessorEnabled:
+  - value: true
+history.historyTaskDLQProcessorInterval: # the sweep puts the task back as standby before the failover, and it goes back to the DLQ
+  - value: 10s
+history.historyTaskDLQProcessorFailoverJitterMaxDelay: # after the failover, the task is put back as active soon
+  - value: 1s
