@@ -1918,7 +1918,7 @@ func TestWaitForChildCompletion(t *testing.T) {
 			name:           "describe fails",
 			postActionInfo: &childCompletionInfo{parentDomainID: constants.TestDomainID, initiatedID: 5},
 			describeErr:    &types.InternalServiceError{Message: "describe"},
-			wantErr:        &types.InternalServiceError{Message: "describe"},
+			wantErr:        errPostAction,
 		},
 	}
 	for _, tc := range tests {

@@ -399,7 +399,10 @@ func (t *transferStandbyTaskExecutor) waitForChildCompletion(postActionFn standb
 		}
 		hasCompletion, err := t.parentHasChildCompletion(ctx, postActionInfo.(*childCompletionInfo))
 		if err != nil {
-			return err
+			// run the post action as if the parent does not have the completion, so that a persistent error does not stop
+			// the task from going to the DLQ or being discarded after the discard delay
+			logger.Warn("Standby close task of a child can not check the parent for the child completion", tag.Error(err))
+			return postActionFn(ctx, task, postActionInfo, logger)
 		}
 		if hasCompletion {
 			return nil
@@ -487,7 +490,7 @@ func (t *transferStandbyTaskExecutor) parentHasChildCompletion(ctx context.Conte
 		}
 		// guard so that the task does not wait forever for a parent that is gone. With the history DLQ, the task goes
 		// back to the queue again and again, so it never stops without this.
-		t.logger.Warn("Standby close task of a child does not find its parent after the parent retention, the parent is treated as deleted",
+		t.logger.Warn("Standby CloseExecutionTask stops waiting for the parent because the parent is not found after its retention expired",
 			tag.WorkflowDomainID(info.parentDomainID),
 			tag.WorkflowID(info.parentWorkflowID),
 			tag.WorkflowRunID(info.parentRunID),
