@@ -1,0 +1,63 @@
+# Test that the parent gets the completion of a child that closed on the old active cluster, when the close task of the
+# child on the new active cluster went to the history task DLQ while it waited for the parent.
+#
+# Same flow as child_failover_completion, but the standby discard delay is 10s and the history task DLQ is enabled, see
+# the dynamic config.
+# 1. At ~1s cluster0 starts the child. At ~11s the child closes, and cluster1 gets the close task of the child.
+# 2. The parent on cluster1 does not have the completion, so the close task waits. After the discard delay, the task goes
+#    to the DLQ. The DLQ sweep puts the task back as standby, and it goes back to the DLQ.
+# 3. Cluster1 gets one task of the parent every 15s. When it has the started event, the domain fails over to cluster1.
+#    The completed event of the parent from cluster0 arrives later on a branch that is not the current branch.
+# 4. The failover puts the DLQ task back as active, so it sends the completion to the parent.
+#
+# Without the DLQ processing after the failover, the parent never gets the completion of the child and times out.
+
+clusters:
+  cluster0:
+    grpcEndpoint: "cadence-cluster0:7833"
+  cluster1:
+    grpcEndpoint: "cadence-cluster1:7833"
+
+primaryCluster: "cluster0"
+
+domains:
+  test-domain:
+    activeClusterName: cluster0
+
+operations:
+  # the child completion-lost-child-0 is on shard 3
+  - op: start_workflow
+    at: 0s
+    workflowType: child-workflow-loop
+    workflowID: completion-lost-parent
+    cluster: cluster0
+    domain: test-domain
+    workflowExecutionStartToCloseTimeout: 200s
+    childWorkflowID: completion-lost-child
+    childWorkflowCount: 1
+    childWorkflowTimeout: 100s
+    childWorkflowDuration: 10s
+
+  # the started event arrives at ~45s to ~75s
+  - op: wait_for_history_event
+    at: 1s
+    workflowID: completion-lost-parent
+    cluster: cluster1
+    domain: test-domain
+    eventType: ChildWorkflowExecutionStarted
+    eventCount: 1
+    timeout: 120s
+
+  # runs as soon as the wait above returns
+  - op: change_active_clusters
+    at: 2s
+    domain: test-domain
+    newActiveCluster: cluster1
+
+  - op: validate
+    at: 150s
+    workflowID: completion-lost-parent
+    cluster: cluster1
+    domain: test-domain
+    want:
+      status: completed

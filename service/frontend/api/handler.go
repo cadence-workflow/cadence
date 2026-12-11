@@ -1979,6 +1979,10 @@ func (wh *WorkflowHandler) GetWorkflowExecutionHistory(
 			token.FirstEventID = token.NextEventID
 			token.NextEventID = nextEventID
 			token.IsWorkflowRunning = isWorkflowRunning
+		} else if err := wh.checkNextPageTokenBranch(ctx, domainID, execution, token.BranchToken); err != nil {
+			// The history service did not give the branch token for this page, so the branch token
+			// of the client is checked before it is read.
+			return nil, err
 		}
 	} else {
 		if !isCloseEventOnly {

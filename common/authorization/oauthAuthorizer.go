@@ -42,7 +42,7 @@ import (
 var _ jwt.Claims = (*JWTClaims)(nil)
 
 const (
-	groupSeparator    = " "
+	groupSeparator    = ' '
 	jwtInternalIssuer = "internal-jwt"
 )
 
@@ -66,7 +66,16 @@ type JWTClaims struct {
 }
 
 func (j JWTClaims) GetGroups() []string {
-	return strings.Split(j.Groups, groupSeparator)
+	return splitGroups(j.Groups)
+}
+
+// splitGroups splits a space-separated group list, dropping empty entries.
+// strings.Split would turn "" or "a  b" into a list containing "", which then
+// matches a token with no groups. Only the literal space is a separator: splitting
+// on all whitespace (strings.Fields) would turn a single group name containing
+// e.g. a tab or non-breaking space into several groups, broadening access.
+func splitGroups(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == groupSeparator })
 }
 
 // NewOAuthAuthorizer creates an oauth Authorizer
@@ -164,23 +173,31 @@ func (a *oauthAuthority) Authorize(ctx context.Context, attributes *Attributes) 
 	return Result{Decision: DecisionAllow}, nil
 }
 
-// keyFunc returns correct key to check signature
+// keyFunc returns correct key to check signature.
+// Internal tokens are verified only with the internal public key, and external tokens only with JWKS.
+// Never falling back from one to the other ensures a token signed by an external provider
+// cannot be treated as internal (and skip parseExternal) by setting the internal issuer.
 func (a *oauthAuthority) keyFunc(token *jwt.Token) (interface{}, error) {
-	if isTokenInternal(token) && a.publicKey != nil {
+	if isTokenInternal(token) {
+		if a.publicKey == nil {
+			return nil, errors.New("no public key for verification of internal token")
+		}
 		return a.publicKey, nil
 	}
 	// External provider with JWKS provided
 	// https://datatracker.ietf.org/doc/html/rfc7517
-	if a.jwks != nil {
-		return a.jwks.Keyfunc(token)
+	if a.jwks == nil {
+		return nil, errors.New("no JWKS for verification of external token")
 	}
-
-	return nil, errors.New("no public key for verification")
+	return a.jwks.Keyfunc(token)
 }
 
 func (a *oauthAuthority) validateTTL(claims *JWTClaims) error {
 	// Fill ExpiresAt when TTL is passed
 	if claims.TTL > 0 {
+		if claims.IssuedAt == nil {
+			return errors.New("IssuedAt is required when TTL is set")
+		}
 		claims.ExpiresAt = jwt.NewNumericDate(claims.IssuedAt.Time.Add(time.Second * time.Duration(claims.TTL)))
 	}
 
@@ -217,6 +234,12 @@ func isTokenInternal(token *jwt.Token) bool {
 }
 
 func (a *oauthAuthority) parseExternal(rawClaims map[string]interface{}, claims *JWTClaims) error {
+	// External tokens are decoded directly into JWTClaims, so a token carrying e.g. "admin": true
+	// or "ttl" would populate these Cadence-specific fields. Admin is only granted through
+	// AdminAttributePath, and expiry must come from the standard exp claim.
+	claims.Admin = false
+	claims.TTL = 0
+
 	if a.config.Provider.GroupsAttributePath != "" {
 		userGroups, err := jmespath.Search(a.config.Provider.GroupsAttributePath, rawClaims)
 		if err != nil {

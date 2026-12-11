@@ -1,0 +1,27 @@
+# This file is used as dynamicconfig override for "child_failover_completion" replication simulation scenario configured via simulation/replication/testdata/replication_simulation_child_failover_completion.yaml
+system.writeVisibilityStoreName:
+  - value: "db"
+system.readVisibilityStoreName:
+  - value: "db"
+history.replicatorTaskBatchSize:
+  - value: 25
+    constraints: {}
+history.replicatorMinTaskBatchSize: # one task per batch for shard 0, the shard of completion-lost-parent
+  - value: 1
+    constraints:
+      shardID: 0
+history.replicatorMaxTaskBatchSize:
+  - value: 1
+    constraints:
+      shardID: 0
+history.ReplicationTaskProcessorStartWait: # wait before each replication batch of shard 0
+  - value: 15s
+    constraints:
+      shardID: 0
+  - value: 10ms
+history.ReplicationTaskProcessorStartWaitJitterCoefficient: # no jitter, so that the wait of shard 0 is always 15s
+  - value: 0
+    constraints:
+      shardID: 0
+history.enableStandbyChildCompletionWait:
+  - value: true

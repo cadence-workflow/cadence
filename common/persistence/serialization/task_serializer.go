@@ -151,6 +151,7 @@ func (s *taskSerializerImpl) serializeTransferTask(task persistence.Task) (persi
 		info.WorkflowID = t.WorkflowID
 		info.RunID = MustParseUUID(t.RunID)
 		info.TaskList = t.TaskList
+		info.SkipVisibility = t.SkipVisibility
 	case *persistence.RecordWorkflowStartedTask:
 		info.DomainID = MustParseUUID(t.DomainID)
 		info.WorkflowID = t.WorkflowID
@@ -231,6 +232,7 @@ func (s *taskSerializerImpl) deserializeTransferTask(blob *persistence.DataBlob)
 			WorkflowIdentifier: workflowIdentifier,
 			TaskData:           taskData,
 			TaskList:           info.GetTaskList(),
+			SkipVisibility:     info.GetSkipVisibility(),
 		}
 	case persistence.TransferTaskTypeCancelExecution:
 		task = &persistence.CancelExecutionTask{
@@ -332,7 +334,14 @@ func (s *taskSerializerImpl) deserializeVisibilityTask(blob *persistence.DataBlo
 	if err != nil {
 		return nil, err
 	}
-	if !isVisibilityTaskType(task.GetTaskType()) {
+	switch t := task.(type) {
+	case *persistence.RecordWorkflowStartedTask:
+		t.TaskCategory = persistence.HistoryTaskCategoryVisibility
+	case *persistence.UpsertWorkflowSearchAttributesTask:
+		t.TaskCategory = persistence.HistoryTaskCategoryVisibility
+	case *persistence.RecordWorkflowClosedTask:
+		t.TaskCategory = persistence.HistoryTaskCategoryVisibility
+	default:
 		return nil, fmt.Errorf("unknown visibility task type: %v", task.GetTaskType())
 	}
 	return task, nil
