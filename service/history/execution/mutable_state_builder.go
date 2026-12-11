@@ -155,6 +155,7 @@ type (
 		insertTransferTasks    []persistence.Task
 		insertReplicationTasks []persistence.Task
 		insertTimerTasks       []persistence.Task
+		insertVisibilityTasks  []persistence.Task
 
 		workflowRequests map[persistence.WorkflowRequest]struct{}
 
@@ -1358,6 +1359,13 @@ func (e *mutableStateBuilder) AddTimerTasks(
 	e.insertTimerTasks = append(e.insertTimerTasks, timerTasks...)
 }
 
+func (e *mutableStateBuilder) AddVisibilityTasks(
+	visibilityTasks ...persistence.Task,
+) {
+
+	e.insertVisibilityTasks = append(e.insertVisibilityTasks, visibilityTasks...)
+}
+
 func (e *mutableStateBuilder) GetTransferTasks() []persistence.Task {
 	return e.insertTransferTasks
 }
@@ -1372,6 +1380,21 @@ func (e *mutableStateBuilder) DeleteTransferTasks() {
 
 func (e *mutableStateBuilder) DeleteTimerTasks() {
 	e.insertTimerTasks = nil
+}
+
+func (e *mutableStateBuilder) GetVisibilityTasks() []persistence.Task {
+	return e.insertVisibilityTasks
+}
+
+func (e *mutableStateBuilder) DeleteVisibilityTasks() {
+	e.insertVisibilityTasks = nil
+}
+
+// ShouldGenerateVisibilityTasks requires the visibility queue to be enabled on the shard,
+// so that visibility tasks are not written without a queue to process them
+func (e *mutableStateBuilder) ShouldGenerateVisibilityTasks() bool {
+	return e.config.EnableVisibilityQueue(e.shard.GetShardID()) &&
+		e.config.EnableVisibilityTaskGeneration(e.GetDomainEntry().GetInfo().Name)
 }
 
 func (e *mutableStateBuilder) SetUpdateCondition(
@@ -1510,6 +1533,7 @@ func (e *mutableStateBuilder) CloseTransactionAsMutation(
 			persistence.HistoryTaskCategoryTransfer:    e.insertTransferTasks,
 			persistence.HistoryTaskCategoryReplication: e.insertReplicationTasks,
 			persistence.HistoryTaskCategoryTimer:       e.insertTimerTasks,
+			persistence.HistoryTaskCategoryVisibility:  e.insertVisibilityTasks,
 		},
 
 		WorkflowRequests: convertWorkflowRequests(e.workflowRequests),
@@ -1599,6 +1623,7 @@ func (e *mutableStateBuilder) CloseTransactionAsSnapshot(
 			persistence.HistoryTaskCategoryTransfer:    e.insertTransferTasks,
 			persistence.HistoryTaskCategoryReplication: e.insertReplicationTasks,
 			persistence.HistoryTaskCategoryTimer:       e.insertTimerTasks,
+			persistence.HistoryTaskCategoryVisibility:  e.insertVisibilityTasks,
 		},
 
 		WorkflowRequests: convertWorkflowRequests(e.workflowRequests),
@@ -1717,6 +1742,7 @@ func (e *mutableStateBuilder) cleanupTransaction() error {
 	e.insertTransferTasks = nil
 	e.insertReplicationTasks = nil
 	e.insertTimerTasks = nil
+	e.insertVisibilityTasks = nil
 
 	e.workflowRequests = make(map[persistence.WorkflowRequest]struct{})
 	return nil

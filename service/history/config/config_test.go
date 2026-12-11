@@ -288,6 +288,7 @@ func TestNewConfig(t *testing.T) {
 		"EnableTransferQueueV2":                                  {dynamicproperties.EnableTransferQueueV2, true},
 		"EnableTimerQueueV2":                                     {dynamicproperties.EnableTimerQueueV2, true},
 		"EnableVisibilityQueue":                                  {dynamicproperties.EnableVisibilityQueue, true},
+		"EnableVisibilityTaskGeneration":                         {dynamicproperties.EnableVisibilityTaskGeneration, true},
 		"VisibilityTaskBatchSize":                                {dynamicproperties.VisibilityTaskBatchSize, 102},
 		"VisibilityTaskDeleteBatchSize":                          {dynamicproperties.VisibilityTaskDeleteBatchSize, 103},
 		"VisibilityProcessorMaxPollRPS":                          {dynamicproperties.VisibilityProcessorMaxPollRPS, 104},
