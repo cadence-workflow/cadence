@@ -21,10 +21,12 @@
 package testdata
 
 import (
+	"context"
 	"testing"
 
 	// client library cannot change from old gomock
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	"github.com/uber/cadence/client/matching"
@@ -172,8 +174,8 @@ func NewEngineForTest(t *testing.T, newEngineFn NewEngineFn, opts ...EngineOptio
 		historyCfg.AsyncWorkflowQueueWorkerCount,
 		historyCfg.AsyncWorkflowQueueSchedulerQueueSize,
 	)
-	asyncWorkflowScheduler.Start()
-	t.Cleanup(asyncWorkflowScheduler.Stop)
+	require.NoError(t, asyncWorkflowScheduler.Start(context.Background()))
+	t.Cleanup(func() { require.NoError(t, asyncWorkflowScheduler.Stop(context.Background())) })
 
 	engine := newEngineFn(
 		shardCtx,

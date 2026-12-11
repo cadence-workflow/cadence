@@ -203,7 +203,9 @@ func (h *handlerImpl) Start() {
 		h.config.AsyncWorkflowQueueWorkerCount,
 		h.config.AsyncWorkflowQueueSchedulerQueueSize,
 	)
-	h.asyncWorkflowScheduler.Start()
+	if err := h.asyncWorkflowScheduler.Start(context.Background()); err != nil {
+		h.GetLogger().Fatal("Starting async workflow queue scheduler failed", tag.Error(err))
+	}
 
 	h.visibilityTaskProcessor, err = newVisibilityTaskProcessor(h.Resource, h.config, taskRateLimiter)
 	if err != nil {
@@ -287,7 +289,9 @@ func (h *handlerImpl) Stop() {
 	h.replicationTaskFetchers.Stop()
 	h.controller.Stop()
 	// all shard consumers are stopped by the controller; now drain the host-level scheduler
-	h.asyncWorkflowScheduler.Stop()
+	if err := h.asyncWorkflowScheduler.Stop(context.Background()); err != nil {
+		h.GetLogger().Error("Stopping async workflow queue scheduler failed", tag.Error(err))
+	}
 	h.queueTaskProcessor.Stop()
 	h.visibilityTaskProcessor.Stop()
 	h.historyEventNotifier.Stop()
