@@ -37,6 +37,10 @@ func (p PercentageOnboarded) Enabled() bool {
 	return p.Current() > 0
 }
 
+func (p PercentageOnboarded) ShardCount() int {
+	return p.numShards
+}
+
 // ShardOnboarded reports whether shardIndex is onboarded at the current percentage.
 // The lowest shard indexes are onboarded first,
 // so raising the percentage only adds shards and lowering it only removes them.

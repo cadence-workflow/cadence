@@ -38,6 +38,7 @@ import (
 	"github.com/uber/cadence/common/resource"
 	"github.com/uber/cadence/common/rpc"
 	"github.com/uber/cadence/common/service"
+	"github.com/uber/cadence/common/shardmanager"
 	"github.com/uber/cadence/service/frontend"
 	"github.com/uber/cadence/service/history"
 	"github.com/uber/cadence/service/matching"
@@ -68,12 +69,13 @@ type (
 		peerProvider             membership.PeerProvider
 		archivalMetadata         archiver.ArchivalMetadata
 		archiverProvider         provider.ArchiverProvider
+		historyOnboardingGate    shardmanager.PercentageOnboarded
 	}
 )
 
 // newServer returns a new instance of a daemon
 // that represents a cadence service
-func newServer(service string, cfg config.Config, logger log.Logger, zapLogger *zap.Logger, dynamicCfgClient dynamicconfig.Client, dynamicCollection *dynamicconfig.Collection, operationalConfigStore configstore.Client, operationalDynamicConfig *dynamicconfig.Collection, scope tally.Scope, metricsClient metrics.Client, rpcFactory rpc.Factory, peerProvider membership.PeerProvider, archivalMetadata archiver.ArchivalMetadata, archiverProvider provider.ArchiverProvider) common.Daemon {
+func newServer(service string, cfg config.Config, logger log.Logger, zapLogger *zap.Logger, dynamicCfgClient dynamicconfig.Client, dynamicCollection *dynamicconfig.Collection, operationalConfigStore configstore.Client, operationalDynamicConfig *dynamicconfig.Collection, scope tally.Scope, metricsClient metrics.Client, rpcFactory rpc.Factory, peerProvider membership.PeerProvider, archivalMetadata archiver.ArchivalMetadata, archiverProvider provider.ArchiverProvider, historyOnboardingGate shardmanager.PercentageOnboarded) common.Daemon {
 	return &server{
 		cfg:                      cfg,
 		name:                     service,
@@ -90,6 +92,7 @@ func newServer(service string, cfg config.Config, logger log.Logger, zapLogger *
 		peerProvider:             peerProvider,
 		archivalMetadata:         archivalMetadata,
 		archiverProvider:         archiverProvider,
+		historyOnboardingGate:    historyOnboardingGate,
 	}
 }
 
@@ -154,6 +157,7 @@ func (s *server) startService() common.Daemon {
 		s.operationalDynamicConfig.GetIntProperty(dynamicproperties.MatchingPercentageOnboardedToShardManager),
 		s.cfg.NumMatchingShards,
 	)
+	params.HistoryOnboardingGate = s.historyOnboardingGate
 
 	params.RPCFactory = s.rpcFactory
 
