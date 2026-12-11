@@ -50,6 +50,7 @@ import (
 	"github.com/uber/cadence/common/service"
 	"github.com/uber/cadence/common/types"
 	"github.com/uber/cadence/common/types/mapper/proto"
+	"github.com/uber/cadence/service/history/asyncworkflowqueue"
 	"github.com/uber/cadence/service/history/config"
 	"github.com/uber/cadence/service/history/constants"
 	"github.com/uber/cadence/service/history/engine"
@@ -84,6 +85,7 @@ type (
 		rateLimiter              quotas.Limiter
 		replicationTaskFetchers  replication.TaskFetchers
 		queueTaskProcessor       task.Processor
+		asyncWorkflowScheduler   asyncworkflowqueue.Scheduler
 		visibilityTaskProcessor  task.Processor
 		failoverCoordinator      failover.Coordinator
 		workflowIDCache          workflowcache.WFCache
@@ -195,6 +197,15 @@ func (h *handlerImpl) Start() {
 	)
 	h.queueTaskProcessor = task.NewRateLimitedProcessor(taskProcessor, taskRateLimiter)
 	h.queueTaskProcessor.Start()
+	h.asyncWorkflowScheduler = asyncworkflowqueue.NewScheduler(
+		h.GetLogger(),
+		h.GetMetricsClient(),
+		h.config.AsyncWorkflowQueueWorkerCount,
+		h.config.AsyncWorkflowQueueSchedulerQueueSize,
+	)
+	if err := h.asyncWorkflowScheduler.Start(context.Background()); err != nil {
+		h.GetLogger().Fatal("Starting async workflow queue scheduler failed", tag.Error(err))
+	}
 
 	h.visibilityTaskProcessor, err = newVisibilityTaskProcessor(h.Resource, h.config, taskRateLimiter)
 	if err != nil {
@@ -277,6 +288,10 @@ func (h *handlerImpl) Stop() {
 	}
 	h.replicationTaskFetchers.Stop()
 	h.controller.Stop()
+	// all shard consumers are stopped by the controller; now drain the host-level scheduler
+	if err := h.asyncWorkflowScheduler.Stop(context.Background()); err != nil {
+		h.GetLogger().Error("Stopping async workflow queue scheduler failed", tag.Error(err))
+	}
 	h.queueTaskProcessor.Stop()
 	h.visibilityTaskProcessor.Stop()
 	h.historyEventNotifier.Stop()
@@ -317,6 +332,7 @@ func (h *handlerImpl) CreateEngine(
 		h.failoverCoordinator,
 		h.queueFactories,
 		h.dlqHostBudget,
+		h.asyncWorkflowScheduler,
 	)
 }
 
