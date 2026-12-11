@@ -85,6 +85,9 @@ type cachedScheduledQueueReader struct {
 	// completes and reset on clearLocked.
 	pendingInjectBuffer []persistence.Task
 
+	// prefetchCancel aborts the in-flight prefetch on Clear; its data may miss tasks Inject dropped meanwhile.
+	prefetchCancel context.CancelFunc
+
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -159,10 +162,14 @@ func newCachedScheduledQueueReaderWithOptions(
 	return q
 }
 
-// resetPrefetchState clears the in-flight prefetch target and pending inject buffer. Wired as the
-// base's onClearLockedFn hook so a shared clearLocked also discards prefetch-only state.
+// resetPrefetchState cancels the in-flight prefetch and clears its target and pending inject buffer.
+// Wired as the base's onClearLockedFn hook so a shared clearLocked also discards prefetch-only state.
 // Caller must hold q.mu (write), which clearLocked guarantees.
 func (q *cachedScheduledQueueReader) resetPrefetchState() {
+	if q.prefetchCancel != nil {
+		q.prefetchCancel()
+		q.prefetchCancel = nil
+	}
 	q.pendingInjectBuffer = q.pendingInjectBuffer[:0]
 	q.prefetchTargetUpper = persistence.MinimumHistoryTaskKey
 }
@@ -334,11 +341,14 @@ func (q *cachedScheduledQueueReader) prefetch() error {
 
 	// Record the prefetch's target window so Inject can buffer tasks that arrive
 	// while the DB call is in-flight. Cleared inside the write lock after the call.
+	prefetchCtx, cancel := context.WithCancel(q.ctx)
+	defer cancel()
 	q.mu.Lock()
 	q.prefetchTargetUpper = exclusiveMaxTaskKey
+	q.prefetchCancel = cancel
 	q.mu.Unlock()
 
-	resp, err := q.base.GetTask(q.ctx, &GetTaskRequest{
+	resp, err := q.base.GetTask(prefetchCtx, &GetTaskRequest{
 		Progress: &GetTaskProgress{
 			Range: Range{
 				InclusiveMinTaskKey: inclusiveMinTaskKey,
@@ -357,11 +367,10 @@ func (q *cachedScheduledQueueReader) prefetch() error {
 	// so that buffered tasks are not permanently lost.
 	defer q.insertBufferedTasks()
 	q.prefetchTargetUpper = persistence.MinimumHistoryTaskKey
+	q.prefetchCancel = nil
 
-	if err != nil {
-		q.metrics.IncCounter(metrics.CachedQueuePrefetchFailureCounter)
-		q.logger.Error("prefetch failed", tag.Error(err))
-		return fmt.Errorf("prefetch failed: %w", err)
+	if q.ctx.Err() != nil {
+		return nil // stopping
 	}
 
 	if q.isDisabled() {
@@ -370,6 +379,20 @@ func (q *cachedScheduledQueueReader) prefetch() error {
 		q.logger.Info("prefetch result discarded, mode switched to disabled during prefetch")
 		q.pendingInjectBuffer = q.pendingInjectBuffer[:0]
 		return nil
+	}
+
+	if prefetchCtx.Err() != nil {
+		q.metrics.IncCounter(metrics.CachedQueuePrefetchGapDetectedCounter)
+		q.logger.Info("cache cleared during prefetch, discarding fetched data",
+			tag.Dynamic("cacheState", q.getState()),
+		)
+		return fmt.Errorf("cache cleared during prefetch")
+	}
+
+	if err != nil {
+		q.metrics.IncCounter(metrics.CachedQueuePrefetchFailureCounter)
+		q.logger.Error("prefetch failed", tag.Error(err))
+		return fmt.Errorf("prefetch failed: %w", err)
 	}
 
 	// Upper bound changed while we held the lock (e.g. a concurrent Inject

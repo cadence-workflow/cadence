@@ -2024,7 +2024,6 @@ func TestCachedQueueReader_Prefetch(t *testing.T) {
 			wantErr:               true,
 			wantLower:             persistence.MinimumHistoryTaskKey,
 			wantUpper:             persistence.MinimumHistoryTaskKey,
-			wantUncovered:         []persistence.Task{t1},
 			wantOutcomeMetricName: "cached_queue_prefetch_gap_detected",
 			wantLatencyMetric:     true,
 		},
@@ -2071,6 +2070,25 @@ func TestCachedQueueReader_Prefetch(t *testing.T) {
 			wantUpper:             persistence.MinimumHistoryTaskKey,
 			wantOutcomeMetricName: "cached_queue_prefetch_gap_detected",
 			wantLatencyMetric:     true,
+		},
+		{
+			name:      "mode switched to disabled and cache cleared during fetch: discarded, not counted",
+			initLower: someLower,
+			initUpper: someUpper,
+			setupMocks: func(base *MockQueueReader, queue *MockInMemQueue, r *cachedScheduledQueueReader) {
+				queue.EXPECT().Len().Return(0).AnyTimes()
+				queue.EXPECT().Clear()
+				base.EXPECT().GetTask(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ *GetTaskRequest) (*GetTaskResponse, error) {
+						r.options.Mode = dynamicproperties.GetStringPropertyFnFilteredByShardID("disabled")
+						r.Clear()
+						return nil, context.Canceled
+					},
+				)
+			},
+			wantLower:         persistence.MinimumHistoryTaskKey,
+			wantUpper:         persistence.MinimumHistoryTaskKey,
+			wantLatencyMetric: true,
 		},
 		{
 			name:      "stop during fetch: returns quietly, bounds unchanged",
