@@ -167,8 +167,14 @@ func (m *historyTaskDLQManagerImpl) GetHistoryDLQTasks(
 		if err != nil {
 			return HistoryDLQGetTasksResponse{}, fmt.Errorf("failed to deserialize history DLQ task: %w", err)
 		}
+		// the task blob does not store the task key, so restore it from the DLQ row.
+		// the task ID is restored for all tasks.
+		// immediate tasks keep the visibility timestamp from the task blob.
+		// scheduled tasks restore the visibility timestamp from the DLQ clustering key.
 		task.SetTaskID(raw.TaskID)
-		task.SetVisibilityTimestamp(raw.VisibilityTimestamp)
+		if request.TaskCategory.Type() == HistoryTaskCategoryTypeScheduled {
+			task.SetVisibilityTimestamp(raw.VisibilityTimestamp)
+		}
 		tasks = append(tasks, task)
 	}
 	return HistoryDLQGetTasksResponse{Tasks: tasks, NextPageToken: resp.NextPageToken, PageSizeBytes: pageSizeBytes}, nil

@@ -480,6 +480,99 @@ func TestHistoryTaskDLQManager_GetHistoryDLQTasks(t *testing.T) {
 	}
 }
 
+func TestHistoryTaskDLQManager_RoundTripKeepsVisibilityTimestamp(t *testing.T) {
+	visibilityTS := time.Date(2026, 5, 4, 12, 0, 0, 0, time.UTC)
+	workflow := WorkflowIdentifier{DomainID: "dom", WorkflowID: "wid", RunID: "rid"}
+
+	tests := []struct {
+		name     string
+		category HistoryTaskCategory
+		// newTask returns a new task each time, because the manager changes the task it reads
+		newTask func() Task
+		// blobVisibilityTS is the visibility timestamp of the task that the blob deserializes to
+		blobVisibilityTS time.Time
+	}{
+		{
+			name:             "transfer task",
+			category:         HistoryTaskCategoryTransfer,
+			blobVisibilityTS: visibilityTS,
+			newTask: func() Task {
+				return &CloseExecutionTask{
+					WorkflowIdentifier: workflow,
+					TaskData:           TaskData{Version: 1, TaskID: 42, VisibilityTimestamp: visibilityTS},
+				}
+			},
+		},
+		{
+			name:     "timer task",
+			category: HistoryTaskCategoryTimer,
+			// a different blob value makes sure that the row value is applied to timer tasks
+			blobVisibilityTS: visibilityTS.Add(-time.Hour),
+			newTask: func() Task {
+				return &UserTimerTask{
+					WorkflowIdentifier: workflow,
+					TaskData:           TaskData{Version: 1, TaskID: 42, VisibilityTimestamp: visibilityTS},
+					EventID:            7,
+				}
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockStore := NewMockHistoryDLQTaskStore(ctrl)
+			mockSerializer := NewMockHistoryTaskSerializer(ctrl)
+			blob := DataBlob{Data: []byte("task-bytes"), Encoding: constants.EncodingTypeThriftRW}
+
+			var stored InternalCreateHistoryDLQTaskRequest
+			mockSerializer.EXPECT().SerializeTask(tc.category, gomock.Any()).Return(blob, nil)
+			mockStore.EXPECT().
+				CreateHistoryDLQTask(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, req InternalCreateHistoryDLQTaskRequest) error {
+					stored = req
+					return nil
+				})
+			mockStore.EXPECT().
+				GetHistoryDLQTasks(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(context.Context, HistoryDLQGetTasksRequest) (InternalGetHistoryDLQTasksResponse, error) {
+					return InternalGetHistoryDLQTasksResponse{Tasks: []*InternalHistoryDLQTask{{
+						DomainID:            stored.DomainID,
+						WorkflowID:          stored.WorkflowID,
+						RunID:               stored.RunID,
+						TaskCategory:        stored.TaskCategory,
+						VisibilityTimestamp: stored.VisibilityTimestamp,
+						TaskID:              stored.TaskID,
+						TaskPayload:         stored.TaskBlob,
+						Version:             stored.Version,
+					}}}, nil
+				})
+			blobTask := tc.newTask()
+			blobTask.SetVisibilityTimestamp(tc.blobVisibilityTS)
+			mockSerializer.EXPECT().DeserializeTask(tc.category, gomock.Any()).Return(blobTask, nil)
+
+			mgr := NewHistoryTaskDLQManager(mockStore, mockSerializer, log.NewNoop())
+			err := mgr.CreateHistoryDLQTask(context.Background(), CreateHistoryDLQTaskRequest{
+				ShardID:  1,
+				DomainID: "dom",
+				Task:     tc.newTask(),
+			})
+			assert.NoError(t, err)
+
+			resp, err := mgr.GetHistoryDLQTasks(context.Background(), HistoryDLQGetTasksRequest{
+				ShardID:      1,
+				DomainID:     "dom",
+				TaskCategory: tc.category,
+				PageSize:     10,
+			})
+			assert.NoError(t, err)
+			if assert.Len(t, resp.Tasks, 1) {
+				assert.Equal(t, tc.newTask(), resp.Tasks[0])
+			}
+		})
+	}
+}
+
 func TestHistoryTaskDLQManager_UpdateHistoryDLQAckLevel(t *testing.T) {
 	now := time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC)
 
