@@ -85,9 +85,6 @@ type cachedScheduledQueueReader struct {
 	// completes and reset on clearLocked.
 	pendingInjectBuffer []persistence.Task
 
-	// prefetchCancel aborts the in-flight prefetch on Clear; its data may miss tasks Inject dropped meanwhile.
-	prefetchCancel context.CancelFunc
-
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -96,6 +93,10 @@ type cachedScheduledQueueReader struct {
 	// senders never block; duplicate signals are dropped, the loop reads current
 	// state on each wake.
 	prefetchCh chan struct{}
+
+	// prefetchCancel cancels the context of the in-flight prefetch. The context is cancelled
+	// when Clear is called or the reader is being stopped.
+	prefetchCancel context.CancelFunc
 }
 
 func newCachedScheduledQueueReader(
