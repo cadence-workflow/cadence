@@ -1447,7 +1447,6 @@ func defaultSDExecutorConfig() clientcommon.Config {
 		Namespaces: []clientcommon.NamespaceConfig{{
 			Namespace:         "cadence-matching",
 			HeartBeatInterval: 1 * time.Second,
-			TTLShard:          5 * time.Minute,
 			TTLReport:         1 * time.Minute,
 		}},
 	}
