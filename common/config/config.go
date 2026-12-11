@@ -71,8 +71,7 @@ type (
 
 		// ShardDistributorHistoryConfig is the shard distributor executor and spectator config for the
 		// history service.
-		// The namespace's shard count must equal persistence.numHistoryShards,
-		// and ttl_shard must be 0 because history shards are permanent.
+		// The namespace's shard count must equal persistence.numHistoryShards.
 		ShardDistributorHistoryConfig clientcommon.Config `yaml:"shard-distributor-history"`
 
 		// NumMatchingShards is the number of shards matching hashes task lists into when
@@ -587,9 +586,6 @@ func (c *Config) validateShardDistributorHistoryConfig() error {
 	}
 	if len(sdConfig.Namespaces) > 1 {
 		return fmt.Errorf("shard-distributor-history: exactly one namespace must be configured, got %d", len(sdConfig.Namespaces))
-	}
-	if ttl := sdConfig.Namespaces[0].TTLShard; ttl != 0 {
-		return fmt.Errorf("shard-distributor-history: ttl_shard must be 0 because history shards are permanent, got %v", ttl)
 	}
 	return nil
 }
