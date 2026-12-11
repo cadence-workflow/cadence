@@ -2349,11 +2349,18 @@ func (s *workflowHandlerSuite) getWorkflowExecutionHistory(nextEventID int64, tr
 		HistoryEventBlobs: []*persistence.DataBlob{blob},
 		NextPageToken:     []byte{},
 	}, nil).Once()
+	branchToken := []byte("branch-token")
+	s.mockHistoryClient.EXPECT().GetMutableState(gomock.Any(), gomock.Any()).Return(&types.GetMutableStateResponse{
+		VersionHistories: &types.VersionHistories{
+			Histories: []*types.VersionHistory{{BranchToken: branchToken}},
+		},
+	}, nil).Times(1)
 	token, _ := json.Marshal(&getHistoryContinuationToken{
 		FirstEventID:      1,
 		NextEventID:       nextEventID,
 		RunID:             testRunID,
 		TransientDecision: transientDecision,
+		BranchToken:       branchToken,
 	})
 	resp, err := wh.GetWorkflowExecutionHistory(ctx, &types.GetWorkflowExecutionHistoryRequest{
 		Domain: s.testDomain,

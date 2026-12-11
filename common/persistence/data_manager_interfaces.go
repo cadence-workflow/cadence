@@ -574,6 +574,7 @@ type (
 		OriginalTaskList        string
 		OriginalTaskListKind    types.TaskListKind
 		SemaphoreName           string
+		SkipVisibility          bool
 	}
 
 	// CrossClusterTaskInfo describes a cross-cluster task
@@ -2617,6 +2618,7 @@ func (t *TransferTaskInfo) ToTask() (Task, error) {
 			WorkflowIdentifier: workflowIdentifier,
 			TaskData:           taskData,
 			TaskList:           t.TaskList,
+			SkipVisibility:     t.SkipVisibility,
 		}, nil
 	case TransferTaskTypeRecordWorkflowStarted:
 		return &RecordWorkflowStartedTask{

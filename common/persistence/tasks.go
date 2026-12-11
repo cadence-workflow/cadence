@@ -123,6 +123,8 @@ type (
 		WorkflowIdentifier
 		TaskData
 		TaskList string
+		// TaskCategory is the queue the task belongs to, either transfer or visibility. Unset means transfer.
+		TaskCategory HistoryTaskCategory
 	}
 
 	// ResetWorkflowTask identifites a transfer task to reset workflow
@@ -137,6 +139,9 @@ type (
 		WorkflowIdentifier
 		TaskData
 		TaskList string
+		// SkipVisibility means the visibility queue records the workflow close,
+		// so this task only replies to the parent and applies the parent close policy.
+		SkipVisibility bool
 	}
 
 	// DeleteHistoryEventTask identifies a timer task for deletion of history events of completed execution.
@@ -192,6 +197,8 @@ type (
 		WorkflowIdentifier
 		TaskData
 		TaskList string
+		// TaskCategory is the queue the task belongs to, either transfer or visibility. Unset means transfer.
+		TaskCategory HistoryTaskCategory
 	}
 
 	// StartChildExecutionTask identifies a transfer task for starting child execution
@@ -209,6 +216,8 @@ type (
 		WorkflowIdentifier
 		TaskData
 		TaskList string
+		// TaskCategory is the queue the task belongs to, either transfer or visibility. Unset means transfer.
+		TaskCategory HistoryTaskCategory
 	}
 
 	// RecordChildExecutionCompletedTask identifies a task for recording the competion of a child workflow
@@ -599,13 +608,23 @@ func (d *DecisionTask) ToInternalReplicationTaskInfo() (*types.ReplicationTaskIn
 	return nil, fmt.Errorf("decision task is not replication task")
 }
 
+// visibilityTaskCategory returns the category of a visibility task type, which can be in either the transfer
+// or the visibility queue. Anything other than visibility means transfer, where these tasks lived before the
+// visibility queue existed.
+func visibilityTaskCategory(category HistoryTaskCategory) HistoryTaskCategory {
+	if category == HistoryTaskCategoryVisibility {
+		return HistoryTaskCategoryVisibility
+	}
+	return HistoryTaskCategoryTransfer
+}
+
 // GetType returns the type of the record workflow started task
 func (a *RecordWorkflowStartedTask) GetTaskType() int {
 	return TransferTaskTypeRecordWorkflowStarted
 }
 
 func (a *RecordWorkflowStartedTask) GetTaskCategory() HistoryTaskCategory {
-	return HistoryTaskCategoryTransfer
+	return visibilityTaskCategory(a.TaskCategory)
 }
 
 func (a *RecordWorkflowStartedTask) GetTaskKey() HistoryTaskKey {
@@ -731,7 +750,7 @@ func (a *CloseExecutionTask) GetOriginalTaskListKind() types.TaskListKind {
 }
 
 func (a *CloseExecutionTask) ByteSize() uint64 {
-	return a.WorkflowIdentifier.ByteSize() + a.TaskData.ByteSize() + uint64(len(a.TaskList))
+	return a.WorkflowIdentifier.ByteSize() + a.TaskData.ByteSize() + uint64(len(a.TaskList)) + 1
 }
 
 func (a *CloseExecutionTask) ToTransferTaskInfo() (*TransferTaskInfo, error) {
@@ -747,6 +766,7 @@ func (a *CloseExecutionTask) ToTransferTaskInfo() (*TransferTaskInfo, error) {
 		TargetDomainID:      a.DomainID,
 		TargetWorkflowID:    TransferTaskTransferTargetWorkflowID,
 		TargetRunID:         TransferTaskTransferTargetRunID,
+		SkipVisibility:      a.SkipVisibility,
 	}, nil
 }
 
@@ -1354,7 +1374,7 @@ func (u *UpsertWorkflowSearchAttributesTask) GetTaskKey() HistoryTaskKey {
 }
 
 func (u *UpsertWorkflowSearchAttributesTask) GetTaskCategory() HistoryTaskCategory {
-	return HistoryTaskCategoryTransfer
+	return visibilityTaskCategory(u.TaskCategory)
 }
 
 func (u *UpsertWorkflowSearchAttributesTask) GetTaskList() string {
@@ -1457,7 +1477,7 @@ func (u *RecordWorkflowClosedTask) GetTaskType() int {
 }
 
 func (u *RecordWorkflowClosedTask) GetTaskCategory() HistoryTaskCategory {
-	return HistoryTaskCategoryTransfer
+	return visibilityTaskCategory(u.TaskCategory)
 }
 
 func (u *RecordWorkflowClosedTask) GetTaskKey() HistoryTaskKey {

@@ -613,6 +613,8 @@ func parseTransferTaskInfo(
 			info.OriginalTaskListKind = types.TaskListKind(int32(v.(int)))
 		case "semaphore_name":
 			info.SemaphoreName = v.(string)
+		case "skip_visibility":
+			info.SkipVisibility = v.(bool)
 		}
 	}
 

@@ -2775,7 +2775,9 @@ func (s *ExecutionManagerSuite) TestTransferTasksComplete() {
 				VisibilityTimestamp: now,
 				TaskID:              currentTransferID + 10003,
 				Version:             333,
-			}},
+			},
+			SkipVisibility: true,
+		},
 		&p.CancelExecutionTask{
 			WorkflowIdentifier: p.WorkflowIdentifier{
 				DomainID:   domainID,
@@ -2914,6 +2916,7 @@ func (s *ExecutionManagerSuite) TestTransferTasksComplete() {
 	s.Equal(tasklist, txTasks[2].GetTaskList())
 	s.Equal(tasklist, txTasks[2].GetOriginalTaskList())
 	s.Equal(types.TaskListKindNormal, txTasks[2].GetOriginalTaskListKind())
+	s.True(txTasks[2].(*p.CloseExecutionTask).SkipVisibility)
 	s.Equal(p.TransferTaskTypeCancelExecution, txTasks[3].GetTaskType())
 	s.Equal(tasklist, txTasks[3].GetTaskList())
 	s.Equal(tasklist, txTasks[3].GetOriginalTaskList())

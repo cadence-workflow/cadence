@@ -43,6 +43,7 @@ var (
 	ErrNextPageTokenRunIDMismatch                 = &types.BadRequestError{Message: "RunID in the request does not match the NextPageToken."}
 	ErrNextPageTokenWorkflowIDMismatch            = &types.BadRequestError{Message: "WorkflowID in the request does not match the NextPageToken."}
 	ErrNextPageTokenDomainMismatch                = &types.BadRequestError{Message: "Domain in the request does not match the NextPageToken."}
+	ErrNextPageTokenBranchMismatch                = &types.BadRequestError{Message: "NextPageToken does not belong to the workflow execution in the request."}
 	ErrQueryNotSet                                = &types.BadRequestError{Message: "WorkflowQuery is not set on request."}
 	ErrQueryTypeNotSet                            = &types.BadRequestError{Message: "QueryType is not set on request."}
 	ErrRequestNotSet                              = &types.BadRequestError{Message: "Request is nil."}

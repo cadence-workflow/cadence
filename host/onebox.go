@@ -941,7 +941,6 @@ func (c *cadenceImpl) startMatching(hosts map[string][]membership.HostInfo, star
 			Namespaces: []clientcommon.NamespaceConfig{{
 				Namespace:         "cadence-matching-integration",
 				HeartBeatInterval: 1 * time.Second,
-				TTLShard:          5 * time.Minute,
 				TTLReport:         1 * time.Minute,
 			}},
 		}

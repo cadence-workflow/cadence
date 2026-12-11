@@ -88,6 +88,18 @@ func TestTaskSerializerThriftRW(t *testing.T) {
 		},
 		{
 			category: persistence.HistoryTaskCategoryTransfer,
+			task: &persistence.CloseExecutionTask{
+				WorkflowIdentifier: workflowIdentifier,
+				TaskData: persistence.TaskData{
+					Version:             3,
+					TaskID:              3,
+					VisibilityTimestamp: time.Unix(3, 3),
+				},
+				SkipVisibility: true,
+			},
+		},
+		{
+			category: persistence.HistoryTaskCategoryTransfer,
 			task: &persistence.CancelExecutionTask{
 				WorkflowIdentifier: workflowIdentifier,
 				TaskData: persistence.TaskData{
@@ -375,7 +387,8 @@ func TestTaskSerializerThriftRW(t *testing.T) {
 					TaskID:              21,
 					VisibilityTimestamp: time.Unix(21, 21),
 				},
-				TaskList: "test-tl",
+				TaskList:     "test-tl",
+				TaskCategory: persistence.HistoryTaskCategoryVisibility,
 			},
 		},
 		{
@@ -387,7 +400,8 @@ func TestTaskSerializerThriftRW(t *testing.T) {
 					TaskID:              22,
 					VisibilityTimestamp: time.Unix(22, 22),
 				},
-				TaskList: "test-tl",
+				TaskList:     "test-tl",
+				TaskCategory: persistence.HistoryTaskCategoryVisibility,
 			},
 		},
 		{
@@ -399,7 +413,8 @@ func TestTaskSerializerThriftRW(t *testing.T) {
 					TaskID:              23,
 					VisibilityTimestamp: time.Unix(23, 23),
 				},
-				TaskList: "test-tl",
+				TaskList:     "test-tl",
+				TaskCategory: persistence.HistoryTaskCategoryVisibility,
 			},
 		},
 	}
