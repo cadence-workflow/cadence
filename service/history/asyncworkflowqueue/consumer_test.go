@@ -38,8 +38,8 @@ type recordingScheduler struct {
 	onSubmit func(call int, t task.Task) error
 }
 
-func (s *recordingScheduler) Start() {}
-func (s *recordingScheduler) Stop()  {}
+func (s *recordingScheduler) Start(context.Context) error { return nil }
+func (s *recordingScheduler) Stop(context.Context) error  { return nil }
 
 func (s *recordingScheduler) Submit(t task.Task) error {
 	s.mu.Lock()
