@@ -195,6 +195,151 @@ func (s *HistoryV2PersistenceSuite) TestScanAllTrees() {
 	s.Equal(0, len(trees))
 }
 
+// TestRetryDeleteBaseBranchAfterResetPreservesStartEvent reproduces the
+// retention-after-reset failure mode: deleting the base branch succeeds, a later
+// cleanup step fails, and the base branch deletion is retried while a forked
+// (reset) branch still needs shared ancestor nodes, including
+// WorkflowExecutionStarted (event 1).
+//
+// Expected: after both DeleteHistoryBranch calls on the base token, the forked
+// branch can still read event 1 and the shared prefix.
+func (s *HistoryV2PersistenceSuite) TestRetryDeleteBaseBranchAfterResetPreservesStartEvent() {
+	ctx, cancel := context.WithTimeout(context.Background(), testContextTimeout)
+	defer cancel()
+
+	treeID := uuid.New()
+	baseBranch, err := s.newHistoryBranch(treeID)
+	s.Nil(err)
+
+	// Base run history: event 1 is the start event; more batches follow.
+	startEvents := s.genRandomEvents([]int64{1, 2, 3}, 1)
+	err = s.appendNewBranchAndFirstNode(ctx, baseBranch, startEvents, 1, "base-run")
+	s.Nil(err)
+
+	moreBaseEvents := s.genRandomEvents([]int64{4, 5, 6}, 1)
+	err = s.appendNewNode(ctx, baseBranch, moreBaseEvents, 2)
+	s.Nil(err)
+
+	evenMoreBaseEvents := s.genRandomEvents([]int64{7, 8, 9}, 1)
+	err = s.appendNewNode(ctx, baseBranch, evenMoreBaseEvents, 3)
+	s.Nil(err)
+
+	// Reset forks at decision boundary (node 4): shared prefix is events 1-3 on the base branch.
+	const forkNodeID int64 = 4
+	resetBranch, err := s.fork(ctx, baseBranch, forkNodeID)
+	s.Nil(err)
+
+	resetEvents := s.genRandomEvents([]int64{4, 5, 6}, 1)
+	err = s.appendNewNode(ctx, resetBranch, resetEvents, 4)
+	s.Nil(err)
+
+	// Sanity: reset branch can read through the fork, including start event.
+	beforeDelete := s.read(ctx, resetBranch, 1, 7)
+	s.Equal(6, len(beforeDelete))
+	s.Equal(int64(1), beforeDelete[0].ID)
+
+	branches := s.descTree(ctx, treeID)
+	s.Equal(2, len(branches))
+
+	// Retention deletes the base run while the reset run is still alive.
+	domainName := s.DomainManager.GetName()
+	err = s.HistoryV2Mgr.DeleteHistoryBranch(ctx, &p.DeleteHistoryBranchRequest{
+		BranchToken: baseBranch,
+		ShardID:     common.IntPtr(s.ShardInfo.ShardID),
+		DomainName:  domainName,
+	})
+	s.Nil(err)
+
+	branches = s.descTree(ctx, treeID)
+	s.Equal(1, len(branches), "base branch tree row should be removed; reset branch must remain")
+
+	// Critical assertion: start event and shared prefix must still be readable on the reset branch.
+	afterDelete, err := s.readWithError(ctx, resetBranch, 1, 7)
+	s.Nil(err, "reset branch must still read history after base retention delete")
+	s.GreaterOrEqual(len(afterDelete), 1, "history must not be empty after base delete")
+	s.Equal(int64(1), afterDelete[0].ID, "WorkflowExecutionStarted (event 1) must survive base branch retention")
+	s.Equal(6, len(afterDelete), "shared prefix + reset branch events must remain intact")
+
+	// Simulate at-least-once delivery: history deletion succeeded above, but a
+	// later cleanup operation failed and caused the base deletion task to retry.
+	err = s.HistoryV2Mgr.DeleteHistoryBranch(ctx, &p.DeleteHistoryBranchRequest{
+		BranchToken: baseBranch,
+		ShardID:     common.IntPtr(s.ShardInfo.ShardID),
+		DomainName:  domainName,
+	})
+	s.Nil(err)
+
+	branches = s.descTree(ctx, treeID)
+	s.Equal(1, len(branches), "retry must not delete the reset branch tree row")
+
+	afterRetry, err := s.readWithError(ctx, resetBranch, 1, 7)
+	s.Nil(err, "reset branch must still read history after retrying base retention delete")
+	s.GreaterOrEqual(len(afterRetry), 1, "history must not be empty after retrying base delete")
+	s.Equal(int64(1), afterRetry[0].ID, "WorkflowExecutionStarted (event 1) must survive retrying base branch retention")
+	s.Equal(6, len(afterRetry), "shared prefix + reset branch events must remain intact after retry")
+
+	// Cleanup
+	err = s.HistoryV2Mgr.DeleteHistoryBranch(ctx, &p.DeleteHistoryBranchRequest{
+		BranchToken: resetBranch,
+		ShardID:     common.IntPtr(s.ShardInfo.ShardID),
+		DomainName:  domainName,
+	})
+	s.Nil(err)
+}
+
+// TestDeleteForkedBranchDoesNotTrimLiveBaseBranch ensures deleting a reset/forked branch
+// before the base (out-of-order retention) does not remove nodes still owned by the live base.
+func (s *HistoryV2PersistenceSuite) TestDeleteForkedBranchDoesNotTrimLiveBaseBranch() {
+	ctx, cancel := context.WithTimeout(context.Background(), testContextTimeout)
+	defer cancel()
+
+	treeID := uuid.New()
+	baseBranch, err := s.newHistoryBranch(treeID)
+	s.Nil(err)
+
+	startEvents := s.genRandomEvents([]int64{1, 2, 3}, 1)
+	err = s.appendNewBranchAndFirstNode(ctx, baseBranch, startEvents, 1, "base-run")
+	s.Nil(err)
+
+	moreBaseEvents := s.genRandomEvents([]int64{4, 5, 6}, 1)
+	err = s.appendNewNode(ctx, baseBranch, moreBaseEvents, 2)
+	s.Nil(err)
+
+	tailBaseEvents := s.genRandomEvents([]int64{7, 8, 9}, 1)
+	err = s.appendNewNode(ctx, baseBranch, tailBaseEvents, 3)
+	s.Nil(err)
+
+	const forkNodeID int64 = 4
+	resetBranch, err := s.fork(ctx, baseBranch, forkNodeID)
+	s.Nil(err)
+
+	resetEvents := s.genRandomEvents([]int64{4, 5}, 1)
+	err = s.appendNewNode(ctx, resetBranch, resetEvents, 4)
+	s.Nil(err)
+
+	domainName := s.DomainManager.GetName()
+	err = s.HistoryV2Mgr.DeleteHistoryBranch(ctx, &p.DeleteHistoryBranchRequest{
+		BranchToken: resetBranch,
+		ShardID:     common.IntPtr(s.ShardInfo.ShardID),
+		DomainName:  domainName,
+	})
+	s.Nil(err)
+
+	// Base must still have its full history, including nodes at/after the fork point.
+	baseEvents, err := s.readWithError(ctx, baseBranch, 1, 10)
+	s.Nil(err, "base branch must remain readable after forked branch delete")
+	s.Equal(9, len(baseEvents), "deleting forked branch must not trim live base branch nodes")
+	s.Equal(int64(1), baseEvents[0].ID)
+	s.Equal(int64(9), baseEvents[len(baseEvents)-1].ID)
+
+	err = s.HistoryV2Mgr.DeleteHistoryBranch(ctx, &p.DeleteHistoryBranchRequest{
+		BranchToken: baseBranch,
+		ShardID:     common.IntPtr(s.ShardInfo.ShardID),
+		DomainName:  domainName,
+	})
+	s.Nil(err)
+}
+
 // TestReadBranchByPagination test
 func (s *HistoryV2PersistenceSuite) TestReadBranchByPagination() {
 	ctx, cancel := context.WithTimeout(context.Background(), testContextTimeout)
@@ -745,7 +890,7 @@ func (s *HistoryV2PersistenceSuite) deleteHistoryBranch(ctx context.Context, bra
 	}
 	branch := thrift.ToHistoryBranch(&branchThrift)
 	beginNodeID := persistenceutils.GetBeginNodeID(*branch)
-	brsToDelete := append(branch.Ancestors, &types.HistoryBranchRange{
+	rangesToDelete := append(branch.Ancestors, &types.HistoryBranchRange{
 		BranchID:    branch.BranchID,
 		BeginNodeID: beginNodeID,
 	})
@@ -758,17 +903,21 @@ func (s *HistoryV2PersistenceSuite) deleteHistoryBranch(ctx context.Context, bra
 		for _, br := range branches {
 			brs = append(brs, thrift.ToHistoryBranch(br))
 		}
-		validBRsMaxEndNode := persistenceutils.GetBranchesMaxReferredNodeIDs(brs)
+		validBRsMaxEndNode := persistenceutils.GetBranchesUsedNodeIDs(brs, branch.BranchID)
 
 		minNodeID := beginNodeID
-		for i := len(brsToDelete) - 1; i >= 0; i-- {
-			br := brsToDelete[i]
-			maxReferredEndNodeID, ok := validBRsMaxEndNode[br.BranchID]
+		for i := len(rangesToDelete) - 1; i >= 0; i-- {
+			branchRange := rangesToDelete[i]
+			maxReferredEndNodeID, ok := validBRsMaxEndNode[branchRange.BranchID]
 			if ok {
+				if maxReferredEndNodeID == persistenceutils.HistoryBranchFullyInUseNodeID {
+					// A live branch still owns these nodes; do not trim them.
+					break
+				}
 				minNodeID = maxReferredEndNodeID
 				break
 			} else {
-				minNodeID = br.BeginNodeID
+				minNodeID = branchRange.BeginNodeID
 			}
 		}
 

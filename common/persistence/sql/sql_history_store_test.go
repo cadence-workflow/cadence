@@ -212,7 +212,7 @@ func TestDeleteHistoryBranch(t *testing.T) {
 						{
 							BranchID:    "730ec3d3-f74b-423f-a138-3b35494fe691",
 							BeginNodeID: 1,
-							EndNodeID:   3,
+							EndNodeID:   10,
 						},
 					},
 				}, nil)
@@ -236,7 +236,7 @@ func TestDeleteHistoryBranch(t *testing.T) {
 					BranchID:  serialization.MustParseUUID("730ec3d3-f74b-423f-a138-3b35494fe691"),
 					ShardID:   1,
 					PageSize:  1000,
-					MinNodeID: common.Int64Ptr(3),
+					MinNodeID: common.Int64Ptr(1),
 				}).Return(&sqlResult{rowsAffected: 7}, nil)
 				mockTx.EXPECT().Commit().Return(nil)
 			},
