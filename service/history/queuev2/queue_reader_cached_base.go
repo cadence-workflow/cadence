@@ -533,15 +533,21 @@ func capShadowMismatchSlice[T any](s []T) []T {
 
 // shadowMismatchTaskInfo holds identifying information about a task mismatch for logging purposes.
 type shadowMismatchTaskInfo struct {
-	TaskKey persistence.HistoryTaskKey `json:"taskKey"`
-	RunID   string                     `json:"runID"`
+	TaskKey    persistence.HistoryTaskKey `json:"taskKey"`
+	DomainID   string                     `json:"domainID"`
+	WorkflowID string                     `json:"workflowID"`
+	RunID      string                     `json:"runID"`
+	TaskType   int                        `json:"taskType"`
 }
 
 // toShadowMismatchTaskInfo extracts the identifying information from a persistence.Task for logging mismatches.
 func toShadowMismatchTaskInfo(t persistence.Task) shadowMismatchTaskInfo {
 	return shadowMismatchTaskInfo{
-		TaskKey: t.GetTaskKey(),
-		RunID:   t.GetRunID(),
+		TaskKey:    t.GetTaskKey(),
+		DomainID:   t.GetDomainID(),
+		WorkflowID: t.GetWorkflowID(),
+		RunID:      t.GetRunID(),
+		TaskType:   t.GetTaskType(),
 	}
 }
 
