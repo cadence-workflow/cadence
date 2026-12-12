@@ -866,6 +866,18 @@ func (mr *MockMutableStateMockRecorder) AddWorkflowExecutionTerminatedEvent(firs
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddWorkflowExecutionTerminatedEvent", reflect.TypeOf((*MockMutableState)(nil).AddWorkflowExecutionTerminatedEvent), firstEventID, reason, details, identity)
 }
 
+// AddWorkflowPreparingEndedTask mocks base method.
+func (m *MockMutableState) AddWorkflowPreparingEndedTask() {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "AddWorkflowPreparingEndedTask")
+}
+
+// AddWorkflowPreparingEndedTask indicates an expected call of AddWorkflowPreparingEndedTask.
+func (mr *MockMutableStateMockRecorder) AddWorkflowPreparingEndedTask() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddWorkflowPreparingEndedTask", reflect.TypeOf((*MockMutableState)(nil).AddWorkflowPreparingEndedTask))
+}
+
 // ByteSize mocks base method.
 func (m *MockMutableState) ByteSize() uint64 {
 	m.ctrl.T.Helper()

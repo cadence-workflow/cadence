@@ -119,14 +119,8 @@ func (r *workflowPreparingEndedReplicatorImpl) ReplicateWorkflowPreparingEnded(
 		return err
 	}
 
-	updateMode := persistence.UpdateWorkflowModeUpdateCurrent
-	// UpdateCurrent also writes the current run row, and BypassCurrent does not write it.
-	// A zombie is not the current run, so the write must not update the current run row.
-	if state, _ := mutableState.GetWorkflowStateCloseStatus(); state == persistence.WorkflowStateZombie {
-		updateMode = persistence.UpdateWorkflowModeBypassCurrent
-	}
-
-	if err := endPreparing(mutableState); err != nil {
+	updateMode := execution.PreparingEndedUpdateMode(mutableState)
+	if err := execution.EndPreparing(mutableState); err != nil {
 		return err
 	}
 
@@ -236,35 +230,4 @@ func (r *workflowPreparingEndedReplicatorImpl) shouldApply(
 	}
 	// case 2-1
 	return false, nil
-}
-
-// endPreparing clears the import in progress flag and sets the state from the history of the run.
-// When an import in progress gets the close event, it keeps the Preparing or Zombie state and only
-// sets the close status. Thus a close status that is not None shows that the history has the close event.
-func endPreparing(mutableState execution.MutableState) error {
-	executionInfo := mutableState.GetExecutionInfo()
-	executionInfo.ImportInProgress = false
-
-	state, closeStatus := mutableState.GetWorkflowStateCloseStatus()
-	switch state {
-	case persistence.WorkflowStatePreparing:
-		if closeStatus != persistence.WorkflowCloseStatusNone {
-			return mutableState.UpdateWorkflowStateCloseStatus(persistence.WorkflowStateCompleted, closeStatus)
-		}
-		newState := persistence.WorkflowStateCreated
-		if mutableState.HasProcessedOrPendingDecision() {
-			newState = persistence.WorkflowStateRunning
-		}
-		return mutableState.UpdateWorkflowStateCloseStatus(newState, persistence.WorkflowCloseStatusNone)
-
-	case persistence.WorkflowStateZombie:
-		// a zombie that is not closed stays a zombie, because it is not the current run
-		if closeStatus != persistence.WorkflowCloseStatusNone {
-			return mutableState.UpdateWorkflowStateCloseStatus(persistence.WorkflowStateCompleted, closeStatus)
-		}
-		return nil
-
-	default:
-		return &types.InternalServiceError{Message: "workflow import in progress is not preparing or a zombie"}
-	}
 }

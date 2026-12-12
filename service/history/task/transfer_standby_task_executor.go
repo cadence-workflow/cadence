@@ -695,7 +695,8 @@ func (t *transferStandbyTaskExecutor) processRecordWorkflowStarted(
 	transferTask *persistence.RecordWorkflowStartedTask,
 ) error {
 
-	processTaskIfClosed := false
+	// an import in progress is not running, so the helper checks the state
+	processTaskIfClosed := true
 	return t.processTransfer(
 		ctx,
 		processTaskIfClosed,
@@ -713,7 +714,8 @@ func (t *transferStandbyTaskExecutor) processUpsertWorkflowSearchAttributes(
 	transferTask *persistence.UpsertWorkflowSearchAttributesTask,
 ) error {
 
-	processTaskIfClosed := false
+	// an import in progress is not running, so the helper checks the state
+	processTaskIfClosed := true
 	return t.processTransfer(
 		ctx,
 		processTaskIfClosed,
@@ -732,6 +734,12 @@ func (t *transferStandbyTaskExecutor) processRecordWorkflowStartedOrUpsertHelper
 	mutableState execution.MutableState,
 	isRecordStart bool,
 ) error {
+
+	// an import in progress is not running, but it has visibility records
+	if !execution.IsRunningOrImporting(mutableState) {
+		// workflow already finished, no need to process the task
+		return nil
+	}
 
 	workflowStartedScope := getOrCreateDomainTaggedScope(t.shard, metrics.TransferStandbyTaskRecordWorkflowStartedScope, transferTask.GetDomainID(), t.logger)
 

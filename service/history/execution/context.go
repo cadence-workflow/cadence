@@ -1039,6 +1039,19 @@ func mergeContinueAsNewReplicationTasks(
 		return nil
 	}
 
+	// the end of an import of a run that continued as new has no new run and no history replication task.
+	// An import never creates a new run, so the imported history has the continue as new event, and the
+	// transaction that ends the import has only the WorkflowPreparingEnded replication task.
+	if newWorkflowSnapshot == nil &&
+		!hasHistoryReplicationTask(currentWorkflowMutation.TasksByCategory[persistence.HistoryTaskCategoryReplication]) {
+		logger.Debug("mergeContinueAsNewReplicationTasks: no history replication task and no new workflow",
+			tag.WorkflowDomainID(currentWorkflowMutation.ExecutionInfo.DomainID),
+			tag.WorkflowID(currentWorkflowMutation.ExecutionInfo.WorkflowID),
+			tag.WorkflowRunID(currentWorkflowMutation.ExecutionInfo.RunID),
+		)
+		return nil
+	}
+
 	if newWorkflowSnapshot == nil || len(newWorkflowSnapshot.TasksByCategory[persistence.HistoryTaskCategoryReplication]) != 1 {
 		return &types.InternalServiceError{
 			Message: "unable to find replication task from new workflow for continue as new replication",
@@ -1072,6 +1085,15 @@ func mergeContinueAsNewReplicationTasks(
 		}
 	}
 	return nil
+}
+
+func hasHistoryReplicationTask(replicationTasks []persistence.Task) bool {
+	for _, replicationTask := range replicationTasks {
+		if _, ok := replicationTask.(*persistence.HistoryReplicationTask); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *contextImpl) PersistStartWorkflowBatchEvents(
