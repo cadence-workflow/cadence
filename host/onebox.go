@@ -1086,6 +1086,11 @@ func (c *cadenceImpl) startWorker(hosts map[string][]membership.HostInfo, startW
 	if c.workerConfig.EnableArchiver {
 		clientWorkerDomainCache.Stop()
 	}
+	// stop the indexer and the service so that the next test cluster can consume the same topic and listen on the same ports
+	if c.workerConfig.EnableIndexer {
+		c.indexer.Stop()
+	}
+	service.Stop()
 }
 
 func (c *cadenceImpl) startWorkerReplicator(svc Service) {

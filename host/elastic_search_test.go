@@ -36,7 +36,9 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/uber/cadence/common"
+	"github.com/uber/cadence/common/config"
 	"github.com/uber/cadence/common/definition"
+	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
 	"github.com/uber/cadence/common/log/tag"
 	"github.com/uber/cadence/common/persistence/sql/sqlplugin/sqlite"
 	"github.com/uber/cadence/common/types"
@@ -66,9 +68,32 @@ func TestElasticsearchIntegrationSuite(t *testing.T) {
 		t.Skipf("SQLite plugin is not supported for integration test with ES, skipping %v", t.Name())
 	}
 
+	runElasticsearchIntegrationSuite(t, nil)
+}
+
+// TestElasticsearchIntegrationSuiteWithVisibilityQueue runs the same tests with visibility records written by
+// visibility queue tasks instead of transfer tasks
+func TestElasticsearchIntegrationSuiteWithVisibilityQueue(t *testing.T) {
+	flag.Parse()
+
+	// TODO: run with SQL persistence once SQL supports visibility tasks
+	if TestFlags.PersistenceType != config.StoreTypeCassandra {
+		t.Skipf("only Cassandra persistence supports visibility tasks, skipping %v", t.Name())
+	}
+
+	runElasticsearchIntegrationSuite(t, map[dynamicproperties.Key]interface{}{
+		dynamicproperties.EnableVisibilityQueue:          true,
+		dynamicproperties.EnableVisibilityTaskGeneration: true,
+	})
+}
+
+func runElasticsearchIntegrationSuite(t *testing.T, historyDynamicConfigOverrides map[dynamicproperties.Key]interface{}) {
 	clusterConfig, err := GetTestClusterConfig("testdata/integration_elasticsearch_" + environment.GetESVersion() + "_cluster.yaml")
 	if err != nil {
 		panic(err)
+	}
+	if historyDynamicConfigOverrides != nil {
+		clusterConfig.HistoryDynamicConfigOverrides = historyDynamicConfigOverrides
 	}
 	testCluster := NewTestPersistenceConfig(t)
 

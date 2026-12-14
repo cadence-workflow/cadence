@@ -225,6 +225,7 @@ func TestConflictResolverRebuild_ImportInProgress(t *testing.T) {
 			mockRebuildMutableState.EXPECT().GetExecutionInfo().Return(rebuildInfo).AnyTimes()
 			mockRebuildMutableState.EXPECT().DeleteTransferTasks().Times(1)
 			mockRebuildMutableState.EXPECT().DeleteTimerTasks().Times(1)
+			mockRebuildMutableState.EXPECT().DeleteVisibilityTasks().Times(1)
 			mockStateRebuilder.EXPECT().Rebuild(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(mockRebuildMutableState, int64(100), nil).Times(1)
 			mockContext.EXPECT().Clear().Times(1)

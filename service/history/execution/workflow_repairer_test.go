@@ -765,6 +765,7 @@ func TestWorkflowRepairer_RepairViaRebuild_ImportInProgress(t *testing.T) {
 			gomock.InOrder(
 				mockRebuiltMS.EXPECT().DeleteTransferTasks().Times(1),
 				mockRebuiltMS.EXPECT().DeleteTimerTasks().Times(1),
+				mockRebuiltMS.EXPECT().DeleteVisibilityTasks().Times(1),
 				mockRebuiltMS.EXPECT().CloseTransactionAsMutation(gomock.Any(), TransactionPolicyPassive).DoAndReturn(
 					func(time.Time, TransactionPolicy) (*persistence.WorkflowMutation, []*persistence.WorkflowEvents, error) {
 						return &persistence.WorkflowMutation{ExecutionInfo: rebuiltInfo}, nil, nil

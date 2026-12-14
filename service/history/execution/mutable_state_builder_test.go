@@ -3461,6 +3461,7 @@ func TestAddUpsertWorkflowSearchAttributesEvent(t *testing.T) {
 
 			shardContext := shard.NewMockContext(ctrl)
 			shardContext.EXPECT().GetLogger().Return(testlogger.New(t)).AnyTimes()
+			shardContext.EXPECT().GetShardID().Return(0).AnyTimes()
 			mockCache := events.NewMockCache(ctrl)
 			mockDomainCache := cache.NewMockDomainCache(ctrl)
 
@@ -3543,6 +3544,7 @@ func TestCloseTransactionAsMutation(t *testing.T) {
 					persistence.HistoryTaskCategoryTransfer:    nil,
 					persistence.HistoryTaskCategoryTimer:       nil,
 					persistence.HistoryTaskCategoryReplication: nil,
+					persistence.HistoryTaskCategoryVisibility:  nil,
 				},
 				UpsertActivityInfos:       []*persistence.ActivityInfo{},
 				DeleteActivityInfos:       []int64{},
@@ -3712,8 +3714,9 @@ func TestCloseTransactionAsMutation(t *testing.T) {
 					LastFirstEventID:     1,
 				},
 				TasksByCategory: map[persistence.HistoryTaskCategory][]persistence.Task{
-					persistence.HistoryTaskCategoryTransfer: nil,
-					persistence.HistoryTaskCategoryTimer:    nil,
+					persistence.HistoryTaskCategoryTransfer:   nil,
+					persistence.HistoryTaskCategoryTimer:      nil,
+					persistence.HistoryTaskCategoryVisibility: nil,
 					persistence.HistoryTaskCategoryReplication: []persistence.Task{
 						&persistence.HistoryReplicationTask{
 							WorkflowIdentifier: persistence.WorkflowIdentifier{
@@ -4269,6 +4272,8 @@ func createMSBWithMocks(mockCache *events.MockCache, shardContext *shardCtx.Mock
 		HostName:                              "test-host",
 		EnableReplicationTaskGeneration:       func(string, string) bool { return true },
 		MaximumBufferedEventsBatch:            func(...dynamicproperties.FilterOption) int { return 100 },
+		EnableVisibilityQueue:                 func(int) bool { return false },
+		EnableVisibilityTaskGeneration:        dynamicproperties.GetBoolPropertyFnFilteredByDomain(false),
 	}).Times(1)
 	shardContext.EXPECT().GetTimeSource().Return(clock.NewMockedTimeSource())
 	shardContext.EXPECT().GetMetricsClient().Return(metrics.NewNoopMetricsClient())
@@ -4648,4 +4653,56 @@ func TestStartTransaction(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestShouldGenerateVisibilityTasks(t *testing.T) {
+	tests := map[string]struct {
+		visibilityQueueEnabled bool
+		taskGenerationEnabled  bool
+		want                   bool
+	}{
+		"both enabled": {
+			visibilityQueueEnabled: true,
+			taskGenerationEnabled:  true,
+			want:                   true,
+		},
+		"visibility queue disabled on the shard": {
+			taskGenerationEnabled: true,
+		},
+		"task generation disabled for the domain": {
+			visibilityQueueEnabled: true,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			shardContext := shard.NewMockContext(ctrl)
+			shardContext.EXPECT().GetShardID().Return(7).AnyTimes()
+			msb := &mutableStateBuilder{
+				shard:       shardContext,
+				domainEntry: constants.TestGlobalDomainEntry,
+				config: &config.Config{
+					EnableVisibilityQueue: func(shardID int) bool {
+						assert.Equal(t, 7, shardID)
+						return tc.visibilityQueueEnabled
+					},
+					EnableVisibilityTaskGeneration: func(domainName string) bool {
+						assert.Equal(t, constants.TestDomainName, domainName)
+						return tc.taskGenerationEnabled
+					},
+				},
+			}
+			assert.Equal(t, tc.want, msb.ShouldGenerateVisibilityTasks())
+		})
+	}
+}
+
+func TestVisibilityTasks(t *testing.T) {
+	msb := &mutableStateBuilder{}
+	task := &persistence.RecordWorkflowStartedTask{TaskCategory: persistence.HistoryTaskCategoryVisibility}
+	msb.AddVisibilityTasks(task)
+	assert.Equal(t, []persistence.Task{task}, msb.GetVisibilityTasks())
+	msb.DeleteVisibilityTasks()
+	assert.Empty(t, msb.GetVisibilityTasks())
 }
