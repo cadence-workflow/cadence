@@ -174,17 +174,19 @@ func (r *mutableStateTaskGeneratorImpl) GenerateWorkflowCloseTasks(
 	}
 	// the close execution task still replies to the parent and applies the parent close policy.
 	// When the visibility queue records the workflow close, the close execution task skips it.
-	skipVisibility := r.mutableState.ShouldGenerateVisibilityTasks()
+	category := r.visibilityRecordTaskCategory()
+	skipVisibility := category == persistence.HistoryTaskCategoryVisibility
 	if skipVisibility {
-		r.addVisibilityRecordTask(&persistence.RecordWorkflowClosedTask{
+		task := &persistence.RecordWorkflowClosedTask{
 			WorkflowIdentifier: workflowIdentifier,
 			TaskData: persistence.TaskData{
 				// TaskID and VisibilityTimestamp are set by shard context
 				Version: closeEvent.Version,
 			},
 			TaskList:     taskList,
-			TaskCategory: persistence.HistoryTaskCategoryVisibility,
-		})
+			TaskCategory: category,
+		}
+		r.addVisibilityRecordTask(task)
 	}
 	r.mutableState.AddTransferTasks(&persistence.CloseExecutionTask{
 		WorkflowIdentifier: workflowIdentifier,
