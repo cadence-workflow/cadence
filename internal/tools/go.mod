@@ -5,7 +5,7 @@ go 1.26.2
 toolchain go1.26.10
 
 require (
-	github.com/daixiang0/gci v0.12.0
+	github.com/daixiang0/gci v0.13.7
 	github.com/dmarkham/enumer v1.5.8
 	github.com/gogo/protobuf v1.3.2
 	github.com/hexdigest/gowrap v1.4.3

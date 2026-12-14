@@ -3,12 +3,12 @@ package queuev2
 import (
 	"container/list"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/goleak"
 	"go.uber.org/mock/gomock"
-	"testing/synctest"
 
 	"github.com/uber/cadence/common"
 	"github.com/uber/cadence/common/clock"
