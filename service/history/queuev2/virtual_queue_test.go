@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/goleak"
 	"go.uber.org/mock/gomock"
+	"testing/synctest"
 
 	"github.com/uber/cadence/common"
 	"github.com/uber/cadence/common/clock"
@@ -761,60 +762,65 @@ func TestVirtualQueue_LifeCycle(t *testing.T) {
 
 func TestVirtualQueue_LifeCycle_Pause(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	ctrl := gomock.NewController(t)
 
-	mockProcessor := task.NewMockProcessor(ctrl)
-	mockRescheduler := task.NewMockRescheduler(ctrl)
-	mockLogger := testlogger.New(t)
-	mockMetricsScope := metrics.NoopScope
-	mockPageSize := dynamicproperties.GetIntPropertyFn(10)
-	mockTimeSource := clock.NewMockedTimeSource()
-	mockRateLimiter := quotas.NewMockLimiter(ctrl)
-	mockRateLimiter.EXPECT().Wait(gomock.Any()).Return(nil).AnyTimes()
-	mockMonitor := NewMockMonitor(ctrl)
-	mockVirtualSlice1 := NewMockVirtualSlice(ctrl)
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
 
-	mockVirtualSlices := []VirtualSlice{
-		mockVirtualSlice1,
-	}
+		mockProcessor := task.NewMockProcessor(ctrl)
+		mockRescheduler := task.NewMockRescheduler(ctrl)
+		mockLogger := testlogger.New(t)
+		mockMetricsScope := metrics.NoopScope
+		mockPageSize := dynamicproperties.GetIntPropertyFn(10)
+		mockTimeSource := clock.NewMockedTimeSource()
+		mockRateLimiter := quotas.NewMockLimiter(ctrl)
+		mockRateLimiter.EXPECT().Wait(gomock.Any()).Return(nil).AnyTimes()
+		mockMonitor := NewMockMonitor(ctrl)
+		mockVirtualSlice1 := NewMockVirtualSlice(ctrl)
 
-	queue := NewVirtualQueue(
-		mockProcessor,
-		mockRescheduler,
-		mockLogger,
-		mockMetricsScope,
-		mockTimeSource,
-		mockRateLimiter,
-		mockMonitor,
-		mockVirtualSlices,
-		&VirtualQueueOptions{
-			PageSize:                             mockPageSize,
-			MaxPendingTasksCount:                 dynamicproperties.GetIntPropertyFn(100),
-			PollBackoffInterval:                  dynamicproperties.GetDurationPropertyFn(time.Second * 10),
-			PollBackoffIntervalJitterCoefficient: dynamicproperties.GetFloatPropertyFn(0.0),
-		},
-	).(*virtualQueueImpl)
+		mockVirtualSlices := []VirtualSlice{
+			mockVirtualSlice1,
+		}
 
-	gomock.InOrder(
-		// first time we call loadAndSubmitTasks, we should pause, so set the total pending task count to be larger than MaxPendingTasksCount
-		mockMonitor.EXPECT().GetTotalPendingTaskCount().Return(101).Times(1),
-		// then we should resume from pause and load the tasks
-		// to simplify the test, we just assume that there is no more tasks to load
-		mockMonitor.EXPECT().GetTotalPendingTaskCount().Return(0).MaxTimes(1),
-		mockVirtualSlice1.EXPECT().GetTasks(gomock.Any(), 10).Return([]task.Task{}, nil).MaxTimes(1),
-		mockVirtualSlice1.EXPECT().GetPendingTaskCount().Return(0).MaxTimes(1),
-		mockMonitor.EXPECT().SetSlicePendingTaskCount(mockVirtualSlice1, 0).MaxTimes(1),
-		mockVirtualSlice1.EXPECT().HasMoreTasks().Return(false).MaxTimes(1),
-		mockVirtualSlice1.EXPECT().Clear().Times(1),
-	)
+		queue := NewVirtualQueue(
+			mockProcessor,
+			mockRescheduler,
+			mockLogger,
+			mockMetricsScope,
+			mockTimeSource,
+			mockRateLimiter,
+			mockMonitor,
+			mockVirtualSlices,
+			&VirtualQueueOptions{
+				PageSize:                             mockPageSize,
+				MaxPendingTasksCount:                 dynamicproperties.GetIntPropertyFn(100),
+				PollBackoffInterval:                  dynamicproperties.GetDurationPropertyFn(time.Second * 10),
+				PollBackoffIntervalJitterCoefficient: dynamicproperties.GetFloatPropertyFn(0.0),
+			},
+		).(*virtualQueueImpl)
 
-	queue.Start()
+		gomock.InOrder(
+			// The first poll exceeds the pending task limit and pauses the queue.
+			mockMonitor.EXPECT().GetTotalPendingTaskCount().Return(101).Times(1),
+			// The resumed poll reads the last page.
+			mockMonitor.EXPECT().GetTotalPendingTaskCount().Return(0).Times(1),
+			mockVirtualSlice1.EXPECT().GetTasks(gomock.Any(), 10).Return([]task.Task{}, nil).Times(1),
+			mockVirtualSlice1.EXPECT().GetPendingTaskCount().Return(0).Times(1),
+			mockMonitor.EXPECT().SetSlicePendingTaskCount(mockVirtualSlice1, 0).Times(1),
+			mockVirtualSlice1.EXPECT().HasMoreTasks().Return(false).Times(1),
+			mockVirtualSlice1.EXPECT().Clear().Times(1),
+		)
 
-	// wait for the pause controller to resume
-	mockTimeSource.BlockUntil(1)
-	mockTimeSource.Advance(time.Second * 10)
+		queue.Start()
+		defer queue.Stop()
 
-	queue.Stop()
+		synctest.Wait()
+		assert.True(t, queue.pauseController.IsPaused())
+
+		mockTimeSource.Advance(10 * time.Second)
+		synctest.Wait()
+		assert.False(t, queue.pauseController.IsPaused())
+		assert.Nil(t, queue.sliceToRead)
+	})
 }
 
 func TestVirtualQueue_IterateSlices(t *testing.T) {
