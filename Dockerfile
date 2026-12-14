@@ -93,7 +93,9 @@ CMD /start-cadence.sh
 FROM cadence-server AS cadence-auto-setup
 
 RUN apk add --update --no-cache ca-certificates py3-pip mysql-client
-RUN pip3 install cqlsh && cqlsh --version
+# cassandra-driver has no prebuilt wheel for this image and there is no C compiler here, so
+# install it without its C extensions.
+RUN CASS_DRIVER_NO_EXTENSIONS=1 pip3 install cqlsh && cqlsh --version
 
 COPY docker/start.sh /start.sh
 COPY docker/domain /etc/cadence/domain
