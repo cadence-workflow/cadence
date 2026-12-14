@@ -93,6 +93,10 @@ type cachedScheduledQueueReader struct {
 	// senders never block; duplicate signals are dropped, the loop reads current
 	// state on each wake.
 	prefetchCh chan struct{}
+
+	// prefetchCancel cancels the context of the in-flight prefetch. The context is cancelled
+	// when Clear is called or the reader is being stopped.
+	prefetchCancel context.CancelFunc
 }
 
 func newCachedScheduledQueueReader(
@@ -159,10 +163,14 @@ func newCachedScheduledQueueReaderWithOptions(
 	return q
 }
 
-// resetPrefetchState clears the in-flight prefetch target and pending inject buffer. Wired as the
-// base's onClearLockedFn hook so a shared clearLocked also discards prefetch-only state.
+// resetPrefetchState cancels the in-flight prefetch and clears its target and pending inject buffer.
+// Wired as the base's onClearLockedFn hook so a shared clearLocked also discards prefetch-only state.
 // Caller must hold q.mu (write), which clearLocked guarantees.
 func (q *cachedScheduledQueueReader) resetPrefetchState() {
+	if q.prefetchCancel != nil {
+		q.prefetchCancel()
+		q.prefetchCancel = nil
+	}
 	q.pendingInjectBuffer = q.pendingInjectBuffer[:0]
 	q.prefetchTargetUpper = persistence.MinimumHistoryTaskKey
 }
@@ -334,11 +342,14 @@ func (q *cachedScheduledQueueReader) prefetch() error {
 
 	// Record the prefetch's target window so Inject can buffer tasks that arrive
 	// while the DB call is in-flight. Cleared inside the write lock after the call.
+	prefetchCtx, cancel := context.WithCancel(q.ctx)
+	defer cancel()
 	q.mu.Lock()
 	q.prefetchTargetUpper = exclusiveMaxTaskKey
+	q.prefetchCancel = cancel
 	q.mu.Unlock()
 
-	resp, err := q.base.GetTask(q.ctx, &GetTaskRequest{
+	resp, err := q.base.GetTask(prefetchCtx, &GetTaskRequest{
 		Progress: &GetTaskProgress{
 			Range: Range{
 				InclusiveMinTaskKey: inclusiveMinTaskKey,
@@ -357,11 +368,12 @@ func (q *cachedScheduledQueueReader) prefetch() error {
 	// so that buffered tasks are not permanently lost.
 	defer q.insertBufferedTasks()
 	q.prefetchTargetUpper = persistence.MinimumHistoryTaskKey
+	q.prefetchCancel = nil
 
-	if err != nil {
-		q.metrics.IncCounter(metrics.CachedQueuePrefetchFailureCounter)
-		q.logger.Error("prefetch failed", tag.Error(err))
-		return fmt.Errorf("prefetch failed: %w", err)
+	// If the reader is being stopped during the prefetch, exit early.
+	if q.ctx.Err() != nil {
+		q.logger.Info("prefetch result discarded, reader is stopping")
+		return nil
 	}
 
 	if q.isDisabled() {
@@ -370,6 +382,22 @@ func (q *cachedScheduledQueueReader) prefetch() error {
 		q.logger.Info("prefetch result discarded, mode switched to disabled during prefetch")
 		q.pendingInjectBuffer = q.pendingInjectBuffer[:0]
 		return nil
+	}
+
+	// The cache was cleared during the fetch, so this result can miss tasks Inject dropped meanwhile.
+	// Installing it would mark those tasks as cached, and they would never fire.
+	if prefetchCtx.Err() != nil {
+		q.metrics.IncCounter(metrics.CachedQueuePrefetchGapDetectedCounter)
+		q.logger.Info("cache cleared during prefetch, discarding fetched data",
+			tag.Dynamic("cacheState", q.getState()),
+		)
+		return fmt.Errorf("cache cleared during prefetch")
+	}
+
+	if err != nil {
+		q.metrics.IncCounter(metrics.CachedQueuePrefetchFailureCounter)
+		q.logger.Error("prefetch failed", tag.Error(err))
+		return fmt.Errorf("prefetch failed: %w", err)
 	}
 
 	// Upper bound changed while we held the lock (e.g. a concurrent Inject
