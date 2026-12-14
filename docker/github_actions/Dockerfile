@@ -14,10 +14,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       python3-setuptools \
       time \
       unzip \
+      ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Debian bookworm marks the system Python as externally managed, so pip needs this flag.
-RUN pip install --break-system-packages cqlsh
+# Debian bookworm's pip enforces PEP 668
+# this is a single-purpose CI container, so installing into the system
+# environment is intentional (same approach as the release Dockerfile).
+RUN pip3 install --break-system-packages cqlsh==6.2.2 && cqlsh --version
 
 # verbose test output from `make`, can be disabled with V=0
 ENV V=0
