@@ -242,6 +242,8 @@ func shardManagerTags(op string) *tag.Tag {
 		return &tag.StoreOperationGetShard
 	case "ShardManager.UpdateShard":
 		return &tag.StoreOperationUpdateShard
+	case "ShardManager.AcquireShard":
+		return &tag.StoreOperationAcquireShard
 	}
 	return nil
 }

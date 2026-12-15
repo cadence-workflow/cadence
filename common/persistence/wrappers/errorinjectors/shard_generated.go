@@ -36,6 +36,21 @@ func NewShardManager(
 	}
 }
 
+func (c *injectorShardManager) AcquireShard(ctx context.Context, request *_sourcePersistence.AcquireShardRequest) (ap1 *_sourcePersistence.AcquireShardResponse, err error) {
+	fakeErr := generateFakeError(c.errorRate, c.starttime)
+	var forwardCall bool
+	if forwardCall = shouldForwardCallToPersistence(fakeErr); forwardCall {
+		ap1, err = c.wrapped.AcquireShard(ctx, request)
+	}
+
+	if fakeErr != nil {
+		logErr(c.logger, "ShardManager.AcquireShard", fakeErr, forwardCall, err)
+		err = fakeErr
+		return
+	}
+	return
+}
+
 func (c *injectorShardManager) Close() {
 	c.wrapped.Close()
 	return

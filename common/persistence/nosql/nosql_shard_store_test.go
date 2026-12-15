@@ -589,3 +589,103 @@ func TestUpdateRangeID(t *testing.T) {
 		})
 	}
 }
+
+func TestAcquireShard(t *testing.T) {
+	// read the shard from the typed fields so that the test doesn't depend on the data blob parser
+	dc := &persistence.DynamicConfiguration{
+		ReadNoSQLShardFromDataBlob: dynamicproperties.GetBoolPropertyFn(false),
+	}
+	// rowWithShardColumnRangeID returns the shard row as stored after the fence: the shard column
+	// keeps the previous range ID, the range_id column has the new one
+	rowWithShardColumnRangeID := func() *nosqlplugin.ShardRow {
+		shardInfo := testFixtureInternalShardInfo()
+		shardInfo.RangeID = 100
+		return &nosqlplugin.ShardRow{InternalShardInfo: shardInfo}
+	}
+
+	testCases := []struct {
+		name          string
+		setupMock     func(*nosqlplugin.MockDB, *MockshardedNosqlStore)
+		expected      *persistence.InternalAcquireShardResponse
+		expectedError string
+		assertErr     func(*testing.T, error)
+	}{
+		{
+			name: "success",
+			setupMock: func(dbMock *nosqlplugin.MockDB, storeShardMock *MockshardedNosqlStore) {
+				storeShardMock.EXPECT().GetStoreShardByHistoryShard(1).Return(&nosqlStore{db: dbMock, dc: dc}, nil).Times(2)
+				dbMock.EXPECT().UpdateRangeID(gomock.Any(), 1, int64(101), int64(100)).Return(nil).Times(1)
+				dbMock.EXPECT().SelectShard(gomock.Any(), 1, "test-cluster").Return(int64(101), rowWithShardColumnRangeID(), nil).Times(1)
+				storeShardMock.EXPECT().GetMetricsClient().Return(metrics.NewNoopMetricsClient()).Times(1)
+			},
+			expected: &persistence.InternalAcquireShardResponse{
+				ShardInfo: testFixtureInternalShardInfo(),
+			},
+		},
+		{
+			name: "range ID changed before the fence",
+			setupMock: func(dbMock *nosqlplugin.MockDB, storeShardMock *MockshardedNosqlStore) {
+				storeShardMock.EXPECT().GetStoreShardByHistoryShard(1).Return(&nosqlStore{db: dbMock, dc: dc}, nil).Times(1)
+				dbMock.EXPECT().UpdateRangeID(gomock.Any(), 1, int64(101), int64(100)).Return(&nosqlplugin.ShardOperationConditionFailure{
+					RangeID: 105,
+					Details: "rangeID mismatch",
+				}).Times(1)
+			},
+			expectedError: "request_range_id: 100, actual_range_id : 105",
+			assertErr: func(t *testing.T, err error) {
+				var ownershipLost *persistence.ShardOwnershipLostError
+				assert.ErrorAs(t, err, &ownershipLost)
+			},
+		},
+		{
+			name: "shard acquired by another host after the fence",
+			setupMock: func(dbMock *nosqlplugin.MockDB, storeShardMock *MockshardedNosqlStore) {
+				storeShardMock.EXPECT().GetStoreShardByHistoryShard(1).Return(&nosqlStore{db: dbMock, dc: dc}, nil).Times(2)
+				dbMock.EXPECT().UpdateRangeID(gomock.Any(), 1, int64(101), int64(100)).Return(nil).Times(1)
+				dbMock.EXPECT().SelectShard(gomock.Any(), 1, "test-cluster").Return(int64(102), rowWithShardColumnRangeID(), nil).Times(1)
+				storeShardMock.EXPECT().GetMetricsClient().Return(metrics.NewNoopMetricsClient()).Times(1)
+			},
+			expectedError: "acquired_range_id: 101, actual_range_id: 102",
+			assertErr: func(t *testing.T, err error) {
+				var ownershipLost *persistence.ShardOwnershipLostError
+				assert.ErrorAs(t, err, &ownershipLost)
+			},
+		},
+		{
+			name: "read after the fence fails",
+			setupMock: func(dbMock *nosqlplugin.MockDB, storeShardMock *MockshardedNosqlStore) {
+				storeShardMock.EXPECT().GetStoreShardByHistoryShard(1).Return(&nosqlStore{db: dbMock, dc: dc}, nil).Times(2)
+				dbMock.EXPECT().UpdateRangeID(gomock.Any(), 1, int64(101), int64(100)).Return(nil).Times(1)
+				dbMock.EXPECT().SelectShard(gomock.Any(), 1, "test-cluster").Return(int64(0), nil, errors.New("db error")).Times(1)
+				dbMock.EXPECT().IsNotFoundError(gomock.Any()).Return(false).AnyTimes()
+				dbMock.EXPECT().IsTimeoutError(gomock.Any()).Return(false).AnyTimes()
+				dbMock.EXPECT().IsThrottlingError(gomock.Any()).Return(false).AnyTimes()
+				dbMock.EXPECT().IsDBUnavailableError(gomock.Any()).Return(false).AnyTimes()
+			},
+			expectedError: "db error",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			shardStore, dbMock, storeShardMock, _, _ := setUpMocksForShardStore(t)
+			tc.setupMock(dbMock, storeShardMock)
+
+			resp, err := shardStore.AcquireShard(context.Background(), &persistence.InternalAcquireShardRequest{
+				ShardID:         1,
+				PreviousRangeID: 100,
+			})
+
+			if tc.expectedError != "" {
+				assert.ErrorContains(t, err, tc.expectedError)
+				if tc.assertErr != nil {
+					tc.assertErr(t, err)
+				}
+				assert.Nil(t, resp)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tc.expected, resp)
+		})
+	}
+}

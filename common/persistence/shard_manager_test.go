@@ -323,6 +323,56 @@ var (
 	}
 )
 
+func TestShardManagerAcquireShard(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	tests := map[string]struct {
+		serializer       PayloadSerializer
+		internalResponse *InternalAcquireShardResponse
+		internalErr      error
+		expected         *AcquireShardResponse
+		expectedErr      error
+	}{
+		"Success": {
+			internalResponse: &InternalAcquireShardResponse{
+				ShardInfo: sampleInternalShardInfo(t),
+			},
+			expected: &AcquireShardResponse{
+				ShardInfo: sampleShardInfo(),
+			},
+		},
+		"Deserialization Failure": {
+			internalResponse: &InternalAcquireShardResponse{
+				ShardInfo: sampleInternalShardInfo(t),
+			},
+			serializer:  failingSerializer(ctrl),
+			expectedErr: fmt.Errorf("serialization"),
+		},
+		"Shard Ownership Lost": {
+			internalErr: &ShardOwnershipLostError{ShardID: shardID, Msg: "lost"},
+			expectedErr: &ShardOwnershipLostError{ShardID: shardID, Msg: "lost"},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			store := NewMockShardStore(ctrl)
+			store.EXPECT().AcquireShard(gomock.Any(), &InternalAcquireShardRequest{
+				ShardID:         shardID,
+				PreviousRangeID: rangeID - 1,
+			}).Return(test.internalResponse, test.internalErr)
+
+			manager := NewShardManager(store, NewDefaultDynamicConfiguration(), WithSerializer(test.serializer))
+
+			result, err := manager.AcquireShard(context.Background(), &AcquireShardRequest{
+				ShardID:         shardID,
+				PreviousRangeID: rangeID - 1,
+			})
+			assert.Equal(t, test.expected, result)
+			assert.Equal(t, test.expectedErr, err)
+		})
+	}
+}
+
 func failingSerializer(ctrl *gomock.Controller) PayloadSerializer {
 	serializer := NewMockPayloadSerializer(ctrl)
 	serializer.EXPECT().SerializePendingFailoverMarkers(gomock.Any(), gomock.Any()).Return(nil, fmt.Errorf("serialization")).AnyTimes()

@@ -243,6 +243,7 @@ func builderForPassThrough(t *testing.T, injector any, limiter quotas.Limiter, e
 			mocked.EXPECT().GetShard(gomock.Any(), gomock.Any()).Return(&persistence.GetShardResponse{}, expectedErr)
 			mocked.EXPECT().UpdateShard(gomock.Any(), gomock.Any()).Return(expectedErr)
 			mocked.EXPECT().CreateShard(gomock.Any(), gomock.Any()).Return(expectedErr)
+			mocked.EXPECT().AcquireShard(gomock.Any(), gomock.Any()).Return(&persistence.AcquireShardResponse{}, expectedErr)
 		}
 	case *ratelimitedTaskManager:
 		mocked := persistence.NewMockTaskManager(ctrl)

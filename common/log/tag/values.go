@@ -214,9 +214,10 @@ var (
 
 // Pre-defined values for TagSysStoreOperation
 var (
-	StoreOperationCreateShard = storeOperation("create-shard")
-	StoreOperationGetShard    = storeOperation("get-shard")
-	StoreOperationUpdateShard = storeOperation("update-shard")
+	StoreOperationCreateShard  = storeOperation("create-shard")
+	StoreOperationGetShard     = storeOperation("get-shard")
+	StoreOperationUpdateShard  = storeOperation("update-shard")
+	StoreOperationAcquireShard = storeOperation("acquire-shard")
 
 	StoreOperationCreateWorkflowExecution            = storeOperation("create-wf-execution")
 	StoreOperationGetWorkflowExecution               = storeOperation("get-wf-execution")
