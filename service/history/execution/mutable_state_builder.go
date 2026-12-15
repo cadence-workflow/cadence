@@ -148,9 +148,9 @@ type (
 		// domain entry contains a snapshot of domain
 		// NOTE: do not use the failover version inside, use currentVersion above
 		domainEntry *cache.DomainCacheEntry
-		// record if a event has been applied to mutable state
-		// TODO: persist this to db
-		appliedEvents map[string]struct{}
+		// Keys are true once persisted in execution info. Legacy keys live in memory only.
+		appliedEvents           map[string]bool
+		bufferedReappliedEvents map[string]struct{}
 
 		insertTransferTasks    []persistence.Task
 		insertReplicationTasks []persistence.Task
@@ -236,7 +236,7 @@ func newMutableStateBuilder(
 		stateInDB:             persistence.WorkflowStateVoid,
 		nextEventIDInDB:       0,
 		domainEntry:           domainEntry,
-		appliedEvents:         make(map[string]struct{}),
+		appliedEvents:         make(map[string]bool),
 
 		queryRegistry: query.NewRegistry(),
 
@@ -359,11 +359,15 @@ func (e *mutableStateBuilder) Load(
 	e.pendingSemaphoreInfoIDs = state.SemaphoreInfos
 	e.pendingSignalRequestedIDs = state.SignalRequestedIDs
 	e.executionInfo = state.ExecutionInfo
-	e.appliedEvents = make(map[string]struct{}, len(e.executionInfo.ReappliedSignalIDs))
+	e.appliedEvents = make(map[string]bool, len(e.executionInfo.ReappliedSignalIDs))
 	for _, id := range e.executionInfo.ReappliedSignalIDs {
-		e.appliedEvents[id] = struct{}{}
+		e.appliedEvents[id] = true
 	}
+	e.bufferedReappliedEvents = nil
 	e.bufferedEvents = e.reorderAndFilterDuplicateEvents(state.BufferedEvents, "load")
+	for _, event := range e.bufferedEvents {
+		e.recordReappliedSignal(event.GetWorkflowExecutionSignaledEventAttributes().GetOrigin(), true)
+	}
 
 	e.currentVersion = constants.EmptyVersion
 	e.hasBufferedEventsInDB = len(e.bufferedEvents) > 0
@@ -509,6 +513,7 @@ func (e *mutableStateBuilder) FlushBufferedEvents() error {
 		// flush new buffered events
 		newCommittedEvents = append(newCommittedEvents, newBufferedEvents...)
 		newBufferedEvents = nil
+		e.bufferedReappliedEvents = nil
 	}
 
 	newCommittedEvents = e.trimEventsAfterWorkflowClose(newCommittedEvents)
@@ -691,6 +696,8 @@ func (e *mutableStateBuilder) assignEventIDToBufferedEvents() {
 		e.executionInfo.IncreaseNextEventID()
 
 		switch event.GetEventType() {
+		case types.EventTypeWorkflowExecutionSignaled:
+			e.recordReappliedSignal(event.GetWorkflowExecutionSignaledEventAttributes().GetOrigin(), false)
 		case types.EventTypeActivityTaskStarted:
 			attributes := event.ActivityTaskStartedEventAttributes
 			scheduledID := attributes.GetScheduledEventID()
@@ -1647,18 +1654,21 @@ func (e *mutableStateBuilder) IsResourceDuplicated(
 	resourceDedupKey definition.DeduplicationID,
 ) bool {
 	id := definition.GenerateDeduplicationKey(resourceDedupKey)
-	_, duplicated := e.appliedEvents[id]
-	return duplicated
+	if _, applied := e.appliedEvents[id]; applied {
+		return true
+	}
+	_, buffered := e.bufferedReappliedEvents[id]
+	return buffered
 }
 
 func (e *mutableStateBuilder) UpdateDuplicatedResource(
 	resourceDedupKey definition.DeduplicationID,
 ) {
 	id := definition.GenerateDeduplicationKey(resourceDedupKey)
-	if _, exists := e.appliedEvents[id]; exists {
+	if e.appliedEvents[id] {
 		return
 	}
-	e.appliedEvents[id] = struct{}{}
+	e.appliedEvents[id] = true
 	e.executionInfo.ReappliedSignalIDs = append(e.executionInfo.ReappliedSignalIDs, id)
 }
 

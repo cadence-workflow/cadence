@@ -25,6 +25,7 @@ package execution
 import (
 	"fmt"
 
+	"github.com/uber/cadence/common/constants"
 	"github.com/uber/cadence/common/definition"
 	"github.com/uber/cadence/common/log/tag"
 	"github.com/uber/cadence/common/persistence"
@@ -70,7 +71,19 @@ func (e *mutableStateBuilder) AddReappliedWorkflowExecutionSignaled(
 	sourceRunID string,
 ) (*types.HistoryEvent, error) {
 	signal := event.GetWorkflowExecutionSignaledEventAttributes()
-	return e.addWorkflowExecutionSignaled(signal.GetSignalName(), signal.GetInput(), signal.GetIdentity(), "", signalOrigin(event, sourceRunID))
+	origin := signal.GetOrigin()
+	if origin == nil && e.config.EnableReappliedSignalOrigin() {
+		origin = signalOrigin(event, sourceRunID)
+	}
+	reapplied, err := e.addWorkflowExecutionSignaled(signal.GetSignalName(), signal.GetInput(), signal.GetIdentity(), "", origin)
+	if err == nil && origin == nil {
+		// Retain the legacy, in-memory deduplication until all replication consumers support origins.
+		id := definition.GenerateDeduplicationKey(SignalReapplyDedupID(event, sourceRunID))
+		if _, exists := e.appliedEvents[id]; !exists {
+			e.appliedEvents[id] = false
+		}
+	}
+	return reapplied, err
 }
 
 func (e *mutableStateBuilder) addWorkflowExecutionSignaled(
@@ -99,9 +112,7 @@ func (e *mutableStateBuilder) ReplicateWorkflowExecutionSignaled(
 
 	// This also rebuilds the dedup set when history is replayed on another cluster.
 	signal := event.WorkflowExecutionSignaledEventAttributes
-	if origin := signal.Origin; origin != nil {
-		e.UpdateDuplicatedResource(definition.NewEventReappliedID(origin.RunID, origin.EventID, origin.Version))
-	}
+	e.recordReappliedSignal(signal.Origin, event.ID == constants.BufferedEventID)
 
 	e.executionInfo.SignalCount++
 	e.insertWorkflowRequest(persistence.WorkflowRequest{
@@ -110,6 +121,23 @@ func (e *mutableStateBuilder) ReplicateWorkflowExecutionSignaled(
 		RequestType: persistence.WorkflowRequestTypeSignal,
 	})
 	return nil
+}
+
+// A buffered signal can be discarded at workflow close. Keep its key available for
+// retries, and persist the key only after the signal survives trimming and gets an event ID.
+func (e *mutableStateBuilder) recordReappliedSignal(origin *types.HistoryEventReference, buffered bool) {
+	if origin == nil {
+		return
+	}
+	key := definition.NewEventReappliedID(origin.RunID, origin.EventID, origin.Version)
+	if buffered {
+		if e.bufferedReappliedEvents == nil {
+			e.bufferedReappliedEvents = make(map[string]struct{})
+		}
+		e.bufferedReappliedEvents[definition.GenerateDeduplicationKey(key)] = struct{}{}
+		return
+	}
+	e.UpdateDuplicatedResource(key)
 }
 
 // SignalReapplyDedupID identifies the original signal even after a reset copies it.

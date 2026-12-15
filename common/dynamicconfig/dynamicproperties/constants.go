@@ -2615,6 +2615,13 @@ const (
 	// Allowed filters: ShardID
 	AsyncWorkflowQueueConsumerEnabled
 
+	// EnableReappliedSignalOrigin enables writing origins for reapplied signals after all history servers in the replication topology have been upgraded.
+	// KeyName: history.enableReappliedSignalOrigin
+	// Value type: Bool
+	// Default value: false
+	// Allowed filters: N/A
+	EnableReappliedSignalOrigin
+
 	// LastBoolKey must be the last one in this const group
 	LastBoolKey
 )
@@ -5304,6 +5311,11 @@ var BoolKeys = map[BoolKey]DynamicBool{
 		Filters:      []Filter{DomainID, WorkflowID},
 		Description:  "EnableReplicationTaskGeneration is the flag to control replication generation",
 		DefaultValue: true,
+	},
+	EnableReappliedSignalOrigin: {
+		KeyName:      "history.enableReappliedSignalOrigin",
+		Description:  "Write origins for reapplied signals. Enable after all history servers in the replication topology have been upgraded.",
+		DefaultValue: false,
 	},
 	UseNewInitialFailoverVersion: {
 		KeyName:      "history.useNewInitialFailoverVersion",

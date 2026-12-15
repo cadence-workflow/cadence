@@ -1405,9 +1405,10 @@ func (c *contextImpl) ReapplyEvents(
 			if event.GetEventType() != types.EventTypeWorkflowExecutionSignaled {
 				continue
 			}
-			// The reapply call carries one run ID, so keep the source explicitly for
-			// signals collected from a different run in the same call.
-			if signal := event.GetWorkflowExecutionSignaledEventAttributes(); events.RunID != runID && signal.GetOrigin() == nil {
+			// The reapply call carries one run ID. Once the rollout is enabled,
+			// record the source explicitly for signals from any other run.
+			if signal := event.GetWorkflowExecutionSignaledEventAttributes(); events.RunID != runID && signal.GetOrigin() == nil &&
+				c.shard.GetConfig().EnableReappliedSignalOrigin() {
 				copiedEvent := *event
 				var copiedSignal types.WorkflowExecutionSignaledEventAttributes
 				if signal != nil {

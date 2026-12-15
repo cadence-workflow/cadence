@@ -3002,6 +3002,9 @@ func TestReapplyEvents(t *testing.T) {
 			},
 			mockSetup: func(mockShard *shard.MockContext, mockDomainCache *cache.MockDomainCache, mockResource *resource.Test, mockEngine *engine.MockEngine, mockActiveClusterManager *activecluster.MockManager) {
 				mockShard.EXPECT().GetDomainCache().Return(mockDomainCache)
+				cfg := config.NewForTest()
+				cfg.EnableReappliedSignalOrigin = dynamicproperties.GetBoolPropertyFn(true)
+				mockShard.EXPECT().GetConfig().Return(cfg)
 				mockDomainCache.EXPECT().GetDomainByID("test-domain-id").Return(
 					cache.NewGlobalDomainCacheEntryForTest(nil, nil, &persistence.DomainReplicationConfig{
 						ActiveClusterName: cluster.TestCurrentClusterName,
