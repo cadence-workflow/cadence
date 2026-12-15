@@ -1070,7 +1070,10 @@ func TestWorkflowExecutionInfo_MigrateTaskList(t *testing.T) {
 }
 
 func TestWorkflowExecutionSignaledEventAttributes(t *testing.T) {
-	for _, item := range []*types.WorkflowExecutionSignaledEventAttributes{nil, {}, &testdata.WorkflowExecutionSignaledEventAttributes} {
+	for _, item := range []*types.WorkflowExecutionSignaledEventAttributes{
+		nil, {}, &testdata.WorkflowExecutionSignaledEventAttributes,
+		{Origin: &types.HistoryEventReference{RunID: "source-run", EventID: 9, Version: 2}},
+	} {
 		assert.Equal(t, item, ToWorkflowExecutionSignaledEventAttributes(FromWorkflowExecutionSignaledEventAttributes(item)))
 	}
 }

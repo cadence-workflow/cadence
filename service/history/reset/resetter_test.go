@@ -682,6 +682,7 @@ func (s *workflowResetterSuite) TestReapplyWorkflowEvents() {
 	nextRunID, err := s.workflowResetter.reapplyWorkflowEvents(
 		context.Background(),
 		mutableState,
+		s.baseRunID,
 		firstEventID,
 		nextEventID,
 		branchToken,
@@ -784,19 +785,17 @@ func (s *workflowResetterSuite) TestReapplyEvents() {
 
 	mutableState := execution.NewMockMutableState(s.controller)
 
-	for _, event := range events {
-		if event.GetEventType() == types.EventTypeWorkflowExecutionSignaled {
-			attr := event.GetWorkflowExecutionSignaledEventAttributes()
-			mutableState.EXPECT().AddWorkflowExecutionSignaled(
-				attr.GetSignalName(),
-				attr.GetInput(),
-				attr.GetIdentity(),
-				"",
-			).Return(&types.HistoryEvent{}, nil).Times(1)
-		}
+	sourceRunID := s.baseRunID
+	// The third event is a copy of an already reapplied signal.
+	event3.WorkflowExecutionSignaledEventAttributes.Origin = &types.HistoryEventReference{
+		RunID: uuid.New(), EventID: 7, Version: 2,
 	}
+	mutableState.EXPECT().IsResourceDuplicated(definition.NewEventReappliedID(sourceRunID, event1.ID, event1.Version)).Return(false)
+	mutableState.EXPECT().AddReappliedWorkflowExecutionSignaled(event1, sourceRunID).Return(&types.HistoryEvent{}, nil)
+	origin := event3.WorkflowExecutionSignaledEventAttributes.Origin
+	mutableState.EXPECT().IsResourceDuplicated(definition.NewEventReappliedID(origin.RunID, origin.EventID, origin.Version)).Return(true)
 
-	err := s.workflowResetter.reapplyEvents(mutableState, events)
+	err := s.workflowResetter.reapplyEvents(mutableState, events, sourceRunID)
 	s.NoError(err)
 }
 

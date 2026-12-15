@@ -1170,6 +1170,11 @@ func (m *sqlExecutionStore) populateWorkflowMutableState(
 	state.ExecutionInfo.WorkflowID = execution.WorkflowID
 	state.ExecutionInfo.RunID = execution.RunID.String()
 	state.ExecutionInfo.NextEventID = execution.NextEventID
+	if len(execution.ReappliedSignalIDs) != 0 {
+		if err := json.Unmarshal(execution.ReappliedSignalIDs, &state.ExecutionInfo.ReappliedSignalIDs); err != nil {
+			return nil, fmt.Errorf("decode reapplied signal IDs: %w", err)
+		}
+	}
 	// TODO: remove this after all 2DC workflows complete
 	if info.LastWriteEventID != nil {
 		state.ReplicationState = &p.ReplicationState{}

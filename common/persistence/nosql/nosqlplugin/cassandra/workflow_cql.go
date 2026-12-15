@@ -91,7 +91,8 @@ const (
 		`import_source_workflow_id: ?, ` +
 		`import_source_run_id: ?, ` +
 		`import_timestamp: ?, ` +
-		`import_in_progress: ?` +
+		`import_in_progress: ?, ` +
+		`reapplied_signal_ids: ?` +
 		`}`
 
 	templateTransferTaskType = `{` +

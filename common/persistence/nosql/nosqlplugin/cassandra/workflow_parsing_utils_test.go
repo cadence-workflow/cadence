@@ -130,6 +130,7 @@ func Test_parseWorkflowExecutionInfo(t *testing.T) {
 					"import_source_run_id":                     newMockUUID("import_source_run_id"),
 					"import_timestamp":                         timeNow,
 					"import_in_progress":                       true,
+					"reapplied_signal_ids":                     []string{"0::source-run::9::2"},
 				},
 				"next_event_id": int64(5),
 			},
@@ -190,8 +191,9 @@ func Test_parseWorkflowExecutionInfo(t *testing.T) {
 					WorkflowID: "import_source_workflow_id",
 					RunID:      "import_source_run_id",
 				},
-				ImportTimestamp:  timeNow,
-				ImportInProgress: true,
+				ImportTimestamp:    timeNow,
+				ImportInProgress:   true,
+				ReappliedSignalIDs: []string{"0::source-run::9::2"},
 			},
 		},
 		{
@@ -309,6 +311,7 @@ func Test_parseWorkflowExecutionInfo(t *testing.T) {
 			assert.Equal(t, tt.want.ImportSourceExecution, result.ImportSourceExecution)
 			assert.Equal(t, tt.want.ImportTimestamp, result.ImportTimestamp)
 			assert.Equal(t, tt.want.ImportInProgress, result.ImportInProgress)
+			assert.Equal(t, tt.want.ReappliedSignalIDs, result.ReappliedSignalIDs)
 		})
 	}
 }

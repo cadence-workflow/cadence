@@ -359,6 +359,10 @@ func (e *mutableStateBuilder) Load(
 	e.pendingSemaphoreInfoIDs = state.SemaphoreInfos
 	e.pendingSignalRequestedIDs = state.SignalRequestedIDs
 	e.executionInfo = state.ExecutionInfo
+	e.appliedEvents = make(map[string]struct{}, len(e.executionInfo.ReappliedSignalIDs))
+	for _, id := range e.executionInfo.ReappliedSignalIDs {
+		e.appliedEvents[id] = struct{}{}
+	}
 	e.bufferedEvents = e.reorderAndFilterDuplicateEvents(state.BufferedEvents, "load")
 
 	e.currentVersion = constants.EmptyVersion
@@ -1651,7 +1655,11 @@ func (e *mutableStateBuilder) UpdateDuplicatedResource(
 	resourceDedupKey definition.DeduplicationID,
 ) {
 	id := definition.GenerateDeduplicationKey(resourceDedupKey)
+	if _, exists := e.appliedEvents[id]; exists {
+		return
+	}
 	e.appliedEvents[id] = struct{}{}
+	e.executionInfo.ReappliedSignalIDs = append(e.executionInfo.ReappliedSignalIDs, id)
 }
 
 func (e *mutableStateBuilder) GetHistorySize() int64 {

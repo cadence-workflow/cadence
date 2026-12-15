@@ -25,6 +25,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -1025,15 +1026,24 @@ func buildExecutionRow(
 		return nil, err
 	}
 
+	var reappliedSignalIDs []byte
+	if len(executionInfo.ReappliedSignalIDs) != 0 {
+		reappliedSignalIDs, err = json.Marshal(executionInfo.ReappliedSignalIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	return &sqlplugin.ExecutionsRow{
-		ShardID:          shardID,
-		DomainID:         serialization.MustParseUUID(executionInfo.DomainID),
-		WorkflowID:       executionInfo.WorkflowID,
-		RunID:            serialization.MustParseUUID(executionInfo.RunID),
-		NextEventID:      int64(executionInfo.NextEventID),
-		LastWriteVersion: lastWriteVersion,
-		Data:             blob.Data,
-		DataEncoding:     string(blob.Encoding),
+		ReappliedSignalIDs: reappliedSignalIDs,
+		ShardID:            shardID,
+		DomainID:           serialization.MustParseUUID(executionInfo.DomainID),
+		WorkflowID:         executionInfo.WorkflowID,
+		RunID:              serialization.MustParseUUID(executionInfo.RunID),
+		NextEventID:        int64(executionInfo.NextEventID),
+		LastWriteVersion:   lastWriteVersion,
+		Data:               blob.Data,
+		DataEncoding:       string(blob.Encoding),
 	}, nil
 }
 

@@ -53,6 +53,7 @@ CREATE TABLE executions(
   last_write_version BIGINT NOT NULL,
   data BYTEA NOT NULL,
   data_encoding VARCHAR(16) NOT NULL,
+  reapplied_signal_ids BYTEA,
   PRIMARY KEY (shard_id, domain_id, workflow_id, run_id)
 );
 

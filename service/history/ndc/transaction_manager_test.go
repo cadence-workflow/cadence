@@ -245,7 +245,7 @@ func (s *transactionManagerSuite) TestBackfillWorkflow_CurrentWorkflow_Active_Cl
 		gomock.Any(),
 		workflow,
 		EventsReapplicationResetWorkflowReason,
-		[]*types.HistoryEvent{newSignal},
+		&persistence.WorkflowEvents{RunID: runID, Events: []*types.HistoryEvent{newSignal}},
 		false,
 	).Return(nil).Times(1)
 

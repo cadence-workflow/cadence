@@ -25,6 +25,7 @@ package execution
 import (
 	"fmt"
 
+	"github.com/uber/cadence/common/definition"
 	"github.com/uber/cadence/common/log/tag"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/types"
@@ -61,12 +62,31 @@ func (e *mutableStateBuilder) AddWorkflowExecutionSignaled(
 	requestID string,
 ) (*types.HistoryEvent, error) {
 
+	return e.addWorkflowExecutionSignaled(signalName, input, identity, requestID, nil)
+}
+
+func (e *mutableStateBuilder) AddReappliedWorkflowExecutionSignaled(
+	event *types.HistoryEvent,
+	sourceRunID string,
+) (*types.HistoryEvent, error) {
+	signal := event.GetWorkflowExecutionSignaledEventAttributes()
+	return e.addWorkflowExecutionSignaled(signal.GetSignalName(), signal.GetInput(), signal.GetIdentity(), "", signalOrigin(event, sourceRunID))
+}
+
+func (e *mutableStateBuilder) addWorkflowExecutionSignaled(
+	signalName string,
+	input []byte,
+	identity string,
+	requestID string,
+	origin *types.HistoryEventReference,
+) (*types.HistoryEvent, error) {
 	opTag := tag.WorkflowActionWorkflowSignaled
 	if err := e.checkMutability(opTag); err != nil {
 		return nil, err
 	}
 
 	event := e.hBuilder.AddWorkflowExecutionSignaledEvent(signalName, input, identity, requestID)
+	event.WorkflowExecutionSignaledEventAttributes.Origin = origin
 	if err := e.ReplicateWorkflowExecutionSignaled(event); err != nil {
 		return nil, err
 	}
@@ -77,14 +97,32 @@ func (e *mutableStateBuilder) ReplicateWorkflowExecutionSignaled(
 	event *types.HistoryEvent,
 ) error {
 
-	// Increment signal count in mutable state for this workflow execution
+	// This also rebuilds the dedup set when history is replayed on another cluster.
+	signal := event.WorkflowExecutionSignaledEventAttributes
+	if origin := signal.Origin; origin != nil {
+		e.UpdateDuplicatedResource(definition.NewEventReappliedID(origin.RunID, origin.EventID, origin.Version))
+	}
+
 	e.executionInfo.SignalCount++
 	e.insertWorkflowRequest(persistence.WorkflowRequest{
-		RequestID:   event.WorkflowExecutionSignaledEventAttributes.RequestID,
+		RequestID:   signal.RequestID,
 		Version:     event.Version,
 		RequestType: persistence.WorkflowRequestTypeSignal,
 	})
 	return nil
+}
+
+// SignalReapplyDedupID identifies the original signal even after a reset copies it.
+func SignalReapplyDedupID(event *types.HistoryEvent, sourceRunID string) definition.EventReappliedID {
+	origin := signalOrigin(event, sourceRunID)
+	return definition.NewEventReappliedID(origin.RunID, origin.EventID, origin.Version)
+}
+
+func signalOrigin(event *types.HistoryEvent, sourceRunID string) *types.HistoryEventReference {
+	if signal := event.GetWorkflowExecutionSignaledEventAttributes(); signal != nil && signal.Origin != nil {
+		return signal.Origin
+	}
+	return &types.HistoryEventReference{RunID: sourceRunID, EventID: event.ID, Version: event.Version}
 }
 
 func (e *mutableStateBuilder) AddExternalWorkflowExecutionSignaled(

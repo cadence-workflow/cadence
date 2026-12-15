@@ -199,6 +199,8 @@ func parseWorkflowExecutionInfo(result map[string]interface{}) (*persistence.Int
 			importSourceRunID = v.(gocql.UUID).String()
 		case "import_timestamp":
 			info.ImportTimestamp = v.(time.Time)
+		case "reapplied_signal_ids":
+			info.ReappliedSignalIDs, _ = v.([]string)
 		case "import_in_progress":
 			info.ImportInProgress = v.(bool)
 		}

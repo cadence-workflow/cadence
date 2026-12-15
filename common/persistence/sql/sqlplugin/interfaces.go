@@ -137,6 +137,7 @@ type (
 		LastWriteVersion         int64
 		Data                     []byte
 		DataEncoding             string
+		ReappliedSignalIDs       []byte `db:"reapplied_signal_ids"`
 		VersionHistories         []byte
 		VersionHistoriesEncoding string
 	}

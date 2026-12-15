@@ -122,6 +122,7 @@ func CopyWorkflowExecutionInfo(t *testing.T, sourceInfo *persistence.WorkflowExe
 		LastUpdatedTimestamp:               sourceInfo.LastUpdatedTimestamp,
 		CreateRequestID:                    sourceInfo.CreateRequestID,
 		SignalCount:                        sourceInfo.SignalCount,
+		ReappliedSignalIDs:                 slices.Clone(sourceInfo.ReappliedSignalIDs),
 		DecisionVersion:                    sourceInfo.DecisionVersion,
 		DecisionScheduleID:                 sourceInfo.DecisionScheduleID,
 		DecisionStartedID:                  sourceInfo.DecisionStartedID,

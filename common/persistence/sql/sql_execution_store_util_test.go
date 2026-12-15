@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	"github.com/uber/cadence/common/constants"
@@ -782,6 +783,33 @@ func TestLockAndCheckNextEventID(t *testing.T) {
 			} else {
 				assert.NoError(t, err, "Did not expect an error for test case")
 			}
+		})
+	}
+}
+
+func TestReappliedSignalIDsRoundTrip(t *testing.T) {
+	parser, err := serialization.NewParser(persistence.NewDefaultDynamicConfiguration())
+	require.NoError(t, err)
+	store := &sqlExecutionStore{sqlStore: sqlStore{parser: parser}}
+	for _, tc := range []struct {
+		name string
+		ids  []string
+	}{
+		{name: "existing execution"},
+		{name: "reapplied signal", ids: []string{"0::source-run::9::2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			executionInfo := &persistence.InternalWorkflowExecutionInfo{
+				DomainID:           "94e17915-a52a-4cd5-bd5d-2d46a8f0c63a",
+				WorkflowID:         "workflow-id",
+				RunID:              "e4a1c34f-c721-4c6b-8c5e-f0075b08bad3",
+				ReappliedSignalIDs: tc.ids,
+			}
+			row, err := buildExecutionRow(executionInfo, nil, nil, 1, 1, 0, parser)
+			require.NoError(t, err)
+			loaded, err := store.populateWorkflowMutableState(*row)
+			require.NoError(t, err)
+			require.Equal(t, tc.ids, loaded.ExecutionInfo.ReappliedSignalIDs)
 		})
 	}
 }

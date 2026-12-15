@@ -2987,6 +2987,18 @@ func TestReapplyEvents(t *testing.T) {
 						},
 					},
 				},
+				{
+					DomainID:   "test-domain-id",
+					WorkflowID: "test-workflow-id",
+					RunID:      "continued-run-id",
+					Events: []*types.HistoryEvent{
+						{
+							ID: 9, Version: 2,
+							EventType:                                types.EventTypeWorkflowExecutionSignaled.Ptr(),
+							WorkflowExecutionSignaledEventAttributes: &types.WorkflowExecutionSignaledEventAttributes{SignalName: "ready"},
+						},
+					},
+				},
 			},
 			mockSetup: func(mockShard *shard.MockContext, mockDomainCache *cache.MockDomainCache, mockResource *resource.Test, mockEngine *engine.MockEngine, mockActiveClusterManager *activecluster.MockManager) {
 				mockShard.EXPECT().GetDomainCache().Return(mockDomainCache)
@@ -3017,6 +3029,14 @@ func TestReapplyEvents(t *testing.T) {
 				mockEngine.EXPECT().ReapplyEvents(gomock.Any(), "test-domain-id", "test-workflow-id", "test-run-id", []*types.HistoryEvent{
 					{
 						EventType: types.EventTypeWorkflowExecutionSignaled.Ptr(),
+					},
+					{
+						ID: 9, Version: 2,
+						EventType: types.EventTypeWorkflowExecutionSignaled.Ptr(),
+						WorkflowExecutionSignaledEventAttributes: &types.WorkflowExecutionSignaledEventAttributes{
+							SignalName: "ready",
+							Origin:     &types.HistoryEventReference{RunID: "continued-run-id", EventID: 9, Version: 2},
+						},
 					},
 				}).Return(nil)
 			},

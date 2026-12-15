@@ -473,6 +473,7 @@ type (
 		LastUpdatedTimestamp               time.Time
 		CreateRequestID                    string
 		SignalCount                        int32
+		ReappliedSignalIDs                 []string
 		DecisionVersion                    int64
 		DecisionScheduleID                 int64
 		DecisionStartedID                  int64

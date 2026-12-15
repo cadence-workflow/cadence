@@ -57,7 +57,7 @@ type (
 			resetRequestID string,
 			currentWorkflow execution.Workflow,
 			resetReason string,
-			additionalReapplyEvents []*types.HistoryEvent,
+			additionalReapplyEvents *persistence.WorkflowEvents,
 			skipSignalReapply bool,
 		) error
 	}
@@ -111,7 +111,7 @@ func (r *workflowResetterImpl) ResetWorkflow(
 	resetRequestID string,
 	currentWorkflow execution.Workflow,
 	resetReason string,
-	additionalReapplyEvents []*types.HistoryEvent,
+	additionalReapplyEvents *persistence.WorkflowEvents,
 	skipSignalReapply bool,
 ) (retError error) {
 	activeClusterSelectionPolicy := currentWorkflow.GetMutableState().GetExecutionInfo().ActiveClusterSelectionPolicy
@@ -191,7 +191,7 @@ func (r *workflowResetterImpl) prepareResetWorkflow(
 	resetRequestID string,
 	resetWorkflowVersion int64,
 	resetReason string,
-	additionalReapplyEvents []*types.HistoryEvent,
+	additionalReapplyEvents *persistence.WorkflowEvents,
 	skipSignalReapply bool,
 	currentRunID string,
 	currentNextEventID int64,
@@ -270,9 +270,11 @@ func (r *workflowResetterImpl) prepareResetWorkflow(
 
 	}
 
-	// NOTE: this is reapplying events that are passing into the API that we shouldn't skip
-	if err := r.reapplyEvents(resetMutableState, additionalReapplyEvents); err != nil {
-		return nil, err
+	// Events supplied to the API are eligible even when copying the base history was skipped.
+	if additionalReapplyEvents != nil {
+		if err := r.reapplyEvents(resetMutableState, additionalReapplyEvents.Events, additionalReapplyEvents.RunID); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := execution.ScheduleDecision(resetMutableState); err != nil {
@@ -532,6 +534,7 @@ func (r *workflowResetterImpl) reapplyResetAndContinueAsNewWorkflowEvents(
 	if nextRunID, err = r.reapplyWorkflowEvents(
 		ctx,
 		resetMutableState,
+		baseRunID,
 		baseRebuildNextEventID,
 		baseNextEventID,
 		baseBranchToken,
@@ -585,6 +588,7 @@ func (r *workflowResetterImpl) reapplyResetAndContinueAsNewWorkflowEvents(
 		if nextRunID, err = r.reapplyWorkflowEvents(
 			ctx,
 			resetMutableState,
+			nextRunID,
 			constants.FirstEventID,
 			nextWorkflowNextEventID,
 			nextWorkflowBranchToken,
@@ -598,6 +602,7 @@ func (r *workflowResetterImpl) reapplyResetAndContinueAsNewWorkflowEvents(
 func (r *workflowResetterImpl) reapplyWorkflowEvents(
 	ctx context.Context,
 	mutableState execution.MutableState,
+	sourceRunID string,
 	firstEventID int64,
 	nextEventID int64,
 	branchToken []byte,
@@ -630,7 +635,7 @@ func (r *workflowResetterImpl) reapplyWorkflowEvents(
 			return "", err
 		}
 		lastEvents = batch.(*types.History).Events
-		if err := r.reapplyEvents(mutableState, lastEvents); err != nil {
+		if err := r.reapplyEvents(mutableState, lastEvents, sourceRunID); err != nil {
 			return "", err
 		}
 	}
@@ -647,22 +652,17 @@ func (r *workflowResetterImpl) reapplyWorkflowEvents(
 func (r *workflowResetterImpl) reapplyEvents(
 	mutableState execution.MutableState,
 	events []*types.HistoryEvent,
+	sourceRunID string,
 ) error {
-
 	for _, event := range events {
-		switch event.GetEventType() {
-		case types.EventTypeWorkflowExecutionSignaled:
-			attr := event.GetWorkflowExecutionSignaledEventAttributes()
-			if _, err := mutableState.AddWorkflowExecutionSignaled(
-				attr.GetSignalName(),
-				attr.GetInput(),
-				attr.GetIdentity(),
-				"", // Do not set requestID for requests reapplied, because they have already been applied previously
-			); err != nil {
-				return err
-			}
-		default:
-			// events other than signal will be ignored
+		if event.GetEventType() != types.EventTypeWorkflowExecutionSignaled {
+			continue
+		}
+		if mutableState.IsResourceDuplicated(execution.SignalReapplyDedupID(event, sourceRunID)) {
+			continue
+		}
+		if _, err := mutableState.AddReappliedWorkflowExecutionSignaled(event, sourceRunID); err != nil {
+			return err
 		}
 	}
 	return nil

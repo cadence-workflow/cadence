@@ -571,6 +571,47 @@ func (s *mutableStateSuite) TestEventReapplied() {
 	s.True(isReapplied)
 }
 
+func TestReappliedSignalOriginSurvivesLoadAndReplay(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	testShard := shard.NewTestContext(t, ctrl, &persistence.ShardInfo{ShardID: 0, RangeID: 1}, config.NewForTest())
+	domain := constants.TestLocalDomainEntry
+	newState := func() *mutableStateBuilder {
+		return newMutableStateBuilder(testShard, log.NewNoop(), domain, domain.GetFailoverVersion())
+	}
+	source := &types.HistoryEvent{
+		ID: 9, Version: 2,
+		EventType: types.EventTypeWorkflowExecutionSignaled.Ptr(),
+		WorkflowExecutionSignaledEventAttributes: &types.WorkflowExecutionSignaledEventAttributes{
+			SignalName: "ready", Identity: "sender", Input: []byte("data"), RequestID: "original-request",
+		},
+	}
+	const sourceRunID = "source-run"
+	originalKey := definition.NewEventReappliedID(sourceRunID, source.ID, source.Version)
+	state := newState()
+	reapplied, err := state.AddReappliedWorkflowExecutionSignaled(source, sourceRunID)
+	require.NoError(t, err)
+	attrs := reapplied.GetWorkflowExecutionSignaledEventAttributes()
+	require.Equal(t, &types.HistoryEventReference{RunID: sourceRunID, EventID: source.ID, Version: source.Version}, attrs.Origin)
+	require.Empty(t, attrs.RequestID)
+	require.Nil(t, source.GetWorkflowExecutionSignaledEventAttributes().Origin)
+	require.True(t, state.IsResourceDuplicated(originalKey))
+
+	reloaded := newState()
+	reloaded.Load(context.Background(), state.CopyToPersistence())
+	require.True(t, reloaded.IsResourceDuplicated(originalKey))
+
+	rebuilt := newState()
+	require.NoError(t, rebuilt.ReplicateWorkflowExecutionSignaled(reapplied))
+	require.True(t, rebuilt.IsResourceDuplicated(originalKey))
+	require.Equal(t, originalKey, SignalReapplyDedupID(reapplied, "intermediate-run"))
+
+	reset := newState()
+	copied, err := reset.AddReappliedWorkflowExecutionSignaled(reapplied, "intermediate-run")
+	require.NoError(t, err)
+	require.Equal(t, attrs.Origin, copied.GetWorkflowExecutionSignaledEventAttributes().Origin)
+	require.True(t, reset.IsResourceDuplicated(originalKey))
+}
+
 func (s *mutableStateSuite) TestTransientDecisionTaskSchedule_CurrentVersionChanged() {
 	version := int64(2000)
 	runID := uuid.New()

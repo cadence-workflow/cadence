@@ -105,6 +105,7 @@ CREATE TYPE workflow_execution (
   import_source_run_id             uuid, -- run ID of the source run of an imported run
   import_timestamp                 timestamp, -- time the import of this run started
   import_in_progress               boolean, -- true while the import of this run is not complete
+  reapplied_signal_ids             list<text>,
 );
 
 -- Replication information for each cluster

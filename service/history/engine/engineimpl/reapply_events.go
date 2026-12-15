@@ -27,7 +27,6 @@ import (
 	"github.com/pborman/uuid"
 
 	"github.com/uber/cadence/common/constants"
-	"github.com/uber/cadence/common/definition"
 	"github.com/uber/cadence/common/log/tag"
 	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/persistence"
@@ -84,11 +83,14 @@ func (e *historyEngineImpl) ReapplyEvents(
 				return nil, err
 			}
 			for _, event := range reapplyEvents {
+				if event.GetEventType() != types.EventTypeWorkflowExecutionSignaled {
+					continue
+				}
 				if event.Version == lastWriteVersion {
 					// The reapply is from the same cluster. Ignoring.
 					continue
 				}
-				dedupResource := definition.NewEventReappliedID(runID, event.ID, event.Version)
+				dedupResource := execution.SignalReapplyDedupID(event, runID)
 				if mutableState.IsResourceDuplicated(dedupResource) {
 					// already apply the signal
 					continue
@@ -154,7 +156,7 @@ func (e *historyEngineImpl) ReapplyEvents(
 						e.logger,
 					),
 					ndc.EventsReapplicationResetWorkflowReason,
-					toReapplyEvents,
+					&persistence.WorkflowEvents{RunID: runID, Events: toReapplyEvents},
 					false,
 				); err != nil {
 					return nil, err
