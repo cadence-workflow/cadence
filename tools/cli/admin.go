@@ -103,6 +103,10 @@ func newAdminWorkflowCommands() []*cli.Command {
 					Aliases: []string{"r", "rid"},
 					Usage:   "RunID",
 				},
+				&cli.StringFlag{
+					Name:  FlagDomainID,
+					Usage: "DomainID, an alternative to --domain",
+				},
 			},
 			Action: AdminRefreshWorkflowTasks,
 		},
