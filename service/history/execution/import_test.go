@@ -276,9 +276,15 @@ func TestImportHasCloseEvent(t *testing.T) {
 			runID:      "run-id",
 			want:       true,
 		},
-		"Valid: abort event later than right after the imported events": {
+		"Valid: abort event after the failed decision that follows the imported events": {
 			startEvent: importedStartEvent,
 			closeEvent: terminateEvent(12, ImportAbortedReason, ImportIdentity),
+			runID:      "run-id",
+			want:       true,
+		},
+		"Valid: abort event later than the failed decision that follows the imported events": {
+			startEvent: importedStartEvent,
+			closeEvent: terminateEvent(13, ImportAbortedReason, ImportIdentity),
 			runID:      "run-id",
 			want:       false,
 		},
