@@ -214,7 +214,9 @@ func parseWorkflowExecutionInfo(result map[string]interface{}) (*persistence.Int
 	info.AutoResetPoints = persistence.NewDataBlob(autoResetPoints, autoResetPointsEncoding)
 	info.ActiveClusterSelectionPolicy = persistence.NewDataBlob(activeClusterSelectionPolicy, activeClusterSelectionPolicyEncoding)
 
-	info.ReappliedSignalIDs, _ = result["reapplied_signal_ids"].([]string)
+	if ids, _ := result["reapplied_signal_ids"].([]string); len(ids) > 0 {
+		info.ReappliedSignalIDs = ids
+	}
 	if nextEventID, ok := result["next_event_id"].(int64); ok {
 		info.NextEventID = nextEventID
 	}
