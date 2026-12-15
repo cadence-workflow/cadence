@@ -105,7 +105,6 @@ CREATE TYPE workflow_execution (
   import_source_run_id             uuid, -- run ID of the source run of an imported run
   import_timestamp                 timestamp, -- time the import of this run started
   import_in_progress               boolean, -- true while the import of this run is not complete
-  reapplied_signal_ids             list<text>,
 );
 
 -- Replication information for each cluster
@@ -422,6 +421,7 @@ CREATE TABLE executions (
   checksum                       frozen<checksum>,
   created_time                   timestamp,
   last_updated_time              timestamp,
+  reapplied_signal_ids            frozen<list<text>>,
   PRIMARY KEY  (shard_id, type, domain_id, workflow_id, run_id, visibility_ts, task_id)
 ) WITH COMPACTION = {
     'class': 'org.apache.cassandra.db.compaction.LeveledCompactionStrategy'

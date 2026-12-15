@@ -66,6 +66,7 @@ func Test_parseWorkflowExecutionInfo(t *testing.T) {
 		{
 			name: "full execution blob",
 			args: map[string]interface{}{
+				"reapplied_signal_ids": []string{"0::source-run::9::2"},
 				"execution": map[string]interface{}{
 					"domain_id":                                newMockUUID("domain_id"),
 					"workflow_id":                              "workflow_id",
@@ -130,7 +131,6 @@ func Test_parseWorkflowExecutionInfo(t *testing.T) {
 					"import_source_run_id":                     newMockUUID("import_source_run_id"),
 					"import_timestamp":                         timeNow,
 					"import_in_progress":                       true,
-					"reapplied_signal_ids":                     []string{"0::source-run::9::2"},
 				},
 				"next_event_id": int64(5),
 			},

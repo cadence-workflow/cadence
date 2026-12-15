@@ -1,1 +1,1 @@
-ALTER TYPE workflow_execution ADD reapplied_signal_ids list<text>;
+ALTER TABLE executions ADD reapplied_signal_ids frozen<list<text>>;

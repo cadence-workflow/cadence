@@ -1669,7 +1669,6 @@ func updateWorkflowExecution(
 		importSourceRunID(execution.ImportSourceExecution),
 		execution.ImportTimestamp,
 		execution.ImportInProgress,
-		execution.ReappliedSignalIDs,
 		execution.NextEventID,
 		execution.VersionHistories.Data,
 		execution.VersionHistories.GetEncodingString(),
@@ -1679,6 +1678,7 @@ func updateWorkflowExecution(
 		execution.LastWriteVersion,
 		execution.State,
 		timeStamp,
+		execution.ReappliedSignalIDs,
 		shardID,
 		rowTypeExecution,
 		domainID,
@@ -1777,7 +1777,6 @@ func createWorkflowExecution(
 		importSourceRunID(execution.ImportSourceExecution),
 		execution.ImportTimestamp,
 		execution.ImportInProgress,
-		execution.ReappliedSignalIDs,
 		execution.NextEventID,
 		defaultVisibilityTimestamp,
 		rowTypeExecutionTaskID,
@@ -1789,6 +1788,7 @@ func createWorkflowExecution(
 		execution.LastWriteVersion,
 		execution.State,
 		timeStamp,
+		execution.ReappliedSignalIDs,
 	)
 	return nil
 }

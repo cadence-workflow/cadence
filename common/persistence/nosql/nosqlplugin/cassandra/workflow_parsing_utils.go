@@ -199,8 +199,6 @@ func parseWorkflowExecutionInfo(result map[string]interface{}) (*persistence.Int
 			importSourceRunID = v.(gocql.UUID).String()
 		case "import_timestamp":
 			info.ImportTimestamp = v.(time.Time)
-		case "reapplied_signal_ids":
-			info.ReappliedSignalIDs, _ = v.([]string)
 		case "import_in_progress":
 			info.ImportInProgress = v.(bool)
 		}
@@ -216,6 +214,7 @@ func parseWorkflowExecutionInfo(result map[string]interface{}) (*persistence.Int
 	info.AutoResetPoints = persistence.NewDataBlob(autoResetPoints, autoResetPointsEncoding)
 	info.ActiveClusterSelectionPolicy = persistence.NewDataBlob(activeClusterSelectionPolicy, activeClusterSelectionPolicyEncoding)
 
+	info.ReappliedSignalIDs, _ = result["reapplied_signal_ids"].([]string)
 	if nextEventID, ok := result["next_event_id"].(int64); ok {
 		info.NextEventID = nextEventID
 	}
