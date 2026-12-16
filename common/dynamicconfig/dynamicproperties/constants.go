@@ -1880,7 +1880,7 @@ const (
 	// FrontendCancelOutstandingPollsOnShutdown is whether frontend cancels the polls it sent to matching on shutdown, instead of waiting for them
 	// KeyName: frontend.cancelOutstandingPollsOnShutdown
 	// Value type: Bool
-	// Default value: false
+	// Default value: true
 	// Allowed filters: N/A
 	FrontendCancelOutstandingPollsOnShutdown
 	// SendRawWorkflowHistory is whether to enable raw history retrieving
@@ -5117,7 +5117,7 @@ var BoolKeys = map[BoolKey]DynamicBool{
 	FrontendCancelOutstandingPollsOnShutdown: {
 		KeyName:      "frontend.cancelOutstandingPollsOnShutdown",
 		Description:  "FrontendCancelOutstandingPollsOnShutdown is whether frontend cancels the polls it sent to matching on shutdown, instead of waiting for them",
-		DefaultValue: false,
+		DefaultValue: true,
 	},
 	SendRawWorkflowHistory: {
 		KeyName:      "frontend.sendRawWorkflowHistory",
