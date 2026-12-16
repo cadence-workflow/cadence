@@ -38,6 +38,19 @@ func NewShardManager(
 	}
 }
 
+func (c *meteredShardManager) AcquireShard(ctx context.Context, request *_sourcePersistence.AcquireShardRequest) (ap1 *_sourcePersistence.AcquireShardResponse, err error) {
+	op := func() error {
+		ap1, err = c.wrapped.AcquireShard(ctx, request)
+		c.emptyMetric("ShardManager.AcquireShard", request, ap1, err)
+		return err
+	}
+
+	retryCount := getRetryCountFromContext(ctx)
+
+	err = c.call(metrics.PersistenceAcquireShardScope, op, append(getCustomMetricTags(request), metrics.IsRetryTag(retryCount > 0))...)
+	return
+}
+
 func (c *meteredShardManager) Close() {
 	c.wrapped.Close()
 	return

@@ -262,6 +262,7 @@ func builderForPassThrough(t *testing.T, injector any, errorRate float64, logger
 			mocked.EXPECT().GetShard(gomock.Any(), gomock.Any()).Return(&persistence.GetShardResponse{}, expectedErr)
 			mocked.EXPECT().UpdateShard(gomock.Any(), gomock.Any()).Return(expectedErr)
 			mocked.EXPECT().CreateShard(gomock.Any(), gomock.Any()).Return(expectedErr)
+			mocked.EXPECT().AcquireShard(gomock.Any(), gomock.Any()).Return(&persistence.AcquireShardResponse{}, expectedErr)
 		}
 	case *injectorTaskManager:
 		mocked := persistence.NewMockTaskManager(ctrl)

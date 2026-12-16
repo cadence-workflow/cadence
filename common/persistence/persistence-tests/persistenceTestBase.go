@@ -292,6 +292,18 @@ func (s *TestBase) UpdateShard(ctx context.Context, updatedInfo *persistence.Sha
 	})
 }
 
+// AcquireShard is a utility method to acquire the shard using persistence layer
+func (s *TestBase) AcquireShard(ctx context.Context, shardID int, previousRangeID int64) (*persistence.ShardInfo, error) {
+	response, err := s.ShardMgr.AcquireShard(ctx, &persistence.AcquireShardRequest{
+		ShardID:         shardID,
+		PreviousRangeID: previousRangeID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return response.ShardInfo, nil
+}
+
 // CreateWorkflowExecutionWithBranchToken test util function
 func (s *TestBase) CreateWorkflowExecutionWithBranchToken(
 	ctx context.Context,

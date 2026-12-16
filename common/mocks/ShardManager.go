@@ -39,6 +39,74 @@ func (_m *ShardManager) EXPECT() *ShardManager_Expecter {
 	return &ShardManager_Expecter{mock: &_m.Mock}
 }
 
+// AcquireShard provides a mock function for the type ShardManager
+func (_mock *ShardManager) AcquireShard(ctx context.Context, request *persistence.AcquireShardRequest) (*persistence.AcquireShardResponse, error) {
+	ret := _mock.Called(ctx, request)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AcquireShard")
+	}
+
+	var r0 *persistence.AcquireShardResponse
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *persistence.AcquireShardRequest) (*persistence.AcquireShardResponse, error)); ok {
+		return returnFunc(ctx, request)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *persistence.AcquireShardRequest) *persistence.AcquireShardResponse); ok {
+		r0 = returnFunc(ctx, request)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*persistence.AcquireShardResponse)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, *persistence.AcquireShardRequest) error); ok {
+		r1 = returnFunc(ctx, request)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// ShardManager_AcquireShard_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AcquireShard'
+type ShardManager_AcquireShard_Call struct {
+	*mock.Call
+}
+
+// AcquireShard is a helper method to define mock.On call
+//   - ctx context.Context
+//   - request *persistence.AcquireShardRequest
+func (_e *ShardManager_Expecter) AcquireShard(ctx interface{}, request interface{}) *ShardManager_AcquireShard_Call {
+	return &ShardManager_AcquireShard_Call{Call: _e.mock.On("AcquireShard", ctx, request)}
+}
+
+func (_c *ShardManager_AcquireShard_Call) Run(run func(ctx context.Context, request *persistence.AcquireShardRequest)) *ShardManager_AcquireShard_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 *persistence.AcquireShardRequest
+		if args[1] != nil {
+			arg1 = args[1].(*persistence.AcquireShardRequest)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *ShardManager_AcquireShard_Call) Return(acquireShardResponse *persistence.AcquireShardResponse, err error) *ShardManager_AcquireShard_Call {
+	_c.Call.Return(acquireShardResponse, err)
+	return _c
+}
+
+func (_c *ShardManager_AcquireShard_Call) RunAndReturn(run func(ctx context.Context, request *persistence.AcquireShardRequest) (*persistence.AcquireShardResponse, error)) *ShardManager_AcquireShard_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Close provides a mock function for the type ShardManager
 func (_mock *ShardManager) Close() {
 	_mock.Called()

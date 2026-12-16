@@ -91,6 +91,14 @@ func (m *sqlShardStore) GetShard(
 		return nil, convertCommonErrors(m.db, "GetShard", fmt.Sprintf("Failed to get shard, ShardId: %v.", request.ShardID), err)
 	}
 
+	shardInfo, err := m.shardsRowToShardInfo(row)
+	if err != nil {
+		return nil, err
+	}
+	return &persistence.InternalGetShardResponse{ShardInfo: shardInfo}, nil
+}
+
+func (m *sqlShardStore) shardsRowToShardInfo(row *sqlplugin.ShardsRow) (*persistence.InternalShardInfo, error) {
 	shardInfo, err := m.parser.ShardInfoFromBlob(row.Data, row.DataEncoding)
 	if err != nil {
 		return nil, err
@@ -143,7 +151,7 @@ func (m *sqlShardStore) GetShard(
 			Data:     shardInfo.GetPendingFailoverMarkers(),
 		}
 	}
-	resp := &persistence.InternalGetShardResponse{ShardInfo: &persistence.InternalShardInfo{
+	return &persistence.InternalShardInfo{
 		ShardID:                       int(row.ShardID),
 		RangeID:                       row.RangeID,
 		Owner:                         shardInfo.GetOwner(),
@@ -161,9 +169,7 @@ func (m *sqlShardStore) GetShard(
 		ReplicationDLQAckLevel:        shardInfo.ReplicationDlqAckLevel,
 		PendingFailoverMarkers:        pendingFailoverMarkers,
 		QueueStates:                   shardInfo.GetQueueStates(),
-	}}
-
-	return resp, nil
+	}, nil
 }
 
 func (m *sqlShardStore) UpdateShard(
@@ -194,6 +200,47 @@ func (m *sqlShardStore) UpdateShard(
 		}
 		return nil
 	})
+}
+
+// AcquireShard locks the shard row, checks the range ID, reads the row and writes it back with only
+// the range ID changed, all in one transaction. The row lock blocks the previous owner's writes until
+// the transaction commits, and after that they fail the range ID check, so the returned shard info
+// contains the last state the previous owner persisted.
+func (m *sqlShardStore) AcquireShard(
+	ctx context.Context,
+	request *persistence.InternalAcquireShardRequest,
+) (*persistence.InternalAcquireShardResponse, error) {
+	rangeID := request.PreviousRangeID + 1
+	var shardInfo *persistence.InternalShardInfo
+	dbShardID := sqlplugin.GetDBShardIDFromHistoryShardID(request.ShardID, m.db.GetTotalNumDBShards())
+	err := m.txExecute(ctx, dbShardID, "AcquireShard", func(tx sqlplugin.Tx) error {
+		if err := lockShard(ctx, tx, request.ShardID, request.PreviousRangeID); err != nil {
+			return err
+		}
+		row, err := tx.SelectFromShards(ctx, &sqlplugin.ShardsFilter{ShardID: int64(request.ShardID)})
+		if err != nil {
+			return err
+		}
+		// keep data and data_encoding as they are, and only change the range ID
+		row.RangeID = rangeID
+		result, err := tx.UpdateShards(ctx, row)
+		if err != nil {
+			return err
+		}
+		rowsAffected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("rowsAffected returned error for shardID %v: %v", request.ShardID, err)
+		}
+		if rowsAffected != 1 {
+			return fmt.Errorf("rowsAffected returned %v shards instead of one", rowsAffected)
+		}
+		shardInfo, err = m.shardsRowToShardInfo(row)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &persistence.InternalAcquireShardResponse{ShardInfo: shardInfo}, nil
 }
 
 // initiated by the owning shard
