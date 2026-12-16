@@ -140,6 +140,44 @@ func TestMergeContinueAsNewReplicationTasks(t *testing.T) {
 			wantErr:    false,
 		},
 		{
+			name: "end of the import of a run that continued as new with a new import run that replaces it",
+			currentWorkflowMutation: &persistence.WorkflowMutation{
+				ExecutionInfo: &persistence.WorkflowExecutionInfo{
+					CloseStatus: persistence.WorkflowCloseStatusContinuedAsNew,
+				},
+				TasksByCategory: map[persistence.HistoryTaskCategory][]persistence.Task{
+					persistence.HistoryTaskCategoryReplication: {
+						&persistence.WorkflowPreparingEndedTask{},
+					},
+				},
+			},
+			newWorkflowSnapshot: &persistence.WorkflowSnapshot{
+				TasksByCategory: map[persistence.HistoryTaskCategory][]persistence.Task{
+					persistence.HistoryTaskCategoryReplication: {
+						&persistence.HistoryReplicationTask{},
+					},
+				},
+			},
+			updateMode: persistence.UpdateWorkflowModeUpdateCurrent,
+			wantErr:    false,
+		},
+		{
+			name: "import page with the continue as new event has a history replication task and no new workflow",
+			currentWorkflowMutation: &persistence.WorkflowMutation{
+				ExecutionInfo: &persistence.WorkflowExecutionInfo{
+					CloseStatus:      persistence.WorkflowCloseStatusContinuedAsNew,
+					ImportInProgress: true,
+				},
+				TasksByCategory: map[persistence.HistoryTaskCategory][]persistence.Task{
+					persistence.HistoryTaskCategoryReplication: {
+						&persistence.HistoryReplicationTask{},
+					},
+				},
+			},
+			updateMode: persistence.UpdateWorkflowModeUpdateCurrent,
+			wantErr:    false,
+		},
+		{
 			name: "continue as new on the active side, but new workflow has no replication task",
 			currentWorkflowMutation: &persistence.WorkflowMutation{
 				ExecutionInfo: &persistence.WorkflowExecutionInfo{

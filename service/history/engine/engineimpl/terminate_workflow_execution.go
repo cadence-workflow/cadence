@@ -76,7 +76,12 @@ func (e *historyEngineImpl) TerminateWorkflowExecution(
 				if request.GetFirstExecutionRunID() != "" {
 					return nil, &types.EntityNotExistsError{Message: "Workflow execution not found"}
 				}
-				return nil, workflow.ErrImportInProgress
+				// A terminate of the current run aborts the import. AbortImport returns the update current mode,
+				// which is the mode of this write.
+				if _, err := execution.AbortImport(ctx, mutableState, e.newTaskRefresher(), request.GetDetails()); err != nil {
+					return nil, err
+				}
+				return workflow.UpdateWithoutDecision, nil
 			}
 			if !mutableState.IsWorkflowExecutionRunning() {
 				return nil, workflow.ErrAlreadyCompleted

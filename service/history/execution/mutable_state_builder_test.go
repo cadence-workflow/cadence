@@ -4831,3 +4831,56 @@ func TestCloseTransactionFilterImportTasks(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateWithLastWriteEvent(t *testing.T) {
+	tests := map[string]struct {
+		importInProgress bool
+		policy           TransactionPolicy
+		lastEvent        *types.HistoryEvent
+		wantItems        []*persistence.VersionHistoryItem
+		wantErr          bool
+	}{
+		"active write adds the last event to the version history": {
+			policy:    TransactionPolicyActive,
+			lastEvent: &types.HistoryEvent{ID: 3, Version: 1, TaskID: 10},
+			wantItems: []*persistence.VersionHistoryItem{persistence.NewVersionHistoryItem(3, 1)},
+		},
+		"active write of an event that the version history has fails": {
+			policy:    TransactionPolicyActive,
+			lastEvent: &types.HistoryEvent{ID: 2, Version: 1, TaskID: 10},
+			wantErr:   true,
+		},
+		"import in progress keeps the version history of the state builder": {
+			importInProgress: true,
+			policy:           TransactionPolicyActive,
+			lastEvent:        &types.HistoryEvent{ID: 2, Version: 1, TaskID: 10},
+			wantItems:        []*persistence.VersionHistoryItem{persistence.NewVersionHistoryItem(2, 1)},
+		},
+		"passive write keeps the version history of the state builder": {
+			policy:    TransactionPolicyPassive,
+			lastEvent: &types.HistoryEvent{ID: 2, Version: 1, TaskID: 10},
+			wantItems: []*persistence.VersionHistoryItem{persistence.NewVersionHistoryItem(2, 1)},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			versionHistory := persistence.NewVersionHistory([]byte("branch-token"), []*persistence.VersionHistoryItem{
+				persistence.NewVersionHistoryItem(2, 1),
+			})
+			msb := &mutableStateBuilder{
+				executionInfo:    &persistence.WorkflowExecutionInfo{ImportInProgress: tc.importInProgress},
+				versionHistories: persistence.NewVersionHistories(versionHistory),
+			}
+
+			err := msb.updateWithLastWriteEvent(tc.lastEvent, tc.policy)
+			if tc.wantErr {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			current, err := msb.versionHistories.GetCurrentVersionHistory()
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantItems, current.Items)
+		})
+	}
+}

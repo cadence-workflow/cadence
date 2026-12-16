@@ -46,6 +46,31 @@ func IsRunningOrImporting(mutableState MutableState) bool {
 		mutableState.GetExecutionInfo().State == persistence.WorkflowStatePreparing
 }
 
+// RefersToWorkflowsOnSourceCluster returns true, and the reason, when the imported run has a parent, or has
+// pending child workflows, signals or cancel requests that the source run started. These workflows are on the
+// source cluster, so the imported run cannot wait for them or send results to them.
+func RefersToWorkflowsOnSourceCluster(mutableState MutableState, importLastEventID int64) (bool, string) {
+	if mutableState.HasParentExecution() {
+		return true, "the workflow has a parent workflow"
+	}
+	for _, child := range mutableState.GetPendingChildExecutionInfos() {
+		if child.InitiatedID <= importLastEventID {
+			return true, "the workflow has pending child workflows"
+		}
+	}
+	for _, signal := range mutableState.GetPendingSignalExternalInfos() {
+		if signal.InitiatedID <= importLastEventID {
+			return true, "the workflow has pending signals to external workflows"
+		}
+	}
+	for _, cancel := range mutableState.GetPendingRequestCancelExternalInfos() {
+		if cancel.InitiatedID <= importLastEventID {
+			return true, "the workflow has pending cancel requests to external workflows"
+		}
+	}
+	return false, ""
+}
+
 // IsImportAbortEvent returns true when the event is the terminate event that aborts an import.
 func IsImportAbortEvent(event *types.HistoryEvent) bool {
 	// a client can also send the import identity, so ImportHasCloseEvent also checks the event ID

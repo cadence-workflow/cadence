@@ -3832,6 +3832,35 @@ func (v *HistoryEvent) GetEventType() (o EventType) {
 	return
 }
 
+// IsWorkflowCloseEvent returns true when the event closes the run.
+func (v *HistoryEvent) IsWorkflowCloseEvent() bool {
+	switch v.GetEventType() {
+	case EventTypeWorkflowExecutionCompleted,
+		EventTypeWorkflowExecutionFailed,
+		EventTypeWorkflowExecutionTimedOut,
+		EventTypeWorkflowExecutionCanceled,
+		EventTypeWorkflowExecutionTerminated,
+		EventTypeWorkflowExecutionContinuedAsNew:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsExportStopEvent returns true when an export can stop at the event, and so when an imported history can
+// end with it. The event ends a decision task, so the imported run can schedule its next decision, or it
+// closes the run. A close event is always the last event of the history, so a stop at it exports the whole run.
+func (v *HistoryEvent) IsExportStopEvent() bool {
+	switch v.GetEventType() {
+	case EventTypeDecisionTaskStarted,
+		EventTypeDecisionTaskTimedOut,
+		EventTypeDecisionTaskFailed:
+		return true
+	default:
+		return v.IsWorkflowCloseEvent()
+	}
+}
+
 // GetWorkflowExecutionStartedEventAttributes is an internal getter (TBD...)
 func (v *HistoryEvent) GetWorkflowExecutionStartedEventAttributes() (o *WorkflowExecutionStartedEventAttributes) {
 	if v != nil && v.WorkflowExecutionStartedEventAttributes != nil {
@@ -10427,6 +10456,206 @@ func (v *ExportWorkflowExecutionResponse) GetNextPageToken() (o []byte) {
 func (v *ExportWorkflowExecutionResponse) GetVersion() (o int32) {
 	if v != nil {
 		return v.Version
+	}
+	return
+}
+
+// ImportWorkflowStartParameters is an internal type
+type ImportWorkflowStartParameters struct {
+	SourceExecution                 *WorkflowExecution     `json:"sourceExecution,omitempty"`
+	ImportLastEventID               int64                  `json:"importLastEventID,omitempty"`
+	RequestID                       string                 `json:"requestId,omitempty"`
+	WorkflowIDReusePolicy           *WorkflowIDReusePolicy `json:"workflowIdReusePolicy,omitempty"`
+	ForceRestart                    bool                   `json:"forceRestart,omitempty"`
+	TaskList                        string                 `json:"taskList,omitempty"`
+	WorkflowExecutionTimeoutSeconds *int32                 `json:"workflowExecutionTimeoutSeconds,omitempty"`
+	ExportVersion                   int32                  `json:"exportVersion,omitempty"`
+}
+
+// GetSourceExecution is an internal getter
+func (v *ImportWorkflowStartParameters) GetSourceExecution() (o *WorkflowExecution) {
+	if v != nil && v.SourceExecution != nil {
+		return v.SourceExecution
+	}
+	return
+}
+
+// GetImportLastEventID is an internal getter
+func (v *ImportWorkflowStartParameters) GetImportLastEventID() (o int64) {
+	if v != nil {
+		return v.ImportLastEventID
+	}
+	return
+}
+
+// GetRequestID is an internal getter
+func (v *ImportWorkflowStartParameters) GetRequestID() (o string) {
+	if v != nil {
+		return v.RequestID
+	}
+	return
+}
+
+// GetWorkflowIDReusePolicy is an internal getter
+func (v *ImportWorkflowStartParameters) GetWorkflowIDReusePolicy() (o WorkflowIDReusePolicy) {
+	if v != nil && v.WorkflowIDReusePolicy != nil {
+		return *v.WorkflowIDReusePolicy
+	}
+	return
+}
+
+// GetForceRestart is an internal getter
+func (v *ImportWorkflowStartParameters) GetForceRestart() (o bool) {
+	if v != nil {
+		return v.ForceRestart
+	}
+	return
+}
+
+// GetTaskList is an internal getter
+func (v *ImportWorkflowStartParameters) GetTaskList() (o string) {
+	if v != nil {
+		return v.TaskList
+	}
+	return
+}
+
+// GetWorkflowExecutionTimeoutSeconds is an internal getter
+func (v *ImportWorkflowStartParameters) GetWorkflowExecutionTimeoutSeconds() (o int32) {
+	if v != nil && v.WorkflowExecutionTimeoutSeconds != nil {
+		return *v.WorkflowExecutionTimeoutSeconds
+	}
+	return
+}
+
+// GetExportVersion is an internal getter
+func (v *ImportWorkflowStartParameters) GetExportVersion() (o int32) {
+	if v != nil {
+		return v.ExportVersion
+	}
+	return
+}
+
+// ImportWorkflowExecutionRequest is an internal type
+type ImportWorkflowExecutionRequest struct {
+	Domain          string                         `json:"domain,omitempty"`
+	WorkflowID      string                         `json:"workflowId,omitempty"`
+	HistoryBatches  []*DataBlob                    `json:"historyBatches,omitempty"`
+	PageToken       []byte                         `json:"pageToken,omitempty"`
+	StartParameters *ImportWorkflowStartParameters `json:"startParameters,omitempty"`
+}
+
+// GetDomain is an internal getter
+func (v *ImportWorkflowExecutionRequest) GetDomain() (o string) {
+	if v != nil {
+		return v.Domain
+	}
+	return
+}
+
+// GetWorkflowID is an internal getter
+func (v *ImportWorkflowExecutionRequest) GetWorkflowID() (o string) {
+	if v != nil {
+		return v.WorkflowID
+	}
+	return
+}
+
+// GetHistoryBatches is an internal getter
+func (v *ImportWorkflowExecutionRequest) GetHistoryBatches() (o []*DataBlob) {
+	if v != nil && v.HistoryBatches != nil {
+		return v.HistoryBatches
+	}
+	return
+}
+
+// GetPageToken is an internal getter
+func (v *ImportWorkflowExecutionRequest) GetPageToken() (o []byte) {
+	if v != nil && v.PageToken != nil {
+		return v.PageToken
+	}
+	return
+}
+
+// GetStartParameters is an internal getter
+func (v *ImportWorkflowExecutionRequest) GetStartParameters() (o *ImportWorkflowStartParameters) {
+	if v != nil && v.StartParameters != nil {
+		return v.StartParameters
+	}
+	return
+}
+
+// ImportWorkflowExecutionResponse is an internal type
+type ImportWorkflowExecutionResponse struct {
+	Execution   *WorkflowExecution `json:"execution,omitempty"`
+	PageToken   []byte             `json:"pageToken,omitempty"`
+	NextEventID int64              `json:"nextEventId,omitempty"`
+}
+
+// GetExecution is an internal getter
+func (v *ImportWorkflowExecutionResponse) GetExecution() (o *WorkflowExecution) {
+	if v != nil && v.Execution != nil {
+		return v.Execution
+	}
+	return
+}
+
+// GetPageToken is an internal getter
+func (v *ImportWorkflowExecutionResponse) GetPageToken() (o []byte) {
+	if v != nil && v.PageToken != nil {
+		return v.PageToken
+	}
+	return
+}
+
+// GetNextEventID is an internal getter
+func (v *ImportWorkflowExecutionResponse) GetNextEventID() (o int64) {
+	if v != nil {
+		return v.NextEventID
+	}
+	return
+}
+
+// CompleteImportWorkflowExecutionRequest is an internal type
+type CompleteImportWorkflowExecutionRequest struct {
+	Domain     string `json:"domain,omitempty"`
+	WorkflowID string `json:"workflowId,omitempty"`
+	PageToken  []byte `json:"pageToken,omitempty"`
+}
+
+// GetDomain is an internal getter
+func (v *CompleteImportWorkflowExecutionRequest) GetDomain() (o string) {
+	if v != nil {
+		return v.Domain
+	}
+	return
+}
+
+// GetWorkflowID is an internal getter
+func (v *CompleteImportWorkflowExecutionRequest) GetWorkflowID() (o string) {
+	if v != nil {
+		return v.WorkflowID
+	}
+	return
+}
+
+// GetPageToken is an internal getter
+func (v *CompleteImportWorkflowExecutionRequest) GetPageToken() (o []byte) {
+	if v != nil && v.PageToken != nil {
+		return v.PageToken
+	}
+	return
+}
+
+// CompleteImportWorkflowExecutionResponse is an internal type
+type CompleteImportWorkflowExecutionResponse struct {
+	Execution *WorkflowExecution `json:"execution,omitempty"`
+}
+
+// GetExecution is an internal getter
+func (v *CompleteImportWorkflowExecutionResponse) GetExecution() (o *WorkflowExecution) {
+	if v != nil && v.Execution != nil {
+		return v.Execution
 	}
 	return
 }

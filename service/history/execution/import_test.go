@@ -203,6 +203,63 @@ func TestCloseEvents_ImportInProgress(t *testing.T) {
 	}
 }
 
+func TestRefersToWorkflowsOnSourceCluster(t *testing.T) {
+	tests := map[string]struct {
+		hasParent      bool
+		children       map[int64]*persistence.ChildExecutionInfo
+		signals        map[int64]*persistence.SignalInfo
+		cancels        map[int64]*persistence.RequestCancelInfo
+		wantRefers     bool
+		wantReasonPart string
+	}{
+		"does not refer: no parent and no pending work": {},
+		"refers: parent": {
+			hasParent:      true,
+			wantRefers:     true,
+			wantReasonPart: "parent",
+		},
+		"refers: pending child from an imported event": {
+			children:       map[int64]*persistence.ChildExecutionInfo{5: {InitiatedID: 5}},
+			wantRefers:     true,
+			wantReasonPart: "child",
+		},
+		"refers: pending signal from an imported event": {
+			signals:        map[int64]*persistence.SignalInfo{5: {InitiatedID: 5}},
+			wantRefers:     true,
+			wantReasonPart: "signals",
+		},
+		"refers: pending cancel from an imported event": {
+			cancels:        map[int64]*persistence.RequestCancelInfo{5: {InitiatedID: 5}},
+			wantRefers:     true,
+			wantReasonPart: "cancel",
+		},
+		"does not refer: pending work from events after the import": {
+			children: map[int64]*persistence.ChildExecutionInfo{11: {InitiatedID: 11}},
+			signals:  map[int64]*persistence.SignalInfo{12: {InitiatedID: 12}},
+			cancels:  map[int64]*persistence.RequestCancelInfo{13: {InitiatedID: 13}},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			controller := gomock.NewController(t)
+			mutableState := NewMockMutableState(controller)
+			mutableState.EXPECT().HasParentExecution().Return(tc.hasParent)
+			mutableState.EXPECT().GetPendingChildExecutionInfos().Return(tc.children).AnyTimes()
+			mutableState.EXPECT().GetPendingSignalExternalInfos().Return(tc.signals).AnyTimes()
+			mutableState.EXPECT().GetPendingRequestCancelExternalInfos().Return(tc.cancels).AnyTimes()
+
+			refers, reason := RefersToWorkflowsOnSourceCluster(mutableState, 10)
+			assert.Equal(t, tc.wantRefers, refers)
+			if tc.wantReasonPart == "" {
+				assert.Empty(t, reason)
+			} else {
+				assert.Contains(t, reason, tc.wantReasonPart)
+			}
+		})
+	}
+}
+
 func TestIsImportAbortEvent(t *testing.T) {
 	tests := map[string]struct {
 		event *types.HistoryEvent

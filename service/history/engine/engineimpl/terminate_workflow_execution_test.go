@@ -26,7 +26,9 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	"github.com/uber/cadence/common"
@@ -621,6 +623,75 @@ func TestTerminateWorkflowExecution(t *testing.T) {
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("TerminateWorkflowExecution() error = %v, wantErr %v", err, tc.wantErr)
 			}
+		})
+	}
+}
+
+func TestTerminateWorkflowExecution_ImportInProgress(t *testing.T) {
+	tests := map[string]struct {
+		importInProgress bool
+		setupMocks       func(*testing.T, *testdata.EngineForTest)
+		wantErrType      error
+	}{
+		"success: terminate aborts the import": {
+			importInProgress: true,
+			setupMocks: func(t *testing.T, eft *testdata.EngineForTest) {
+				eft.ShardCtx.Resource.HistoryMgr.On("AppendHistoryNodes", mock.Anything, mock.MatchedBy(func(req *persistence.AppendHistoryNodesRequest) bool {
+					event := req.Events[0]
+					return len(req.Events) == 1 &&
+						execution.IsImportAbortEvent(event) &&
+						event.GetWorkflowExecutionTerminatedEventAttributes().GetReason() == execution.ImportAbortedReason &&
+						string(event.GetWorkflowExecutionTerminatedEventAttributes().Details) == "details"
+				})).Return(&persistence.AppendHistoryNodesResponse{}, nil).Once()
+				eft.ShardCtx.Resource.ExecutionMgr.On("UpdateWorkflowExecution", mock.Anything, mock.MatchedBy(func(req *persistence.UpdateWorkflowExecutionRequest) bool {
+					info := req.UpdateWorkflowMutation.ExecutionInfo
+					return req.Mode == persistence.UpdateWorkflowModeUpdateCurrent &&
+						info.State == persistence.WorkflowStateCompleted &&
+						info.CloseStatus == persistence.WorkflowCloseStatusTerminated &&
+						!info.ImportInProgress
+				})).Return(&persistence.UpdateWorkflowExecutionResponse{MutableStateUpdateSessionStats: &persistence.MutableStateUpdateSessionStats{}}, nil).Once()
+			},
+		},
+		"error: preparing run that is not an import in progress": {
+			importInProgress: false,
+			wantErrType:      &types.InternalServiceError{},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			eft := testdata.NewEngineForTest(t, NewEngineWithShardContext)
+			eft.Engine.Start()
+			defer eft.Engine.Stop()
+			eft.ShardCtx.Resource.ActiveClusterMgr.EXPECT().GetActiveClusterInfoByWorkflow(gomock.Any(), constants.TestDomainID, constants.TestWorkflowID, constants.TestRunID).
+				Return(&types.ActiveClusterInfo{ActiveClusterName: cluster.TestCurrentClusterName}, nil).AnyTimes()
+			eft.ShardCtx.Resource.ShardMgr.On("UpdateShard", mock.Anything, mock.Anything).Return(nil).Maybe()
+			eft.ShardCtx.Resource.ExecutionMgr.On("GetWorkflowExecution", mock.Anything, mock.Anything).
+				Return(testImportExecution(persistence.WorkflowStatePreparing, tc.importInProgress, 3), nil).Once()
+			eft.ShardCtx.Resource.HistoryMgr.On("ReadHistoryBranch", mock.Anything, mock.Anything).
+				Return(testImportStartEventBranch(testImportStartAttributes()), nil).Maybe()
+			if tc.setupMocks != nil {
+				tc.setupMocks(t, eft)
+			}
+
+			err := eft.Engine.TerminateWorkflowExecution(context.Background(), &types.HistoryTerminateWorkflowExecutionRequest{
+				DomainUUID: constants.TestDomainID,
+				TerminateRequest: &types.TerminateWorkflowExecutionRequest{
+					Domain:            constants.TestDomainName,
+					WorkflowExecution: &types.WorkflowExecution{WorkflowID: constants.TestWorkflowID, RunID: constants.TestRunID},
+					Reason:            "reason",
+					Details:           []byte("details"),
+					Identity:          "identity",
+				},
+			})
+			if tc.wantErrType != nil {
+				assert.IsType(t, tc.wantErrType, err)
+				eft.ShardCtx.Resource.ExecutionMgr.AssertNotCalled(t, "UpdateWorkflowExecution", mock.Anything, mock.Anything)
+				eft.ShardCtx.Resource.HistoryMgr.AssertNotCalled(t, "AppendHistoryNodes", mock.Anything, mock.Anything)
+				return
+			}
+			require.NoError(t, err)
+			eft.ShardCtx.Resource.ExecutionMgr.AssertNumberOfCalls(t, "UpdateWorkflowExecution", 1)
+			eft.ShardCtx.Resource.HistoryMgr.AssertNumberOfCalls(t, "AppendHistoryNodes", 1)
 		})
 	}
 }

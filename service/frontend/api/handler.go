@@ -3306,7 +3306,7 @@ func (wh *WorkflowHandler) emitWorkflowQueryAgeDays(domainName string, events []
 	}
 
 	lastEvent := events[len(events)-1]
-	if !isWorkflowCloseEvent(lastEvent) || lastEvent.Timestamp == nil {
+	if !lastEvent.IsWorkflowCloseEvent() || lastEvent.Timestamp == nil {
 		return
 	}
 
@@ -3344,20 +3344,6 @@ func eventTypeToCloseStatus(eventType types.EventType) types.WorkflowExecutionCl
 		return types.WorkflowExecutionCloseStatusContinuedAsNew
 	default:
 		return types.WorkflowExecutionCloseStatusFailed
-	}
-}
-
-func isWorkflowCloseEvent(event *types.HistoryEvent) bool {
-	switch event.GetEventType() {
-	case types.EventTypeWorkflowExecutionCompleted,
-		types.EventTypeWorkflowExecutionFailed,
-		types.EventTypeWorkflowExecutionTimedOut,
-		types.EventTypeWorkflowExecutionCanceled,
-		types.EventTypeWorkflowExecutionTerminated,
-		types.EventTypeWorkflowExecutionContinuedAsNew:
-		return true
-	default:
-		return false
 	}
 }
 
