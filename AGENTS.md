@@ -124,6 +124,8 @@ PR titles must use Conventional Commits format: `<type>(<optional scope>): <desc
 Valid types are defined in `.github/workflows/semantic-pr.yml`.
 Example: `feat(history): add retry logic for shard takeover`.
 
+Sign off every commit for the DCO check (`.github/dco.yml`): use `git commit -s`.
+
 ## Development
 
 For database setup, schema installation, and server start options: [CONTRIBUTING.md](CONTRIBUTING.md).
