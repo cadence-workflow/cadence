@@ -691,8 +691,9 @@ func TestWorkflowRepairer_VerifyAndRepairWorkflowIfNeeded(t *testing.T) {
 }
 
 // TestWorkflowRepairer_RepairViaRebuild_ImportInProgress checks that the repair of an import in
-// progress, current (Preparing) or a zombie, removes the tasks that the rebuild refreshed from the
-// replayed state, and persists the import state and the import fields, which the replay does not set.
+// progress, current (Preparing) or a zombie, sets the import flag before the close transaction, which
+// filters the refreshed tasks, and persists the import state and the import fields, which the replay
+// does not set.
 func TestWorkflowRepairer_RepairViaRebuild_ImportInProgress(t *testing.T) {
 	tests := map[string]struct {
 		state int
@@ -761,17 +762,13 @@ func TestWorkflowRepairer_RepairViaRebuild_ImportInProgress(t *testing.T) {
 			mockRebuiltMS.EXPECT().SetHistorySize(int64(0)).Times(1)
 			mockRebuiltMS.EXPECT().SetUpdateCondition(int64(0)).Times(1)
 			mockRebuiltMS.EXPECT().GetHistorySize().Return(int64(1024)).Times(1)
-			// The refreshed tasks are removed before the transaction that persists the repair is closed.
-			gomock.InOrder(
-				mockRebuiltMS.EXPECT().DeleteTransferTasks().Times(1),
-				mockRebuiltMS.EXPECT().DeleteTimerTasks().Times(1),
-				mockRebuiltMS.EXPECT().DeleteVisibilityTasks().Times(1),
-				mockRebuiltMS.EXPECT().CloseTransactionAsMutation(gomock.Any(), TransactionPolicyPassive).DoAndReturn(
-					func(time.Time, TransactionPolicy) (*persistence.WorkflowMutation, []*persistence.WorkflowEvents, error) {
-						return &persistence.WorkflowMutation{ExecutionInfo: rebuiltInfo}, nil, nil
-					},
-				).Times(1),
-			)
+			// the close transaction filters the refreshed tasks, so the repair deletes no task
+			mockRebuiltMS.EXPECT().CloseTransactionAsMutation(gomock.Any(), TransactionPolicyPassive).DoAndReturn(
+				func(time.Time, TransactionPolicy) (*persistence.WorkflowMutation, []*persistence.WorkflowEvents, error) {
+					require.True(t, rebuiltInfo.ImportInProgress)
+					return &persistence.WorkflowMutation{ExecutionInfo: rebuiltInfo}, nil, nil
+				},
+			).Times(1)
 			sr := NewMockStateRebuilder(ctrl)
 			sr.EXPECT().Rebuild(
 				gomock.Any(), gomock.Any(), gomock.Any(),

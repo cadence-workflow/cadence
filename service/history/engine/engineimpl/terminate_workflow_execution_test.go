@@ -35,6 +35,7 @@ import (
 	"github.com/uber/cadence/common/types"
 	"github.com/uber/cadence/service/history/constants"
 	"github.com/uber/cadence/service/history/engine/testdata"
+	"github.com/uber/cadence/service/history/execution"
 )
 
 func TestTerminateWorkflowExecution(t *testing.T) {
@@ -44,6 +45,20 @@ func TestTerminateWorkflowExecution(t *testing.T) {
 		setupMocks         func(*testing.T, *testdata.EngineForTest)
 		wantErr            bool
 	}{
+		{
+			name: "identity of the import is rejected",
+			terminationRequest: types.HistoryTerminateWorkflowExecutionRequest{
+				DomainUUID: constants.TestDomainID,
+				TerminateRequest: &types.TerminateWorkflowExecutionRequest{
+					Domain:            constants.TestDomainName,
+					WorkflowExecution: &types.WorkflowExecution{WorkflowID: constants.TestWorkflowID, RunID: constants.TestRunID},
+					Reason:            execution.ImportAbortedReason,
+					Identity:          execution.ImportIdentity,
+				},
+			},
+			setupMocks: func(t *testing.T, eft *testdata.EngineForTest) {},
+			wantErr:    true,
+		},
 		{
 			name: "domain is not active",
 			terminationRequest: types.HistoryTerminateWorkflowExecutionRequest{

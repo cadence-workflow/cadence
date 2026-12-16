@@ -105,7 +105,8 @@ func (t *visibilityTaskExecutor) processRecordWorkflowStartedOrUpsert(
 	if err != nil {
 		return err
 	}
-	if mutableState == nil || !mutableState.IsWorkflowExecutionRunning() {
+	// an import in progress is not running, but it has visibility records
+	if mutableState == nil || !execution.IsRunningOrImporting(mutableState) {
 		return nil
 	}
 

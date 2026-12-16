@@ -125,6 +125,21 @@ func TestMergeContinueAsNewReplicationTasks(t *testing.T) {
 			},
 		},
 		{
+			name: "end of the import of a run that continued as new has no new workflow and no history replication task",
+			currentWorkflowMutation: &persistence.WorkflowMutation{
+				ExecutionInfo: &persistence.WorkflowExecutionInfo{
+					CloseStatus: persistence.WorkflowCloseStatusContinuedAsNew,
+				},
+				TasksByCategory: map[persistence.HistoryTaskCategory][]persistence.Task{
+					persistence.HistoryTaskCategoryReplication: {
+						&persistence.WorkflowPreparingEndedTask{},
+					},
+				},
+			},
+			updateMode: persistence.UpdateWorkflowModeUpdateCurrent,
+			wantErr:    false,
+		},
+		{
 			name: "continue as new on the active side, but new workflow has no replication task",
 			currentWorkflowMutation: &persistence.WorkflowMutation{
 				ExecutionInfo: &persistence.WorkflowExecutionInfo{
