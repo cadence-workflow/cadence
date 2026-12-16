@@ -111,57 +111,40 @@ func (s *UpdateTaskTestSuite) TestReadSchemaDir() {
 }
 
 func (s *UpdateTaskTestSuite) TestReadSchemaDirFromEmbeddings() {
-	// Cassandra
-	fsys, err := fs.Sub(cassandra.SchemaFS, "cadence/versioned")
-	s.NoError(err)
-	ans, err := readSchemaDir(fsys, "0.30", "")
-	s.NoError(err)
-	s.Equal([]string{"v0.31", "v0.32", "v0.33", "v0.34", "v0.35", "v0.36", "v0.37", "v0.38", "v0.39", "v0.40", "v0.41", "v0.42", "v0.43", "v0.44", "v0.45", "v0.46", "v0.47", "v0.48", "v0.49", "v0.50", "v0.51", "v0.52", "v0.53", "v0.54", "v0.55", "v0.56", "v0.57"}, ans)
+	cases := []struct {
+		name          string
+		schemaFS      fs.FS
+		path          string
+		startVersion  string
+		latestVersion string
+	}{
+		{"cassandra/cadence", cassandra.SchemaFS, "cadence/versioned", "0.30", cassandra.Version},
+		{"cassandra/visibility", cassandra.SchemaFS, "visibility/versioned", "0.6", cassandra.VisibilityVersion},
+		{"mysql/cadence", mysql.SchemaFS, "v8/cadence/versioned", "0.3", mysql.Version},
+		{"mysql/visibility", mysql.SchemaFS, "v8/visibility/versioned", "0.5", mysql.VisibilityVersion},
+		{"sqlite/cadence", sqlite.SchemaFS, "cadence/versioned", "0.0", sqlite.Version},
+		{"sqlite/visibility", sqlite.SchemaFS, "visibility/versioned", "0.0", sqlite.VisibilityVersion},
+		{"postgres/cadence", postgres.SchemaFS, "cadence/versioned", "0.3", postgres.Version},
+		{"postgres/visibility", postgres.SchemaFS, "visibility/versioned", "0.5", postgres.VisibilityVersion},
+	}
 
-	fsys, err = fs.Sub(cassandra.SchemaFS, "visibility/versioned")
-	s.NoError(err)
-	ans, err = readSchemaDir(fsys, "0.6", "")
-	s.NoError(err)
-	s.Equal([]string{"v0.7", "v0.8", "v0.9", "v0.10"}, ans)
+	for _, tc := range cases {
+		s.Run(tc.name, func() {
+			require := s.Require()
+			fsys, err := fs.Sub(tc.schemaFS, tc.path)
+			require.NoError(err)
 
-	// MySQL
-	fsys, err = fs.Sub(mysql.SchemaFS, "v8/cadence/versioned")
-	s.NoError(err)
-	ans, err = readSchemaDir(fsys, "0.3", "")
-	s.NoError(err)
-	s.Equal([]string{"v0.4", "v0.5", "v0.6", "v0.7", "v0.8"}, ans)
+			migrations, err := readSchemaDir(fsys, tc.startVersion, "")
+			require.NoError(err)
+			require.NotEmpty(migrations)
 
-	fsys, err = fs.Sub(mysql.SchemaFS, "v8/visibility/versioned")
-	s.NoError(err)
-	ans, err = readSchemaDir(fsys, "0.5", "")
-	s.NoError(err)
-	s.Equal([]string{"v0.6", "v0.7", "v0.8"}, ans)
-
-	// SQLite
-	fsys, err = fs.Sub(sqlite.SchemaFS, "cadence/versioned")
-	s.NoError(err)
-	ans, err = readSchemaDir(fsys, "0.0", "")
-	s.NoError(err)
-	s.Equal([]string{"v0.1"}, ans)
-
-	fsys, err = fs.Sub(sqlite.SchemaFS, "visibility/versioned")
-	s.NoError(err)
-	ans, err = readSchemaDir(fsys, "0.0", "")
-	s.NoError(err)
-	s.Equal([]string{"v0.1"}, ans)
-
-	// Postgres
-	fsys, err = fs.Sub(postgres.SchemaFS, "cadence/versioned")
-	s.NoError(err)
-	ans, err = readSchemaDir(fsys, "0.3", "")
-	s.NoError(err)
-	s.Equal([]string{"v0.4", "v0.5", "v0.6", "v0.7", "v0.8"}, ans)
-
-	fsys, err = fs.Sub(postgres.SchemaFS, "visibility/versioned")
-	s.NoError(err)
-	ans, err = readSchemaDir(fsys, "0.5", "")
-	s.NoError(err)
-	s.Equal([]string{"v0.6", "v0.7", "v0.8", "v0.9"}, ans)
+			// Use the manifest because the last directory can be a squashed migration.
+			last := migrations[len(migrations)-1]
+			manifest, err := readManifest(fsys, last)
+			require.NoError(err)
+			require.Equal(tc.latestVersion, manifest.CurrVersion, "latest embedded migration %s", last)
+		})
+	}
 }
 
 func (s *UpdateTaskTestSuite) TestReadManifest() {
