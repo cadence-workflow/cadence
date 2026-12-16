@@ -31,7 +31,7 @@ import (
 	"github.com/uber/cadence/common/reconciliation/entity"
 )
 
-// TimerIterator is used to retrieve Concrete executions.
+// TimerIterator is used to retrieve timer tasks of every type.
 func TimerIterator(
 	ctx context.Context,
 	retryer persistence.Retryer,
@@ -39,10 +39,10 @@ func TimerIterator(
 	maxTimestamp time.Time,
 	pageSize int,
 ) pagination.Iterator {
-	return pagination.NewIterator(ctx, nil, getUserTimers(retryer, minTimestamp, maxTimestamp, pageSize))
+	return pagination.NewIterator(ctx, nil, getTimers(retryer, minTimestamp, maxTimestamp, pageSize))
 }
 
-func getUserTimers(
+func getTimers(
 	pr persistence.Retryer,
 	minTimestamp time.Time,
 	maxTimestamp time.Time,
@@ -67,10 +67,6 @@ func getUserTimers(
 		var timers []pagination.Entity
 
 		for _, t := range resp.Tasks {
-			if t.GetTaskType() != persistence.TaskTypeUserTimer {
-				continue
-			}
-
 			timer := &entity.Timer{
 				ShardID:             pr.GetShardID(),
 				DomainID:            t.GetDomainID(),

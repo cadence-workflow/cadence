@@ -171,7 +171,7 @@ func TestSuppressCurrentAndUpdateAsCurrent_CurrentImportInProgress(t *testing.T)
 
 // TestConflictResolverRebuild_ImportInProgress checks that the rebuild of an import in progress,
 // current or a zombie, keeps the import state and the import fields, keeps the close status of the
-// replay, and removes the tasks that the rebuild refreshed.
+// replay, and deletes no task, because the close transaction filters the refreshed tasks.
 func TestConflictResolverRebuild_ImportInProgress(t *testing.T) {
 	tests := map[string]struct {
 		state int
@@ -223,9 +223,6 @@ func TestConflictResolverRebuild_ImportInProgress(t *testing.T) {
 			mockRebuildMutableState.EXPECT().SetVersionHistories(versionHistories).Return(nil).Times(1)
 			mockRebuildMutableState.EXPECT().SetUpdateCondition(int64(59)).Times(1)
 			mockRebuildMutableState.EXPECT().GetExecutionInfo().Return(rebuildInfo).AnyTimes()
-			mockRebuildMutableState.EXPECT().DeleteTransferTasks().Times(1)
-			mockRebuildMutableState.EXPECT().DeleteTimerTasks().Times(1)
-			mockRebuildMutableState.EXPECT().DeleteVisibilityTasks().Times(1)
 			mockStateRebuilder.EXPECT().Rebuild(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(mockRebuildMutableState, int64(100), nil).Times(1)
 			mockContext.EXPECT().Clear().Times(1)

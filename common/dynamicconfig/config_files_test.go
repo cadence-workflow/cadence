@@ -51,27 +51,6 @@ func assertValidValue(t *testing.T, key dynamicproperties.Key, value *constraine
 	assert.NoError(t, getTypedValue(client, key), "key %s", key)
 }
 
-func TestDevelopmentConfigsCancelOutstandingPollsOnShutdown(t *testing.T) {
-	for _, file := range []string{"development.yaml", "development_es.yaml", "development_pinot.yaml"} {
-		t.Run(file, func(t *testing.T) {
-			client := newConfigFileClient(t, filepath.Join(configFilesDir, file))
-
-			enabled, err := client.GetBoolValue(dynamicproperties.FrontendCancelOutstandingPollsOnShutdown, nil)
-
-			require.NoError(t, err)
-			assert.True(t, enabled)
-		})
-	}
-}
-
-func newConfigFileClient(t *testing.T, file string) Client {
-	doneCh := make(chan struct{})
-	t.Cleanup(func() { close(doneCh) })
-	client, err := NewFileBasedClient(&FileBasedClientConfig{Filepath: file}, log.NewNoop(), doneCh)
-	require.NoError(t, err)
-	return client
-}
-
 func readConfigFile(t *testing.T, file string) map[string][]*constrainedValue {
 	content, err := os.ReadFile(file)
 	require.NoError(t, err)

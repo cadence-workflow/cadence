@@ -25,10 +25,27 @@ package invariant
 import (
 	"context"
 
+	"github.com/uber/cadence/common"
 	"github.com/uber/cadence/common/cache"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/reconciliation/entity"
 	"github.com/uber/cadence/common/types"
+)
+
+var (
+	// TaskTypeDeleteHistoryEvent is left out: it archives the run's history.
+	timerTypesDeletableForMissingRun = map[int]bool{
+		persistence.TaskTypeDecisionTimeout:         true,
+		persistence.TaskTypeActivityTimeout:         true,
+		persistence.TaskTypeUserTimer:               true,
+		persistence.TaskTypeWorkflowTimeout:         true,
+		persistence.TaskTypeActivityRetryTimer:      true,
+		persistence.TaskTypeWorkflowBackoffTimer:    true,
+		persistence.TaskTypeSemaphoreAcquireTimeout: true,
+	}
+	timerTypesDeletableForClosedRun = map[int]bool{
+		persistence.TaskTypeUserTimer: true,
+	}
 )
 
 type timerInvalid struct {
@@ -66,7 +83,7 @@ func (h *timerInvalid) Check(
 	}
 	domainID := timer.DomainID
 	domainName, err := h.cache.GetDomainName(timer.DomainID)
-	if err != nil {
+	if err != nil && !common.IsEntityNotExistsError(err) {
 		return CheckResult{
 			CheckResultType: CheckResultTypeFailed,
 			InvariantName:   h.Name(),
@@ -87,6 +104,12 @@ func (h *timerInvalid) Check(
 	if err != nil {
 		switch err.(type) {
 		case *types.EntityNotExistsError:
+			if !timerTypesDeletableForMissingRun[timer.TaskType] {
+				return CheckResult{
+					CheckResultType: CheckResultTypeHealthy,
+					InvariantName:   h.Name(),
+				}
+			}
 			return CheckResult{
 				CheckResultType: CheckResultTypeCorrupted,
 				InvariantName:   h.Name(),
@@ -101,7 +124,7 @@ func (h *timerInvalid) Check(
 		}
 	}
 
-	if isUserTimerInvalidForState(resp.State.ExecutionInfo.State) {
+	if timerTypesDeletableForClosedRun[timer.TaskType] && isUserTimerInvalidForState(resp.State.ExecutionInfo.State) {
 		return CheckResult{
 			CheckResultType: CheckResultTypeCorrupted,
 			InvariantName:   h.Name(),
@@ -140,15 +163,6 @@ func (h *timerInvalid) Fix(
 	}
 
 	timer, _ := e.(*entity.Timer)
-
-	if timer.TaskType != persistence.TaskTypeUserTimer {
-		return FixResult{
-			FixResultType: FixResultTypeSkipped,
-			InvariantName: h.Name(),
-			Info:          "timer is not a TaskTypeUserTimer",
-		}
-	}
-
 	req := persistence.CompleteHistoryTaskRequest{
 		TaskCategory: persistence.HistoryTaskCategoryTimer,
 		TaskKeys: []persistence.HistoryTaskKey{

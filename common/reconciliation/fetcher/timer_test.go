@@ -53,7 +53,7 @@ func TestTimerIterator(t *testing.T) {
 	require.NotNil(t, iterator)
 }
 
-func TestGetUserTimers(t *testing.T) {
+func TestGetTimers(t *testing.T) {
 	fixedTimestamp, err := time.Parse(time.RFC3339, "2023-12-12T22:08:41Z")
 	if err != nil {
 		t.Fatalf("Failed to parse timestamp: %v", err)
@@ -87,6 +87,17 @@ func TestGetUserTimers(t *testing.T) {
 							TaskID:              456,
 						},
 					},
+					&persistence.WorkflowTimeoutTask{
+						WorkflowIdentifier: persistence.WorkflowIdentifier{
+							DomainID:   "testDomainID",
+							WorkflowID: "testWorkflowID",
+							RunID:      "testRunID",
+						},
+						TaskData: persistence.TaskData{
+							VisibilityTimestamp: fixedTimestamp,
+							TaskID:              457,
+						},
+					},
 				}
 
 				mockRetryer.EXPECT().
@@ -102,7 +113,7 @@ func TestGetUserTimers(t *testing.T) {
 						NextPageToken: nil,
 					}, nil)
 
-				mockRetryer.EXPECT().GetShardID().Return(123)
+				mockRetryer.EXPECT().GetShardID().Return(123).Times(2)
 
 				return mockRetryer
 			},
@@ -117,6 +128,15 @@ func TestGetUserTimers(t *testing.T) {
 						TaskType:            persistence.TaskTypeUserTimer,
 						VisibilityTimestamp: fixedTimestamp,
 						TaskID:              456,
+					},
+					&entity.Timer{
+						ShardID:             123,
+						DomainID:            "testDomainID",
+						WorkflowID:          "testWorkflowID",
+						RunID:               "testRunID",
+						TaskType:            persistence.TaskTypeWorkflowTimeout,
+						VisibilityTimestamp: fixedTimestamp,
+						TaskID:              457,
 					},
 				},
 			},
@@ -196,7 +216,7 @@ func TestGetUserTimers(t *testing.T) {
 
 			mockRetryer := tc.setupMock(ctrl)
 
-			fetchFn := getUserTimers(mockRetryer, minTimestamp, maxTimestamp, pageSize)
+			fetchFn := getTimers(mockRetryer, minTimestamp, maxTimestamp, pageSize)
 			page, err := fetchFn(context.Background(), tc.token)
 
 			if tc.expectedError != nil {

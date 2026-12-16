@@ -331,6 +331,23 @@ func TestNewStartedVisibilityRecord(t *testing.T) {
 				record.clusterAttribute = nil
 			},
 		},
+		"import in progress with advanced visibility is preparing": {
+			executionInfo: &persistence.WorkflowExecutionInfo{
+				WorkflowTypeName: "wf-type",
+				TaskList:         "tl",
+				WorkflowTimeout:  60,
+				State:            persistence.WorkflowStatePreparing,
+			},
+			startAttributes: &types.WorkflowExecutionStartedEventAttributes{},
+			advancedVisMode: commonconstants.VisibilityModeES,
+			wantRecordChanges: func(record *visibilityRecord) {
+				record.executionStatus = types.WorkflowExecutionStatusPreparing
+				record.visibilityMemo = nil
+				record.searchAttributes = nil
+				record.headers = nil
+				record.clusterAttribute = nil
+			},
+		},
 		"cron workflow waiting for its first decision with basic visibility is started": {
 			executionInfo: &persistence.WorkflowExecutionInfo{
 				WorkflowTypeName: "wf-type",
@@ -510,4 +527,72 @@ func TestNewVisibilityRecord_StartEventError(t *testing.T) {
 	assert.ErrorIs(t, err, startEventErr)
 	_, err = executor.newClosedVisibilityRecord(context.Background(), mutableState, constants.TestGlobalDomainEntry, &types.HistoryEvent{})
 	assert.ErrorIs(t, err, startEventErr)
+}
+
+func TestDetermineExecutionStatusForVisibility(t *testing.T) {
+	tests := map[string]struct {
+		state            int
+		backoffSeconds   int32
+		advanced         bool
+		wantStatus       types.WorkflowExecutionStatus
+		wantScheduledSec int64
+	}{
+		"running workflow is started": {
+			state:      persistence.WorkflowStateRunning,
+			advanced:   true,
+			wantStatus: types.WorkflowExecutionStatusStarted,
+		},
+		"backoff without a decision is pending with advanced visibility": {
+			state:            persistence.WorkflowStateRunning,
+			backoffSeconds:   10,
+			advanced:         true,
+			wantStatus:       types.WorkflowExecutionStatusPending,
+			wantScheduledSec: 10,
+		},
+		"backoff without a decision is started with basic visibility": {
+			state:            persistence.WorkflowStateRunning,
+			backoffSeconds:   10,
+			wantStatus:       types.WorkflowExecutionStatusStarted,
+			wantScheduledSec: 10,
+		},
+		"import in progress is preparing with advanced visibility": {
+			state:      persistence.WorkflowStatePreparing,
+			advanced:   true,
+			wantStatus: types.WorkflowExecutionStatusPreparing,
+		},
+		"import in progress with backoff is preparing with advanced visibility": {
+			state:            persistence.WorkflowStatePreparing,
+			backoffSeconds:   10,
+			advanced:         true,
+			wantStatus:       types.WorkflowExecutionStatusPreparing,
+			wantScheduledSec: 10,
+		},
+		"import in progress is started with basic visibility": {
+			state:      persistence.WorkflowStatePreparing,
+			wantStatus: types.WorkflowExecutionStatusStarted,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mutableState := execution.NewMockMutableState(ctrl)
+			mutableState.EXPECT().GetExecutionInfo().Return(&persistence.WorkflowExecutionInfo{State: tc.state}).AnyTimes()
+			mutableState.EXPECT().HasPendingDecision().Return(false).AnyTimes()
+			mutableState.EXPECT().HasInFlightDecision().Return(false).AnyTimes()
+			mutableState.EXPECT().HasProcessedOrPendingDecision().Return(false).AnyTimes()
+
+			startTime := int64(1000)
+			startEvent := &types.HistoryEvent{
+				Timestamp: common.Int64Ptr(startTime),
+				WorkflowExecutionStartedEventAttributes: &types.WorkflowExecutionStartedEventAttributes{
+					FirstDecisionTaskBackoffSeconds: common.Int32Ptr(tc.backoffSeconds),
+				},
+			}
+
+			status, scheduled := determineExecutionStatusForVisibility(startEvent, mutableState, tc.advanced)
+			assert.Equal(t, tc.wantStatus, status)
+			assert.Equal(t, startTime+tc.wantScheduledSec*int64(time.Second), scheduled)
+		})
+	}
 }

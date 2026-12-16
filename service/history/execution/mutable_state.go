@@ -239,6 +239,7 @@ type (
 		AddTransferTasks(transferTasks ...persistence.Task)
 		AddTimerTasks(timerTasks ...persistence.Task)
 		AddVisibilityTasks(visibilityTasks ...persistence.Task)
+		AddWorkflowPreparingEndedReplicationTask()
 		GetTransferTasks() []persistence.Task
 		GetTimerTasks() []persistence.Task
 		GetVisibilityTasks() []persistence.Task

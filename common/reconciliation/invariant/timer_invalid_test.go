@@ -54,6 +54,7 @@ func (ts *TimerInvalidTest) TestCheck() {
 		ctxExpired     bool
 		getExecResp    *persistence.GetWorkflowExecutionResponse
 		getExecErr     error
+		domainErr      error
 		expectedResult CheckResult
 		entity         interface{}
 	}{
@@ -119,7 +120,7 @@ func (ts *TimerInvalidTest) TestCheck() {
 				},
 			},
 			getExecErr: nil,
-			entity:     &entity.Timer{},
+			entity:     &entity.Timer{TaskType: persistence.TaskTypeUserTimer},
 		},
 		{
 			name: "Workflow is corrupted",
@@ -137,7 +138,62 @@ func (ts *TimerInvalidTest) TestCheck() {
 				},
 			},
 			getExecErr: nil,
+			entity:     &entity.Timer{TaskType: persistence.TaskTypeUserTimer},
+		},
+		{
+			name: "Workflow is closed, timer is not a user timer",
+			expectedResult: CheckResult{
+				CheckResultType: CheckResultTypeHealthy,
+				InvariantName:   "TimerInvalid",
+			},
+			getExecResp: &persistence.GetWorkflowExecutionResponse{
+				State: &persistence.WorkflowMutableState{
+					ExecutionInfo: &persistence.WorkflowExecutionInfo{
+						State: closedState,
+					},
+				},
+			},
+			entity: &entity.Timer{TaskType: persistence.TaskTypeWorkflowTimeout},
+		},
+		{
+			name: "Workflow not found, workflow timeout timer",
+			expectedResult: CheckResult{
+				CheckResultType: CheckResultTypeCorrupted,
+				InvariantName:   "TimerInvalid",
+				Info:            "timer scheduled for non existing workflow",
+			},
+			getExecErr: &types.EntityNotExistsError{},
+			entity:     &entity.Timer{TaskType: persistence.TaskTypeWorkflowTimeout},
+		},
+		{
+			name: "Workflow not found, delete history timer",
+			expectedResult: CheckResult{
+				CheckResultType: CheckResultTypeHealthy,
+				InvariantName:   "TimerInvalid",
+			},
+			getExecErr: &types.EntityNotExistsError{},
+			entity:     &entity.Timer{TaskType: persistence.TaskTypeDeleteHistoryEvent},
+		},
+		{
+			name: "Workflow not found, domain deleted",
+			expectedResult: CheckResult{
+				CheckResultType: CheckResultTypeCorrupted,
+				InvariantName:   "TimerInvalid",
+				Info:            "timer scheduled for non existing workflow",
+			},
+			domainErr:  &types.EntityNotExistsError{},
+			getExecErr: &types.EntityNotExistsError{},
 			entity:     &entity.Timer{},
+		},
+		{
+			name: "Domain lookup fails",
+			expectedResult: CheckResult{
+				CheckResultType: CheckResultTypeFailed,
+				InvariantName:   "TimerInvalid",
+				Info:            "failed to check: expected Domain Name",
+			},
+			domainErr: errors.New("cache error"),
+			entity:    &entity.Timer{},
 		},
 		{
 			name: "Workflow is zombie",
@@ -172,11 +228,10 @@ func (ts *TimerInvalidTest) TestCheck() {
 			entity:     &entity.Timer{},
 		},
 	}
-	ctrl := gomock.NewController(ts.T())
-	mockDomainCache := cache.NewMockDomainCache(ctrl)
 	for _, tc := range testCases {
-		mockDomainCache.EXPECT().GetDomainName(gomock.Any()).Return("test-domain-name", nil).AnyTimes()
 		ts.Run(tc.name, func() {
+			mockDomainCache := cache.NewMockDomainCache(gomock.NewController(ts.T()))
+			mockDomainCache.EXPECT().GetDomainName(gomock.Any()).Return("test-domain-name", tc.domainErr).AnyTimes()
 			execManager := &mocks.ExecutionManager{}
 			execManager.On("GetWorkflowExecution", mock.Anything, mock.Anything).Return(tc.getExecResp, tc.getExecErr)
 			i := NewTimerInvalid(
@@ -248,12 +303,36 @@ func (ts *TimerInvalidTest) TestFix() {
 			},
 			expectedResult: FixResult{
 				FixResultType: FixResultTypeSkipped,
+				CheckResult: CheckResult{
+					CheckResultType: CheckResultTypeHealthy,
+					InvariantName:   "TimerInvalid",
+				},
 				InvariantName: "TimerInvalid",
-				Info:          "timer is not a TaskTypeUserTimer",
-				InfoDetails:   "",
+				Info:          "skipped fix because execution was healthy",
 			},
 			entity: &entity.Timer{
 				TaskType: persistence.TaskTypeActivityRetryTimer,
+			},
+		},
+		{
+			name:       "workflow not found, workflow timeout timer deleted",
+			getExecErr: &types.EntityNotExistsError{},
+			expectedResult: FixResult{
+				FixResultType: FixResultTypeFixed,
+				InvariantName: "TimerInvalid",
+				CheckResult: CheckResult{
+					CheckResultType: CheckResultTypeCorrupted,
+					InvariantName:   "TimerInvalid",
+					Info:            "timer scheduled for non existing workflow",
+				},
+			},
+			entity: &entity.Timer{
+				TaskType:            persistence.TaskTypeWorkflowTimeout,
+				VisibilityTimestamp: time.Unix(0, 1234),
+				TaskID:              5678,
+			},
+			expectedKeys: []persistence.HistoryTaskKey{
+				persistence.NewHistoryTaskKey(time.Unix(0, 1234), 5678),
 			},
 		},
 		{

@@ -23,6 +23,7 @@ package persistenceutils
 import (
 	"context"
 	"errors"
+	"math"
 
 	"github.com/uber/cadence/common/cache"
 	"github.com/uber/cadence/common/persistence"
@@ -157,16 +158,41 @@ func PaginateHistory(
 	return historyEvents, historyBatches, tokenOut, historySize, nil
 }
 
-// Get the maximum referenced node id of each branch
-func GetBranchesMaxReferredNodeIDs(branches []*types.HistoryBranch) map[string]int64 {
-	validBRsMaxEndNode := map[string]int64{}
+// HistoryBranchFullyInUseNodeID marks a live history branch as fully referenced so
+// DeleteHistoryBranch must not trim any of that branch's own nodes.
+const HistoryBranchFullyInUseNodeID int64 = math.MaxInt64
+
+// GetBranchesUsedNodeIDs returns node IDs still in use by live branches other than
+// excludeBranchID. Each other live branch is marked HistoryBranchFullyInUseNodeID so
+// deleting a forked/reset branch cannot trim nodes still owned by a live ancestor.
+// Ancestor ranges from those other branches contribute their max EndNodeID for
+// branches that are not themselves still live (including the branch being deleted).
+// Algorithm:
+// 1. mark all branches for the tree present in the tree table as `fully in use` except the excluded branch, so that none of their nodes are trimmed;
+// 2. Loop over ancestor references from non-excluded branches.
+// 3. Live branches stay at HistoryBranchFullyInUseNodeID;
+// 4. Other referenced branch IDs get the largest EndNodeID.
+func GetBranchesUsedNodeIDs(branches []*types.HistoryBranch, excludeBranchID string) map[string]int64 {
+	used := map[string]int64{}
 	for _, b := range branches {
-		for _, br := range b.Ancestors {
-			curr, ok := validBRsMaxEndNode[br.BranchID]
-			if !ok || curr < br.EndNodeID {
-				validBRsMaxEndNode[br.BranchID] = br.EndNodeID
+		if b.BranchID == excludeBranchID {
+			continue
+		}
+		used[b.BranchID] = HistoryBranchFullyInUseNodeID
+	}
+
+	for _, b := range branches {
+		if b.BranchID == excludeBranchID {
+			continue
+		}
+		for _, an := range b.Ancestors {
+			// branch is marked as in use already
+			if used[an.BranchID] == HistoryBranchFullyInUseNodeID {
+				continue
 			}
+			// keep the last EndNodeID referenced by a live branch, nodes before it are still in use
+			used[an.BranchID] = max(used[an.BranchID], an.EndNodeID)
 		}
 	}
-	return validBRsMaxEndNode
+	return used
 }
