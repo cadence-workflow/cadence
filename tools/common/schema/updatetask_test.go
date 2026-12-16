@@ -138,11 +138,20 @@ func (s *UpdateTaskTestSuite) TestReadSchemaDirFromEmbeddings() {
 			require.NoError(err)
 			require.NotEmpty(migrations)
 
-			// Use the manifest because the last directory can be a squashed migration.
-			last := migrations[len(migrations)-1]
-			manifest, err := readManifest(fsys, last)
-			require.NoError(err)
-			require.Equal(tc.latestVersion, manifest.CurrVersion, "latest embedded migration %s", last)
+			latestVersion := tc.startVersion
+			for _, dir := range migrations {
+				targetVersion := dirToVersion(dir)
+				if squashVersionStrRegex.MatchString(dir) {
+					_, targetVersion = squashDirToVersion(dir)
+				}
+
+				manifest, err := readManifest(fsys, dir)
+				require.NoError(err, "embedded migration %s", dir)
+				require.Equal(targetVersion, manifest.CurrVersion, "embedded migration %s", dir)
+				require.Negative(cmpVersion(latestVersion, targetVersion), "embedded migration %s must advance the version", dir)
+				latestVersion = targetVersion
+			}
+			require.Equal(tc.latestVersion, latestVersion, "latest embedded migration")
 		})
 	}
 }
