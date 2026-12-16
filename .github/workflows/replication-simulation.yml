@@ -38,6 +38,8 @@ jobs:
           - child_failover_stale_branch_running
           - clusterredirection
           - default
+          - signal_reapply_reload
+          - signal_reapply_stale_branch
 
     steps:
       - name: Checkout

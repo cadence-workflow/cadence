@@ -34,11 +34,13 @@ package replication
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +49,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/uber/cadence/common"
+	"github.com/uber/cadence/common/constants"
+	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/types"
 	simTypes "github.com/uber/cadence/simulation/replication/types"
 )
@@ -100,14 +104,20 @@ func TestReplicationSimulation(t *testing.T) {
 			err = validate(t, op, simCfg, sim)
 		case simTypes.ReplicationSimulationOperationQueryWorkflow:
 			err = queryWorkflow(t, op, simCfg, sim)
+		case simTypes.ReplicationSimulationOperationSignalWorkflow:
+			err = signalWorkflow(t, op, simCfg, sim)
 		case simTypes.ReplicationSimulationOperationSignalWithStartWorkflow:
 			err = signalWithStartWorkflow(t, op, simCfg, sim)
+		case simTypes.ReplicationSimulationOperationReapplyEvents:
+			err = reapplyEvents(t, op, simCfg, sim)
+		case simTypes.ReplicationSimulationOperationCloseShard:
+			err = closeShard(t, op, simCfg, sim)
 		case simTypes.ReplicationSimulationOperationValidateWorkflowReplication:
 			err = validateWorkflowReplication(t, op, simCfg)
 		case simTypes.ReplicationSimulationOperationValidatePendingActivity:
 			err = validatePendingActivity(t, op, simCfg)
-		case simTypes.ReplicationSimulationOperationWaitForHistoryEvent:
-			err = waitForHistoryEvent(t, op, simCfg)
+		case simTypes.ReplicationSimulationOperationWaitForHistoryEvent, simTypes.ReplicationSimulationOperationAssertHistoryEventCount:
+			err = checkHistoryEventCount(t, op, simCfg, sim)
 		default:
 			require.Failf(t, "unknown operation type", "operation type: %s", op.Type)
 		}
@@ -398,6 +408,108 @@ func signalWithStartWorkflow(
 	return nil
 }
 
+func signalWorkflow(t *testing.T, op *simTypes.Operation, simCfg *simTypes.ReplicationSimulationConfig, sim *simTypes.ReplicationSimulation) error {
+	t.Helper()
+	runID, err := resolveRunID(sim, op.RunIDKey)
+	if err != nil {
+		return err
+	}
+	client := simCfg.MustGetFrontendClient(t, op.Cluster)
+	request := &types.SignalWorkflowExecutionRequest{
+		Domain:            op.Domain,
+		WorkflowExecution: &types.WorkflowExecution{WorkflowID: op.WorkflowID, RunID: runID},
+		SignalName:        op.SignalName,
+		Input:             mustJSON(t, op.SignalInput),
+		RequestID:         uuid.New(),
+	}
+	deadline := time.Now().Add(op.Timeout)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err = client.SignalWorkflowExecution(ctx, request)
+		cancel()
+		var notActive *types.DomainNotActiveError
+		if !errors.As(err, &notActive) || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+func reapplyEvents(t *testing.T, op *simTypes.Operation, simCfg *simTypes.ReplicationSimulationConfig, sim *simTypes.ReplicationSimulation) error {
+	t.Helper()
+	if op.RunIDKey == "" || op.SourceCluster == "" || op.EventID <= 0 {
+		return fmt.Errorf("reapply_events requires runIDKey, sourceCluster and eventID")
+	}
+	runID, err := resolveRunID(sim, op.RunIDKey)
+	if err != nil {
+		return err
+	}
+	history, err := getAllHistory(t, simCfg, op.SourceCluster, op.Domain, op.WorkflowID, runID)
+	if err != nil {
+		return err
+	}
+	for i := range history {
+		event := &history[i]
+		if event.ID != op.EventID {
+			continue
+		}
+		if event.GetEventType() != types.EventTypeWorkflowExecutionSignaled {
+			return fmt.Errorf("event %d in run %s is %s, expected WorkflowExecutionSignaled", op.EventID, runID, event.GetEventType())
+		}
+		blob, err := persistence.NewPayloadSerializer().SerializeBatchEvents([]*types.HistoryEvent{event}, constants.EncodingTypeThriftRW)
+		if err != nil {
+			return fmt.Errorf("serialize signal event %d in run %s: %w", op.EventID, runID, err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		simTypes.Logf(t, "Reapplying signal event %d (version %d) from run %s on %s to the current run on %s", op.EventID, event.Version, runID, op.SourceCluster, op.Cluster)
+		return simCfg.MustGetAdminClient(t, op.Cluster).ReapplyEvents(ctx, &types.ReapplyEventsRequest{
+			DomainName:        op.Domain,
+			WorkflowExecution: &types.WorkflowExecution{WorkflowID: op.WorkflowID, RunID: runID},
+			Events:            blob.ToInternal(),
+		})
+	}
+	return fmt.Errorf("signal event %d not found in run %s on %s", op.EventID, runID, op.SourceCluster)
+}
+
+func closeShard(t *testing.T, op *simTypes.Operation, simCfg *simTypes.ReplicationSimulationConfig, sim *simTypes.ReplicationSimulation) error {
+	t.Helper()
+	runID, err := resolveRunID(sim, op.RunIDKey)
+	if err != nil {
+		return err
+	}
+	client := simCfg.MustGetAdminClient(t, op.Cluster)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	resp, err := client.DescribeWorkflowExecution(ctx, &types.AdminDescribeWorkflowExecutionRequest{
+		Domain:    op.Domain,
+		Execution: &types.WorkflowExecution{WorkflowID: op.WorkflowID, RunID: runID},
+	})
+	if err != nil {
+		return fmt.Errorf("describe workflow %s before closing its shard: %w", op.WorkflowID, err)
+	}
+	shardID, err := strconv.ParseInt(resp.GetShardID(), 10, 32)
+	if err != nil {
+		return fmt.Errorf("invalid shard ID %q for workflow %s: %w", resp.GetShardID(), op.WorkflowID, err)
+	}
+	simTypes.Logf(t, "Closing shard %d for workflow %s on %s", shardID, op.WorkflowID, op.Cluster)
+	return client.CloseShard(ctx, &types.CloseShardRequest{ShardID: int32(shardID)})
+}
+
+func resolveRunID(sim *simTypes.ReplicationSimulation, key string) (string, error) {
+	if key == "" {
+		return "", nil
+	}
+	runID, err := sim.GetRunID(key)
+	if err != nil {
+		return "", err
+	}
+	if runID == "" {
+		return "", fmt.Errorf("no RunID stored under %q", key)
+	}
+	return runID, nil
+}
+
 // validate performs validation based on given operation config.
 // validate function does not fail the test via t.Fail (or require.X).
 // It runs in separate goroutine. It should return an error.
@@ -440,6 +552,26 @@ func validate(
 		})
 	if err != nil {
 		return err
+	}
+
+	observedRunID := resp.GetWorkflowExecutionInfo().GetExecution().GetRunID()
+	if op.Want.CurrentRunIDKey != "" {
+		wantRunID, err := resolveRunID(sim, op.Want.CurrentRunIDKey)
+		if err != nil {
+			return err
+		}
+		if observedRunID != wantRunID {
+			return fmt.Errorf("workflow %s has current run %s, expected %s", op.WorkflowID, observedRunID, wantRunID)
+		}
+	}
+	if op.Want.DifferentRunIDKey != "" {
+		previousRunID, err := resolveRunID(sim, op.Want.DifferentRunIDKey)
+		if err != nil {
+			return err
+		}
+		if observedRunID == previousRunID {
+			return fmt.Errorf("workflow %s still has current run %s", op.WorkflowID, observedRunID)
+		}
 	}
 
 	workflowStatus := resp.GetWorkflowExecutionInfo().GetCloseStatus()
@@ -519,6 +651,10 @@ func validate(
 		return fmt.Errorf("workflow %s completed by worker %s, expected %s", op.WorkflowID, completedWorker, simTypes.WorkerIdentityFor(op.Want.CompletedByWorkersInCluster, op.Domain))
 	}
 
+	if op.SaveRunIDKey != "" {
+		simTypes.Logf(t, "Storing current run %s for workflow %s as %s", observedRunID, op.WorkflowID, op.SaveRunIDKey)
+		return sim.StoreRunID(op.SaveRunIDKey, observedRunID)
+	}
 	return nil
 }
 
@@ -675,39 +811,62 @@ func lastDecisionTaskWorker(history []types.HistoryEvent) (string, error) {
 	return "", fmt.Errorf("failed to find lastDecisionTaskWorker because there's no DecisionTaskCompleted event found in history")
 }
 
-// waitForHistoryEvent waits until the history of the workflow on the cluster has at least eventCount events of
-// eventType, so the next operation runs as soon as the events are replicated to the cluster.
-func waitForHistoryEvent(
+// checkHistoryEventCount waits for the minimum count, or asserts an exact count.
+// For exact counts, a timeout allows replication to catch up while still rejecting any excess events.
+func checkHistoryEventCount(
 	t *testing.T,
 	op *simTypes.Operation,
 	simCfg *simTypes.ReplicationSimulationConfig,
+	sim *simTypes.ReplicationSimulation,
 ) error {
 	t.Helper()
 
-	if op.EventType == "" || op.EventCount <= 0 || op.Timeout <= 0 {
-		return fmt.Errorf("wait_for_history_event op for workflow %s requires eventType, eventCount and timeout", op.WorkflowID)
+	exact := op.Type == simTypes.ReplicationSimulationOperationAssertHistoryEventCount
+	if op.EventType == "" || op.EventCount < 0 || op.Timeout < 0 || (!exact && (op.EventCount == 0 || op.Timeout == 0)) {
+		return fmt.Errorf("invalid %s for workflow %s: eventType=%q, eventCount=%d, timeout=%v", op.Type, op.WorkflowID, op.EventType, op.EventCount, op.Timeout)
 	}
-
-	simTypes.Logf(t, "Waiting for %d %s events of workflow: %s on domain: %s on cluster: %s", op.EventCount, op.EventType, op.WorkflowID, op.Domain, op.Cluster)
+	runID, err := resolveRunID(sim, op.RunIDKey)
+	if err != nil {
+		return err
+	}
+	originRunID, err := resolveRunID(sim, op.SignalOriginRunIDKey)
+	if err != nil {
+		return err
+	}
 
 	deadline := time.Now().Add(op.Timeout)
 	for {
 		// the workflow is not on the cluster until its first events are replicated, so an error is retried
-		history, err := getAllHistory(t, simCfg, op.Cluster, op.Domain, op.WorkflowID, "")
+		history, err := getAllHistory(t, simCfg, op.Cluster, op.Domain, op.WorkflowID, runID)
+		count := 0
 		if err == nil {
-			count := 0
+			var invalidOrigin *types.HistoryEvent
 			for _, event := range history {
-				if event.GetEventType().String() == op.EventType {
-					count++
+				signal := event.GetWorkflowExecutionSignaledEventAttributes()
+				if event.GetEventType().String() != op.EventType || (op.SignalName != "" && signal.GetSignalName() != op.SignalName) {
+					continue
+				}
+				count++
+				if originRunID != "" {
+					origin := signal.GetOrigin()
+					if origin == nil || origin.RunID != originRunID || (op.EventID > 0 && origin.EventID != op.EventID) || origin.Version == event.Version {
+						invalidOrigin = &event
+					}
 				}
 			}
+			if exact && count > op.EventCount {
+				return fmt.Errorf("workflow %s on %s: found %d %s events (signal %q), expected exactly %d", op.WorkflowID, op.Cluster, count, op.EventType, op.SignalName, op.EventCount)
+			}
 			if count >= op.EventCount {
-				simTypes.Logf(t, "Found %d %s events of workflow: %s on cluster: %s", count, op.EventType, op.WorkflowID, op.Cluster)
+				if invalidOrigin != nil {
+					return fmt.Errorf("workflow %s on %s: signal event %d (version %d) has origin %+v, expected source run %s from a different version (source event ID %d if specified)", op.WorkflowID, op.Cluster, invalidOrigin.ID, invalidOrigin.Version, invalidOrigin.GetWorkflowExecutionSignaledEventAttributes().GetOrigin(), originRunID, op.EventID)
+				}
+				simTypes.Logf(t, "Found %d %s events (signal %q) for workflow %s on %s", count, op.EventType, op.SignalName, op.WorkflowID, op.Cluster)
 				return nil
 			}
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("workflow %s on cluster %s does not have %d %s events after %v, last error: %v", op.WorkflowID, op.Cluster, op.EventCount, op.EventType, op.Timeout, err)
+			return fmt.Errorf("workflow %s on %s: found %d %s events (signal %q), expected %d within %v, last history error: %v", op.WorkflowID, op.Cluster, count, op.EventType, op.SignalName, op.EventCount, op.Timeout, err)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}

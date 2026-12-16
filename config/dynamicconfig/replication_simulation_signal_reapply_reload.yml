@@ -1,0 +1,10 @@
+system.writeVisibilityStoreName:
+  - value: "db"
+system.readVisibilityStoreName:
+  - value: "db"
+frontend.failoverCoolDown:
+  - value: 5s
+history.ReplicationTaskProcessorStartWait:
+  - value: 10ms
+history.enableReappliedSignalOrigin:
+  - value: true

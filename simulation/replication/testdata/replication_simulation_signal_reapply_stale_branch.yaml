@@ -1,0 +1,130 @@
+# Use the delayed-replication pattern from child_failover_stale_branch_running.
+# The explicit signal on cluster1 advances its branch before the original
+# signal reaches it. The origin assertion proves the old signal was reapplied.
+clusters:
+  cluster0:
+    grpcEndpoint: "cadence-cluster0:7833"
+  cluster1:
+    grpcEndpoint: "cadence-cluster1:7833"
+primaryCluster: cluster0
+domains:
+  signal-reapply-stale-branch:
+    activeClusterName: cluster0
+
+operations:
+  - op: start_workflow
+    at: 0s
+    workflowID: signal-stale-branch
+    workflowType: query-workflow
+    cluster: cluster0
+    domain: signal-reapply-stale-branch
+    workflowDuration: 180s
+    workflowExecutionStartToCloseTimeout: 220s
+    runIDKey: race-run
+
+  - op: wait_for_history_event
+    at: 1s
+    workflowID: signal-stale-branch
+    cluster: cluster1
+    domain: signal-reapply-stale-branch
+    runIDKey: race-run
+    eventType: DecisionTaskCompleted
+    eventCount: 1
+    timeout: 75s
+
+  - &signal
+    op: signal_workflow
+    at: 2s
+    workflowID: signal-stale-branch
+    cluster: cluster0
+    domain: signal-reapply-stale-branch
+    runIDKey: race-run
+    signalName: custom-signal
+    signalInput: losing-branch
+
+  - &assert_signal
+    op: assert_history_event_count
+    at: 3s
+    workflowID: signal-stale-branch
+    cluster: cluster0
+    domain: signal-reapply-stale-branch
+    runIDKey: race-run
+    eventType: WorkflowExecutionSignaled
+    eventCount: 1
+    signalName: custom-signal
+    timeout: 5s
+
+  - <<: *assert_signal
+    at: 4s
+    cluster: cluster1
+    eventCount: 0
+    timeout: 0s
+
+  - op: change_active_clusters
+    at: 5s
+    domain: signal-reapply-stale-branch
+    newActiveCluster: cluster1
+
+  - <<: *signal
+    at: 6s
+    cluster: cluster1
+    signalName: winning-branch-marker
+    signalInput: winning-branch
+    timeout: 20s
+
+  - &assert_origin
+    <<: *assert_signal
+    at: 7s
+    cluster: cluster1
+    signalOriginRunIDKey: race-run
+    timeout: 45s
+
+  # Wait for the winning branch to reach cluster0 before counting the reapply
+  # there. The old branch already has a signal with the same name.
+  - <<: *assert_signal
+    at: 8s
+    signalName: winning-branch-marker
+    timeout: 60s
+
+  - <<: *assert_origin
+    at: 9s
+    cluster: cluster0
+
+  - &close_shard
+    op: close_shard
+    at: 10s
+    workflowID: signal-stale-branch
+    cluster: cluster1
+    domain: signal-reapply-stale-branch
+    runIDKey: race-run
+
+  - <<: *assert_origin
+    at: 11s
+
+  - <<: *close_shard
+    at: 12s
+    cluster: cluster0
+
+  - op: change_active_clusters
+    at: 13s
+    domain: signal-reapply-stale-branch
+    newActiveCluster: cluster0
+
+  - <<: *signal
+    at: 14s
+    signalName: failback-marker
+    signalInput: failback
+    timeout: 20s
+
+  - <<: *assert_origin
+    at: 15s
+    cluster: cluster0
+
+  - <<: *assert_signal
+    at: 16s
+    cluster: cluster1
+    signalName: failback-marker
+    timeout: 45s
+
+  - <<: *assert_origin
+    at: 17s
