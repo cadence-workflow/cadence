@@ -871,13 +871,12 @@ func TestCachedQueueReader_GetTask(t *testing.T) {
 			},
 		},
 		{
-			// lastRangeID=-1, shard returns 0: 0 == -1+1 → same-host reacquisition, no fallback.
-			// Cache bounds are empty (MinimumHistoryTaskKey) → cache miss → base.GetTask.
-			// Absence of queue.Clear() expectation proves no cache clear occurred.
-			name:        "rangeID changed by 1: same-host reacquisition, no fallback",
+			// lastRangeID=-1, shard returns 0. The range is covered, but a renew after a write
+			// with an unknown result can leave a stale window, so the cache is cleared (#8890).
+			name:        "rangeID changed by 1: clears cache and falls back to base",
 			mode:        "enabled",
 			lastRangeID: -1,
-			lower:       persistence.MinimumHistoryTaskKey, upper: persistence.MinimumHistoryTaskKey,
+			lower:       lower, upper: upper,
 			req: &GetTaskRequest{
 				Progress:  newProgress(lower, upper),
 				Predicate: NewUniversalPredicate(),
@@ -885,6 +884,7 @@ func TestCachedQueueReader_GetTask(t *testing.T) {
 			},
 			setupMocks: func(base *MockQueueReader, queue *MockInMemQueue, _ *shard.MockContext) {
 				queue.EXPECT().Len().Return(0).AnyTimes()
+				queue.EXPECT().Clear()
 				base.EXPECT().GetTask(gomock.Any(), gomock.Any()).Return(&GetTaskResponse{
 					Progress: newProgress(lower, upper),
 				}, nil)
@@ -1680,9 +1680,9 @@ func TestCachedQueueReader_LookAHead(t *testing.T) {
 			},
 		},
 		{
-			// lastRangeID=-1, shard returns 0: 0 == -1+1 → same-host reacquisition, no fallback.
-			// Absence of queue.Clear() expectation proves no cache clear occurred.
-			name:        "rangeID changed by 1: same-host reacquisition, no fallback",
+			// lastRangeID=-1, shard returns 0. The key is covered, but a renew after a write
+			// with an unknown result can leave a stale window, so the cache is cleared (#8890).
+			name:        "rangeID changed by 1: clears cache and falls back to base",
 			mode:        "enabled",
 			lastRangeID: -1,
 			initLower:   lower,
@@ -1690,7 +1690,10 @@ func TestCachedQueueReader_LookAHead(t *testing.T) {
 			minKey:      lower,
 			setupMocks: func(base *MockQueueReader, queue *MockInMemQueue, _ *shard.MockContext) {
 				queue.EXPECT().Len().Return(0).AnyTimes()
-				queue.EXPECT().LookAHead(lower).Return(nil)
+				queue.EXPECT().Clear()
+				base.EXPECT().LookAHead(gomock.Any(), gomock.Any()).Return(&LookAHeadResponse{
+					LookAheadMaxTime: upper.GetScheduledTime(),
+				}, nil)
 			},
 			wantResp: &LookAHeadResponse{
 				LookAheadMaxTime: upper.GetScheduledTime(),
