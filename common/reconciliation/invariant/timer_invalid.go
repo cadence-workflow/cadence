@@ -25,6 +25,7 @@ package invariant
 import (
 	"context"
 
+	"github.com/uber/cadence/common"
 	"github.com/uber/cadence/common/cache"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/reconciliation/entity"
@@ -66,7 +67,7 @@ func (h *timerInvalid) Check(
 	}
 	domainID := timer.DomainID
 	domainName, err := h.cache.GetDomainName(timer.DomainID)
-	if err != nil {
+	if err != nil && !common.IsEntityNotExistsError(err) {
 		return CheckResult{
 			CheckResultType: CheckResultTypeFailed,
 			InvariantName:   h.Name(),
