@@ -421,7 +421,7 @@ CREATE TABLE executions (
   checksum                       frozen<checksum>,
   created_time                   timestamp,
   last_updated_time              timestamp,
-  reapplied_signal_ids            frozen<list<text>>,
+  applied_signals_origins         set<text>,
   PRIMARY KEY  (shard_id, type, domain_id, workflow_id, run_id, visibility_ts, task_id)
 ) WITH COMPACTION = {
     'class': 'org.apache.cassandra.db.compaction.LeveledCompactionStrategy'

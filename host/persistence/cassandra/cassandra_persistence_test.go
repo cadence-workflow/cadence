@@ -21,6 +21,7 @@
 package cassandra
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -29,7 +30,6 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/uber/cadence/common"
-	"github.com/uber/cadence/common/definition"
 	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/persistence/nosql/nosqlplugin/cassandra/gocql"
@@ -37,10 +37,6 @@ import (
 	pt "github.com/uber/cadence/common/persistence/persistence-tests"
 	"github.com/uber/cadence/common/types"
 	"github.com/uber/cadence/environment"
-	"github.com/uber/cadence/service/history/config"
-	"github.com/uber/cadence/service/history/constants"
-	"github.com/uber/cadence/service/history/execution"
-	"github.com/uber/cadence/service/history/shard"
 	"github.com/uber/cadence/testflags"
 
 	_ "github.com/uber/cadence/common/persistence/nosql/nosqlplugin/cassandra" // register cassandra plugin
@@ -102,7 +98,7 @@ func TestCassandraExecutionManagerWithEventsV2(t *testing.T) {
 	suite.Run(t, s)
 }
 
-func TestCassandraReappliedSignalIDsSurviveLegacyWrite(t *testing.T) {
+func TestCassandraAppliedSignalOriginsSurviveLegacyWrite(t *testing.T) {
 	base := CassandraTestBase(t)
 	defer base.TearDownWorkflowStore()
 
@@ -110,9 +106,10 @@ func TestCassandraReappliedSignalIDsSurviveLegacyWrite(t *testing.T) {
 	domainID := uuid.New()
 	workflow := types.WorkflowExecution{WorkflowID: "legacy-writer", RunID: uuid.New()}
 	sourceRunID := uuid.New()
-	createdKey := definition.NewEventReappliedID(sourceRunID, 9, 2)
-	updatedKey := definition.NewEventReappliedID(sourceRunID, 10, 2)
-	ids := []string{definition.GenerateDeduplicationKey(createdKey), definition.GenerateDeduplicationKey(updatedKey)}
+	origins := []types.HistoryEventReference{
+		{RunID: sourceRunID, EventID: 9, Version: 2},
+		{RunID: sourceRunID, EventID: 10, Version: 2},
+	}
 	versionHistories := persistence.NewVersionHistories(persistence.NewVersionHistory(
 		[]byte("branch"), []*persistence.VersionHistoryItem{persistence.NewVersionHistoryItem(2, 2)},
 	))
@@ -122,16 +119,16 @@ func TestCassandraReappliedSignalIDsSurviveLegacyWrite(t *testing.T) {
 		Mode:    persistence.CreateWorkflowModeBrandNew,
 		NewWorkflowSnapshot: persistence.WorkflowSnapshot{
 			ExecutionInfo: &persistence.WorkflowExecutionInfo{
-				DomainID:            domainID,
-				WorkflowID:          workflow.WorkflowID,
-				RunID:               workflow.RunID,
-				FirstExecutionRunID: workflow.RunID,
-				CreateRequestID:     uuid.New(),
-				TaskList:            "initial",
-				State:               persistence.WorkflowStateRunning,
-				StartTimestamp:      time.Now().UTC(),
-				NextEventID:         3,
-				ReappliedSignalIDs:  ids[:1],
+				DomainID:             domainID,
+				WorkflowID:           workflow.WorkflowID,
+				RunID:                workflow.RunID,
+				FirstExecutionRunID:  workflow.RunID,
+				CreateRequestID:      uuid.New(),
+				TaskList:             "initial",
+				State:                persistence.WorkflowStateRunning,
+				StartTimestamp:       time.Now().UTC(),
+				NextEventID:          3,
+				AppliedSignalOrigins: origins[:1],
 			},
 			ExecutionStats:   &persistence.ExecutionStats{},
 			VersionHistories: versionHistories,
@@ -141,17 +138,22 @@ func TestCassandraReappliedSignalIDsSurviveLegacyWrite(t *testing.T) {
 
 	state, err := base.GetWorkflowExecutionInfo(ctx, domainID, workflow)
 	require.NoError(t, err)
-	require.Equal(t, ids[:1], state.ExecutionInfo.ReappliedSignalIDs)
-	state.ExecutionInfo.ReappliedSignalIDs = ids
-	_, err = base.ExecutionManager.UpdateWorkflowExecution(ctx, &persistence.UpdateWorkflowExecutionRequest{
+	require.Equal(t, origins[:1], state.ExecutionInfo.AppliedSignalOrigins)
+	state.ExecutionInfo.AppliedSignalOrigins = origins
+	update := &persistence.UpdateWorkflowExecutionRequest{
 		ShardID: common.Ptr(base.ShardInfo.ShardID),
 		RangeID: base.ShardInfo.RangeID,
 		Mode:    persistence.UpdateWorkflowModeUpdateCurrent,
 		UpdateWorkflowMutation: persistence.WorkflowMutation{
-			ExecutionInfo: state.ExecutionInfo, ExecutionStats: state.ExecutionStats,
+			AppliedSignalOriginsAdded: common.Ptr(1),
+			ExecutionInfo:             state.ExecutionInfo, ExecutionStats: state.ExecutionStats,
 			VersionHistories: versionHistories, Condition: 3,
 		},
-	})
+	}
+	_, err = base.ExecutionManager.UpdateWorkflowExecution(ctx, update)
+	require.NoError(t, err)
+	// Repeating the same conditional update does not add a second copy.
+	_, err = base.ExecutionManager.UpdateWorkflowExecution(ctx, update)
 	require.NoError(t, err)
 
 	port, err := environment.GetCassandraPort()
@@ -170,7 +172,7 @@ func TestCassandraReappliedSignalIDsSurviveLegacyWrite(t *testing.T) {
 	require.NoError(t, err)
 	defer session.Close()
 
-	// A pre-upgrade writer replaces the frozen execution UDT and never writes the separate IDs column.
+	// A pre-upgrade writer replaces the frozen execution UDT and never writes the separate origins column.
 	// These clustering values select the concrete workflow execution row.
 	const legacyUpdate = `UPDATE executions
 		SET execution = {domain_id: ?, workflow_id: ?, run_id: ?, task_list: ?, state: ?},
@@ -186,17 +188,47 @@ func TestCassandraReappliedSignalIDsSurviveLegacyWrite(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, applied)
 
-	reloaded, err := base.GetWorkflowExecutionInfo(ctx, domainID, workflow)
-	require.NoError(t, err)
-	require.Equal(t, "legacy", reloaded.ExecutionInfo.TaskList)
-	require.EqualValues(t, 4, reloaded.ExecutionInfo.NextEventID)
+	readOrigins := func() ([]string, int64) {
+		t.Helper()
+		var saved []string
+		var nextEventID int64
+		err := session.Query(`SELECT applied_signals_origins, next_event_id FROM executions
+			WHERE shard_id = ? AND type = 1 AND domain_id = ? AND workflow_id = ?
+			    AND run_id = ? AND visibility_ts = ? AND task_id = -10`,
+			base.ShardInfo.ShardID, domainID, workflow.WorkflowID, workflow.RunID,
+			time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC),
+		).WithContext(ctx).Scan(&saved, &nextEventID)
+		require.NoError(t, err)
+		return saved, nextEventID
+	}
+	saved, nextEventID := readOrigins()
+	require.EqualValues(t, 4, nextEventID)
+	var actual []types.HistoryEventReference
+	for _, value := range saved {
+		var origin types.HistoryEventReference
+		require.NoError(t, json.Unmarshal([]byte(value), &origin))
+		actual = append(actual, origin)
+	}
+	require.ElementsMatch(t, origins, actual)
 
-	testShard := shard.NewTestContext(t, base.Controller, base.ShardInfo, config.NewForTest())
-	defer testShard.Finish(t)
-	mutableState := execution.NewMutableStateBuilderWithEventV2(testShard, base.Logger, workflow.RunID, constants.TestLocalDomainEntry)
-	mutableState.Load(ctx, reloaded)
-	require.True(t, mutableState.IsResourceDuplicated(createdKey))
-	require.True(t, mutableState.IsResourceDuplicated(updatedKey))
+	// If conflict resolution replaces this run's branch, origins from the
+	// discarded branch no longer count as applied on the winning branch.
+	state.ExecutionInfo.NextEventID = 4
+	state.ExecutionInfo.AppliedSignalOrigins = nil
+	_, err = base.ExecutionManager.ConflictResolveWorkflowExecution(ctx, &persistence.ConflictResolveWorkflowExecutionRequest{
+		ShardID: common.Ptr(base.ShardInfo.ShardID),
+		RangeID: base.ShardInfo.RangeID,
+		Mode:    persistence.ConflictResolveWorkflowModeUpdateCurrent,
+		ResetWorkflowSnapshot: persistence.WorkflowSnapshot{
+			ExecutionInfo:    state.ExecutionInfo,
+			ExecutionStats:   state.ExecutionStats,
+			VersionHistories: versionHistories,
+			Condition:        4,
+		},
+	})
+	require.NoError(t, err)
+	saved, _ = readOrigins()
+	require.Empty(t, saved)
 }
 
 func TestCassandraQueuePersistence(t *testing.T) {

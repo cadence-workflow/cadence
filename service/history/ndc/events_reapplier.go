@@ -75,6 +75,7 @@ func (r *eventsReapplierImpl) ReapplyEvents(
 			continue
 		}
 		if msBuilder.IsResourceDuplicated(execution.SignalReapplyDedupID(event, runID)) {
+			r.metricsClient.IncCounter(metrics.HistoryReapplyEventsScope, metrics.SignalReapplyDuplicateSkippedCount)
 			continue
 		}
 		if len(reappliedEvents) == 0 && !msBuilder.IsWorkflowExecutionRunning() {

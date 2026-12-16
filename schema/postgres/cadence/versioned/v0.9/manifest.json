@@ -3,6 +3,6 @@
   "MinCompatibleVersion": "0.8",
   "Description": "Persist the deduplication keys for reapplied signals",
   "SchemaUpdateCqlFiles": [
-    "reapplied_signal_ids.sql"
+    "applied_signals_origins.sql"
   ]
 }

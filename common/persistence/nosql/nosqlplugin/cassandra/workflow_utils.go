@@ -23,6 +23,7 @@ package cassandra
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -1678,7 +1679,6 @@ func updateWorkflowExecution(
 		execution.LastWriteVersion,
 		execution.State,
 		timeStamp,
-		execution.ReappliedSignalIDs,
 		shardID,
 		rowTypeExecution,
 		domainID,
@@ -1688,7 +1688,16 @@ func updateWorkflowExecution(
 		rowTypeExecutionTaskID,
 		execution.PreviousNextEventIDCondition)
 
-	return nil
+	origins := execution.AppliedSignalOrigins
+	if execution.AppliedSignalOriginsAdded != nil {
+		origins = origins[len(origins)-*execution.AppliedSignalOriginsAdded:]
+	}
+	if execution.MapsWriteMode == nosqlplugin.WorkflowExecutionMapsWriteModeReset {
+		// A conflict can replace the history of the same run. Drop origins
+		// from the discarded branch along with the rest of its mutable state.
+		return writeAppliedSignalOrigins(batch, shardID, domainID, workflowID, execution.RunID, origins, true)
+	}
+	return writeAppliedSignalOrigins(batch, shardID, domainID, workflowID, execution.RunID, origins, false)
 }
 
 func createWorkflowExecution(
@@ -1788,8 +1797,35 @@ func createWorkflowExecution(
 		execution.LastWriteVersion,
 		execution.State,
 		timeStamp,
-		execution.ReappliedSignalIDs,
 	)
+	return writeAppliedSignalOrigins(batch, shardID, domainID, workflowID, execution.RunID, execution.AppliedSignalOrigins, false)
+}
+
+// The append shares the conditional execution batch. Omitting it for an empty
+// set avoids tombstones, and retrying a set union cannot duplicate an origin.
+func writeAppliedSignalOrigins(batch gocql.Batch, shardID int, domainID, workflowID, runID string, origins []types.HistoryEventReference, replace bool) error {
+	if len(origins) == 0 && !replace {
+		return nil
+	}
+	var values []string
+	if len(origins) > 0 {
+		values = make([]string, 0, len(origins))
+	}
+	for _, origin := range origins {
+		value, err := json.Marshal(origin)
+		if err != nil {
+			return err
+		}
+		values = append(values, string(value))
+	}
+	assignment := "applied_signals_origins + ?"
+	if replace {
+		assignment = "?"
+	}
+	batch.Query(`UPDATE executions SET applied_signals_origins = `+assignment+`
+		WHERE shard_id = ? AND type = ? AND domain_id = ? AND workflow_id = ? AND run_id = ?
+		AND visibility_ts = ? AND task_id = ?`, values, shardID, rowTypeExecution, domainID,
+		workflowID, runID, defaultVisibilityTimestamp, rowTypeExecutionTaskID)
 	return nil
 }
 

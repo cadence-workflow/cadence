@@ -61,7 +61,8 @@ CREATE TABLE executions
     last_write_version BIGINT       NOT NULL,
     data               MEDIUMBLOB   NOT NULL,
     data_encoding      VARCHAR(16)  NOT NULL,
-    reapplied_signal_ids BLOB,
+    applied_signals_origins BLOB,
+  applied_signals_origins_encoding TEXT,
     PRIMARY KEY (shard_id, domain_id, workflow_id, run_id)
 );
 

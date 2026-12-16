@@ -642,7 +642,7 @@ func TestReappliedSignalOriginRollout(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, decoded[0].GetWorkflowExecutionSignaledEventAttributes().GetOrigin())
 	require.True(t, state.IsResourceDuplicated(key))
-	require.Empty(t, state.GetExecutionInfo().ReappliedSignalIDs)
+	require.Empty(t, state.GetExecutionInfo().AppliedSignalOrigins)
 
 	reloaded := newMutableStateBuilder(testShard, log.NewNoop(), domain, domain.GetFailoverVersion())
 	reloaded.Load(t.Context(), state.CopyToPersistence())
@@ -665,7 +665,7 @@ func TestReappliedSignalOriginRollout(t *testing.T) {
 	standby := newMutableStateBuilder(testShard, log.NewNoop(), domain, domain.GetFailoverVersion())
 	require.NoError(t, standby.ReplicateWorkflowExecutionSignaled(decoded[0]))
 	require.True(t, standby.IsResourceDuplicated(key))
-	require.Equal(t, []string{definition.GenerateDeduplicationKey(key)}, standby.GetExecutionInfo().ReappliedSignalIDs)
+	require.Equal(t, []types.HistoryEventReference{*reapplied.GetWorkflowExecutionSignaledEventAttributes().GetOrigin()}, standby.GetExecutionInfo().AppliedSignalOrigins)
 }
 
 func TestBufferedReappliedSignalDeduplication(t *testing.T) {
@@ -707,7 +707,7 @@ func TestBufferedReappliedSignalDeduplication(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, commonconstants.BufferedEventID, buffered.ID)
 			require.True(t, state.IsResourceDuplicated(key))
-			require.Empty(t, state.GetExecutionInfo().ReappliedSignalIDs)
+			require.Empty(t, state.GetExecutionInfo().AppliedSignalOrigins)
 
 			// Close the first transaction while the decision is still running, then reload its buffer.
 			require.NoError(t, state.FlushBufferedEvents())

@@ -473,7 +473,7 @@ type (
 		LastUpdatedTimestamp               time.Time
 		CreateRequestID                    string
 		SignalCount                        int32
-		ReappliedSignalIDs                 []string
+		AppliedSignalOrigins               []types.HistoryEventReference
 		DecisionVersion                    int64
 		DecisionScheduleID                 int64
 		DecisionStartedID                  int64
@@ -983,6 +983,10 @@ type (
 
 	// WorkflowMutation is used as generic workflow execution state mutation
 	WorkflowMutation struct {
+		// AppliedSignalOriginsAdded is the number appended in this mutation. A nil
+		// count means the caller supplied a complete set without change tracking.
+		AppliedSignalOriginsAdded *int
+
 		ExecutionInfo    *WorkflowExecutionInfo
 		ExecutionStats   *ExecutionStats
 		VersionHistories *VersionHistories

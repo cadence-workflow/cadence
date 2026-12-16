@@ -129,17 +129,19 @@ type (
 
 	// ExecutionsRow represents a row in executions table
 	ExecutionsRow struct {
-		ShardID                  int
-		DomainID                 serialization.UUID
-		WorkflowID               string
-		RunID                    serialization.UUID
-		NextEventID              int64
-		LastWriteVersion         int64
-		Data                     []byte
-		DataEncoding             string
-		ReappliedSignalIDs       []byte `db:"reapplied_signal_ids"`
-		VersionHistories         []byte
-		VersionHistoriesEncoding string
+		ShardID                      int
+		DomainID                     serialization.UUID
+		WorkflowID                   string
+		RunID                        serialization.UUID
+		NextEventID                  int64
+		LastWriteVersion             int64
+		Data                         []byte
+		DataEncoding                 string
+		AppliedSignalOrigins         []byte  `db:"applied_signals_origins"`
+		AppliedSignalOriginsEncoding *string `db:"applied_signals_origins_encoding"`
+		ReplaceAppliedSignalOrigins  bool    `db:"-"`
+		VersionHistories             []byte
+		VersionHistoriesEncoding     string
 	}
 
 	// ExecutionsFilter contains the column names within executions table that

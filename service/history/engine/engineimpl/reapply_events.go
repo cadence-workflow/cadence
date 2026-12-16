@@ -92,7 +92,7 @@ func (e *historyEngineImpl) ReapplyEvents(
 				}
 				dedupResource := execution.SignalReapplyDedupID(event, runID)
 				if mutableState.IsResourceDuplicated(dedupResource) {
-					// already apply the signal
+					e.metricsClient.IncCounter(metrics.HistoryReapplyEventsScope, metrics.SignalReapplyDuplicateSkippedCount)
 					continue
 				}
 				toReapplyEvents = append(toReapplyEvents, event)

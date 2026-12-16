@@ -150,8 +150,9 @@ type (
 		// NOTE: do not use the failover version inside, use currentVersion above
 		domainEntry *cache.DomainCacheEntry
 		// Keys are true once persisted in execution info. Legacy keys live in memory only.
-		appliedEvents           map[string]bool
-		bufferedReappliedEvents map[string]struct{}
+		appliedEvents             map[string]bool
+		appliedSignalOriginsAdded int
+		bufferedReappliedEvents   map[string]struct{}
 
 		insertTransferTasks    []persistence.Task
 		insertReplicationTasks []persistence.Task
@@ -360,10 +361,12 @@ func (e *mutableStateBuilder) Load(
 	e.pendingSemaphoreInfoIDs = state.SemaphoreInfos
 	e.pendingSignalRequestedIDs = state.SignalRequestedIDs
 	e.executionInfo = state.ExecutionInfo
-	e.appliedEvents = make(map[string]bool, len(e.executionInfo.ReappliedSignalIDs))
-	for _, id := range e.executionInfo.ReappliedSignalIDs {
-		e.appliedEvents[id] = true
+	e.appliedEvents = make(map[string]bool, len(e.executionInfo.AppliedSignalOrigins))
+	for _, origin := range e.executionInfo.AppliedSignalOrigins {
+		key := definition.NewEventReappliedID(origin.RunID, origin.EventID, origin.Version)
+		e.appliedEvents[definition.GenerateDeduplicationKey(key)] = true
 	}
+	e.appliedSignalOriginsAdded = 0
 	e.bufferedReappliedEvents = nil
 	e.bufferedEvents = e.reorderAndFilterDuplicateEvents(state.BufferedEvents, "load")
 	for _, event := range e.bufferedEvents {
@@ -1568,6 +1571,10 @@ func (e *mutableStateBuilder) CloseTransactionAsMutation(
 		workflowMutation.RewriteTimerInfos = slices.Collect(maps.Values(e.pendingTimerInfoIDs))
 	}
 
+	if len(e.executionInfo.AppliedSignalOrigins) != 0 {
+		workflowMutation.AppliedSignalOriginsAdded = common.Ptr(e.appliedSignalOriginsAdded)
+	}
+
 	e.checksum = checksum
 	if err := e.cleanupTransaction(); err != nil {
 		return nil, nil, err
@@ -1677,7 +1684,6 @@ func (e *mutableStateBuilder) UpdateDuplicatedResource(
 		return
 	}
 	e.appliedEvents[id] = true
-	e.executionInfo.ReappliedSignalIDs = append(e.executionInfo.ReappliedSignalIDs, id)
 }
 
 func (e *mutableStateBuilder) GetHistorySize() int64 {
@@ -1770,6 +1776,7 @@ func filterImportVisibilityTasks(tasks []persistence.Task) []persistence.Task {
 func (e *mutableStateBuilder) cleanupTransaction() error {
 
 	// Clear all updates to prepare for the next session
+	e.appliedSignalOriginsAdded = 0
 	e.hBuilder = NewHistoryBuilder(e)
 
 	e.updateActivityInfos = make(map[int64]*persistence.ActivityInfo)

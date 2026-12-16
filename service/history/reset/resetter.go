@@ -34,6 +34,7 @@ import (
 	"github.com/uber/cadence/common/constants"
 	"github.com/uber/cadence/common/definition"
 	"github.com/uber/cadence/common/log"
+	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/persistence"
 	persistenceutils "github.com/uber/cadence/common/persistence/persistence-utils"
 	"github.com/uber/cadence/common/types"
@@ -127,7 +128,8 @@ func (r *workflowResetterImpl) ResetWorkflow(
 	// adds events that haven't been persisted yet). These pre-mutation values are needed
 	// to read already-persisted history for signal reapplication without re-acquiring
 	// the execution context lock (which the caller already holds).
-	currentRunID := currentMutableState.GetExecutionInfo().RunID
+	currentInfo := currentMutableState.GetExecutionInfo()
+	currentRunID := currentInfo.RunID
 	currentNextEventID := currentMutableState.GetNextEventID()
 	currentBranchToken, err := currentMutableState.GetCurrentBranchToken()
 	if err != nil {
@@ -164,6 +166,7 @@ func (r *workflowResetterImpl) ResetWorkflow(
 		currentRunID,
 		currentNextEventID,
 		currentBranchToken,
+		resetSignalSource{info: currentInfo, terminated: currentWorkflowTerminated},
 	)
 	if err != nil {
 		return err
@@ -196,6 +199,7 @@ func (r *workflowResetterImpl) prepareResetWorkflow(
 	currentRunID string,
 	currentNextEventID int64,
 	currentBranchToken []byte,
+	currentSource resetSignalSource,
 ) (execution.Workflow, error) {
 
 	resetWorkflow, err := r.replayResetWorkflow(
@@ -264,6 +268,7 @@ func (r *workflowResetterImpl) prepareResetWorkflow(
 			currentRunID,
 			currentNextEventID,
 			currentBranchToken,
+			currentSource,
 		); err != nil {
 			return nil, err
 		}
@@ -272,7 +277,7 @@ func (r *workflowResetterImpl) prepareResetWorkflow(
 
 	// Events supplied to the API are eligible even when copying the base history was skipped.
 	if additionalReapplyEvents != nil {
-		if err := r.reapplyEvents(resetMutableState, additionalReapplyEvents.Events, additionalReapplyEvents.RunID); err != nil {
+		if err := r.reapplyEvents(resetMutableState, additionalReapplyEvents.Events, additionalReapplyEvents.RunID, true); err != nil {
 			return nil, err
 		}
 	}
@@ -301,7 +306,8 @@ func (r *workflowResetterImpl) persistToDB(
 	}
 
 	currentMutableState := currentWorkflow.GetMutableState()
-	currentRunID := currentMutableState.GetExecutionInfo().RunID
+	currentInfo := currentMutableState.GetExecutionInfo()
+	currentRunID := currentInfo.RunID
 	currentLastWriteVersion, err := currentMutableState.GetLastWriteVersion()
 	if err != nil {
 		return err
@@ -522,6 +528,7 @@ func (r *workflowResetterImpl) reapplyResetAndContinueAsNewWorkflowEvents(
 	currentRunID string,
 	currentNextEventID int64,
 	currentBranchToken []byte,
+	currentSource resetSignalSource,
 ) error {
 
 	// TODO change this logic to fetching all workflow [baseWorkflow, currentWorkflow]
@@ -530,6 +537,10 @@ func (r *workflowResetterImpl) reapplyResetAndContinueAsNewWorkflowEvents(
 	var nextRunID string
 	var err error
 
+	baseSource := resetSignalSource{info: resetMutableState.GetExecutionInfo()}
+	if baseRunID == currentRunID {
+		baseSource = currentSource
+	}
 	// first special handling the remaining events for base workflow
 	if nextRunID, err = r.reapplyWorkflowEvents(
 		ctx,
@@ -538,17 +549,18 @@ func (r *workflowResetterImpl) reapplyResetAndContinueAsNewWorkflowEvents(
 		baseRebuildNextEventID,
 		baseNextEventID,
 		baseBranchToken,
+		baseSource,
 	); err != nil {
 		return err
 	}
 
-	getNextEventIDBranchToken := func(runID string) (nextEventID int64, branchToken []byte, retError error) {
+	getSource := func(runID string) (nextEventID int64, branchToken []byte, source resetSignalSource, retError error) {
 		// The caller (processResetWorkflow) already holds the execution context lock for
 		// currentRunID. Attempting to acquire it again via the cache would deadlock
 		// (Go mutexes are not reentrant) and time out after resetWorkflowTimeout.
 		// Use the pre-mutation values captured before any in-memory termination.
 		if runID == currentRunID {
-			return currentNextEventID, currentBranchToken, nil
+			return currentNextEventID, currentBranchToken, currentSource, nil
 		}
 
 		context, release, err := r.executionCache.GetOrCreateWorkflowExecution(
@@ -560,27 +572,27 @@ func (r *workflowResetterImpl) reapplyResetAndContinueAsNewWorkflowEvents(
 			},
 		)
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, resetSignalSource{}, err
 		}
 		defer func() { release(retError) }()
 
 		mutableState, err := context.LoadWorkflowExecution(ctx)
 		if err != nil {
 			// no matter what error happen, we need to retry
-			return 0, nil, err
+			return 0, nil, resetSignalSource{}, err
 		}
 
 		nextEventID = mutableState.GetNextEventID()
 		branchToken, err = mutableState.GetCurrentBranchToken()
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, resetSignalSource{}, err
 		}
-		return nextEventID, branchToken, nil
+		return nextEventID, branchToken, resetSignalSource{info: mutableState.GetExecutionInfo()}, nil
 	}
 
 	// second for remaining continue as new workflow, reapply eligible events
 	for len(nextRunID) != 0 {
-		nextWorkflowNextEventID, nextWorkflowBranchToken, err := getNextEventIDBranchToken(nextRunID)
+		nextWorkflowNextEventID, nextWorkflowBranchToken, source, err := getSource(nextRunID)
 		if err != nil {
 			return err
 		}
@@ -592,6 +604,7 @@ func (r *workflowResetterImpl) reapplyResetAndContinueAsNewWorkflowEvents(
 			constants.FirstEventID,
 			nextWorkflowNextEventID,
 			nextWorkflowBranchToken,
+			source,
 		); err != nil {
 			return err
 		}
@@ -606,6 +619,7 @@ func (r *workflowResetterImpl) reapplyWorkflowEvents(
 	firstEventID int64,
 	nextEventID int64,
 	branchToken []byte,
+	source resetSignalSource,
 ) (string, error) {
 
 	// TODO change this logic to fetching all workflow [baseWorkflow, currentWorkflow]
@@ -627,38 +641,82 @@ func (r *workflowResetterImpl) reapplyWorkflowEvents(
 	))
 
 	var nextRunID string
-	var lastEvents []*types.HistoryEvent
+	var lastEvent *types.HistoryEvent
+	var signals []*types.HistoryEvent
 
 	for iter.HasNext() {
 		batch, err := iter.Next()
 		if err != nil {
 			return "", err
 		}
-		lastEvents = batch.(*types.History).Events
-		if err := r.reapplyEvents(mutableState, lastEvents, sourceRunID); err != nil {
-			return "", err
+		for _, event := range batch.(*types.History).Events {
+			lastEvent = event
+			if event.GetEventType() == types.EventTypeWorkflowExecutionSignaled {
+				signals = append(signals, event)
+			}
 		}
 	}
 
-	if len(lastEvents) > 0 {
-		lastEvent := lastEvents[len(lastEvents)-1]
-		if lastEvent.GetEventType() == types.EventTypeWorkflowExecutionContinuedAsNew {
-			nextRunID = lastEvent.GetWorkflowExecutionContinuedAsNewEventAttributes().GetNewExecutionRunID()
+	if lastEvent.GetEventType() == types.EventTypeWorkflowExecutionContinuedAsNew {
+		nextRunID = lastEvent.GetWorkflowExecutionContinuedAsNewEventAttributes().GetNewExecutionRunID()
+	}
+	if len(signals) != 0 {
+		resetInfo := mutableState.GetExecutionInfo()
+		global := mutableState.GetDomainEntry().IsGlobalDomain()
+		recordOrigin := resetCopyNeedsOrigin(global, source.terminated, execution.WorkflowVectorClock{
+			RunID:                        sourceRunID,
+			LastWriteVersion:             lastEvent.Version,
+			ActiveClusterSelectionPolicy: source.info.ActiveClusterSelectionPolicy,
+			StartTimestamp:               source.info.StartTimestamp,
+		}, execution.WorkflowVectorClock{
+			RunID:                        resetInfo.RunID,
+			LastWriteVersion:             mutableState.GetCurrentVersion(),
+			ActiveClusterSelectionPolicy: resetInfo.ActiveClusterSelectionPolicy,
+			StartTimestamp:               resetInfo.StartTimestamp,
+		})
+		if err := r.reapplyEvents(mutableState, signals, sourceRunID, recordOrigin); err != nil {
+			return "", err
 		}
 	}
 	return nextRunID, nil
+}
+
+type resetSignalSource struct {
+	info       *persistence.WorkflowExecutionInfo
+	terminated bool
+}
+
+func resetCopyNeedsOrigin(global, terminated bool, source, reset execution.WorkflowVectorClock) bool {
+	if !global || terminated {
+		return false
+	}
+	if !source.ActiveClusterSelectionPolicy.Equals(reset.ActiveClusterSelectionPolicy) {
+		// NDC orders runs on different active-active policies by start time,
+		// then run ID. Their failover versions are not comparable.
+		return reset.HappensAfter(source)
+	}
+	return source.LastWriteVersion < reset.LastWriteVersion
 }
 
 func (r *workflowResetterImpl) reapplyEvents(
 	mutableState execution.MutableState,
 	events []*types.HistoryEvent,
 	sourceRunID string,
+	recordOrigin bool,
 ) error {
 	for _, event := range events {
 		if event.GetEventType() != types.EventTypeWorkflowExecutionSignaled {
 			continue
 		}
+		signal := event.GetWorkflowExecutionSignaledEventAttributes()
+		if !recordOrigin && signal.GetOrigin() == nil {
+			if _, err := mutableState.AddWorkflowExecutionSignaled(signal.GetSignalName(), signal.GetInput(), signal.GetIdentity(), ""); err != nil {
+				return err
+			}
+			continue
+		}
 		if mutableState.IsResourceDuplicated(execution.SignalReapplyDedupID(event, sourceRunID)) {
+			r.shard.GetMetricsClient().IncCounter(metrics.HistoryReapplyEventsScope, metrics.SignalReapplyDuplicateSkippedCount)
 			continue
 		}
 		if _, err := mutableState.AddReappliedWorkflowExecutionSignaled(event, sourceRunID); err != nil {

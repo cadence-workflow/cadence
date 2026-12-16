@@ -25,7 +25,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -75,7 +74,7 @@ func applyWorkflowMutationTx(
 		startVersion,
 		lastWriteVersion,
 		shardID,
-		parser); err != nil {
+		parser, false); err != nil {
 		return err
 	}
 
@@ -235,7 +234,7 @@ func applyWorkflowSnapshotTxAsReset(
 		startVersion,
 		lastWriteVersion,
 		shardID,
-		parser); err != nil {
+		parser, true); err != nil {
 		return err
 	}
 
@@ -1026,24 +1025,29 @@ func buildExecutionRow(
 		return nil, err
 	}
 
-	var reappliedSignalIDs []byte
-	if len(executionInfo.ReappliedSignalIDs) != 0 {
-		reappliedSignalIDs, err = json.Marshal(executionInfo.ReappliedSignalIDs)
+	var origins []byte
+	var originsEncoding *string
+	if len(executionInfo.AppliedSignalOrigins) != 0 &&
+		(executionInfo.AppliedSignalOriginsAdded == nil || *executionInfo.AppliedSignalOriginsAdded > 0) {
+		origins, err = encodeAppliedSignalOrigins(executionInfo.AppliedSignalOrigins)
 		if err != nil {
 			return nil, err
 		}
+		encoding := appliedSignalOriginsEncoding
+		originsEncoding = &encoding
 	}
 
 	return &sqlplugin.ExecutionsRow{
-		ReappliedSignalIDs: reappliedSignalIDs,
-		ShardID:            shardID,
-		DomainID:           serialization.MustParseUUID(executionInfo.DomainID),
-		WorkflowID:         executionInfo.WorkflowID,
-		RunID:              serialization.MustParseUUID(executionInfo.RunID),
-		NextEventID:        int64(executionInfo.NextEventID),
-		LastWriteVersion:   lastWriteVersion,
-		Data:               blob.Data,
-		DataEncoding:       string(blob.Encoding),
+		AppliedSignalOrigins:         origins,
+		AppliedSignalOriginsEncoding: originsEncoding,
+		ShardID:                      shardID,
+		DomainID:                     serialization.MustParseUUID(executionInfo.DomainID),
+		WorkflowID:                   executionInfo.WorkflowID,
+		RunID:                        serialization.MustParseUUID(executionInfo.RunID),
+		NextEventID:                  int64(executionInfo.NextEventID),
+		LastWriteVersion:             lastWriteVersion,
+		Data:                         blob.Data,
+		DataEncoding:                 string(blob.Encoding),
 	}, nil
 }
 
@@ -1123,6 +1127,7 @@ func updateExecution(
 	lastWriteVersion int64,
 	shardID int,
 	parser serialization.Parser,
+	replaceAppliedSignalOrigins bool,
 ) error {
 
 	// validate workflow state & close status
@@ -1145,6 +1150,7 @@ func updateExecution(
 	if err != nil {
 		return err
 	}
+	row.ReplaceAppliedSignalOrigins = replaceAppliedSignalOrigins
 	result, err := tx.UpdateExecutions(ctx, row)
 	if err != nil {
 		return convertCommonErrors(tx, "updateExecution", "", err)

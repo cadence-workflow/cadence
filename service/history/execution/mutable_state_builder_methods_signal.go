@@ -28,6 +28,7 @@ import (
 	"github.com/uber/cadence/common/constants"
 	"github.com/uber/cadence/common/definition"
 	"github.com/uber/cadence/common/log/tag"
+	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/types"
 )
@@ -137,7 +138,13 @@ func (e *mutableStateBuilder) recordReappliedSignal(origin *types.HistoryEventRe
 		e.bufferedReappliedEvents[definition.GenerateDeduplicationKey(key)] = struct{}{}
 		return
 	}
+	if e.appliedEvents[definition.GenerateDeduplicationKey(key)] {
+		return
+	}
 	e.UpdateDuplicatedResource(key)
+	e.executionInfo.AppliedSignalOrigins = append(e.executionInfo.AppliedSignalOrigins, *origin)
+	e.appliedSignalOriginsAdded++
+	e.metricsClient.IncCounter(metrics.HistoryReapplyEventsScope, metrics.AppliedSignalOriginRecordedCount)
 }
 
 // SignalReapplyDedupID identifies the original signal even after a reset copies it.

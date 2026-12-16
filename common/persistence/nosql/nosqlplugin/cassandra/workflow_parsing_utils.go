@@ -22,6 +22,7 @@
 package cassandra
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -214,8 +215,13 @@ func parseWorkflowExecutionInfo(result map[string]interface{}) (*persistence.Int
 	info.AutoResetPoints = persistence.NewDataBlob(autoResetPoints, autoResetPointsEncoding)
 	info.ActiveClusterSelectionPolicy = persistence.NewDataBlob(activeClusterSelectionPolicy, activeClusterSelectionPolicyEncoding)
 
-	if ids, _ := result["reapplied_signal_ids"].([]string); len(ids) > 0 {
-		info.ReappliedSignalIDs = ids
+	if encoded, _ := result["applied_signals_origins"].([]string); len(encoded) > 0 {
+		info.AppliedSignalOrigins = make([]types.HistoryEventReference, len(encoded))
+		for i, value := range encoded {
+			if err := json.Unmarshal([]byte(value), &info.AppliedSignalOrigins[i]); err != nil {
+				return nil, fmt.Errorf("decode applied signal origin: %w", err)
+			}
+		}
 	}
 	if nextEventID, ok := result["next_event_id"].(int64); ok {
 		info.NextEventID = nextEventID

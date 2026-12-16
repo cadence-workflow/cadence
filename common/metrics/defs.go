@@ -3117,6 +3117,8 @@ const (
 	GetDLQReplicationMessagesLatency
 	GetDLQReplicationMessagesLatencyHistogram
 	EventReapplySkippedCount
+	SignalReapplyDuplicateSkippedCount
+	AppliedSignalOriginRecordedCount
 	DirectQueryDispatchLatency
 	DirectQueryDispatchLatencyHistogram
 	DirectQueryDispatchStickyLatency
@@ -4169,6 +4171,8 @@ var MetricDefs = map[ServiceIdx]map[MetricIdx]metricDefinition{
 		GetReplicationMessagesForShardLatencyHistogram:                {metricName: "get_replication_messages_for_shard_ns", metricType: Histogram, exponentialBuckets: Low1ms100s},
 		GetDLQReplicationMessagesLatency:                              {metricName: "get_dlq_replication_messages", metricType: Timer},
 		GetDLQReplicationMessagesLatencyHistogram:                     {metricName: "get_dlq_replication_messages_ns", metricType: Histogram, exponentialBuckets: Low1ms100s},
+		SignalReapplyDuplicateSkippedCount:                            {metricName: "signal_reapply_duplicate_skipped_count", metricType: Counter},
+		AppliedSignalOriginRecordedCount:                              {metricName: "applied_signal_origin_recorded_count", metricType: Counter},
 		EventReapplySkippedCount:                                      {metricName: "event_reapply_skipped_count", metricType: Counter},
 		DirectQueryDispatchLatency:                                    {metricName: "direct_query_dispatch_latency", metricType: Timer},
 		DirectQueryDispatchLatencyHistogram:                           {metricName: "direct_query_dispatch_latency_ns", metricType: Histogram, exponentialBuckets: Low1ms100s},

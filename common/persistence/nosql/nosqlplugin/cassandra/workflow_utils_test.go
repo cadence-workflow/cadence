@@ -2713,8 +2713,9 @@ func TestResetWorkflowExecutionAndMapsAndEventBuffer(t *testing.T) {
 				VersionHistories: &persistence.DataBlob{},
 				Checksums:        &checksum.Checksum{},
 			},
-			// expecting 9 queries:
+			// expecting 10 queries:
 			// - 1 for execution record
+			// - 1 to replace signal origins with the winning branch snapshot
 			// - 1 for deletion of buffered events
 			// - 1 for activity info map reset
 			// - 1 for timer info map reset
@@ -2723,7 +2724,7 @@ func TestResetWorkflowExecutionAndMapsAndEventBuffer(t *testing.T) {
 			// - 1 for signal info map reset
 			// - 1 for semaphore info map reset
 			// - 1 for signal requested IDs reset
-			wantQueries: 9,
+			wantQueries: 10,
 		},
 	}
 
@@ -2944,7 +2945,7 @@ func TestUpdateWorkflowExecution(t *testing.T) {
 		wantQueries []string
 	}{
 		{
-			desc:       "ok",
+			desc:       "unchanged signal origins are not written",
 			shardID:    1000,
 			domainID:   "domain1",
 			workflowID: "workflow1",
@@ -2952,20 +2953,22 @@ func TestUpdateWorkflowExecution(t *testing.T) {
 				EventBufferWriteMode: nosqlplugin.EventBufferWriteModeClear,
 				MapsWriteMode:        nosqlplugin.WorkflowExecutionMapsWriteModeUpdate,
 				InternalWorkflowExecutionInfo: persistence.InternalWorkflowExecutionInfo{
-					DomainID:             "domain1",
-					WorkflowID:           "workflow1",
-					RunID:                "runid1",
-					ParentRunID:          "parentRunID1",
-					WorkflowTypeName:     "workflowType1",
-					TaskList:             "tasklist1",
-					TaskListKind:         types.TaskListKindNormal,
-					StartTimestamp:       ts,
-					LastUpdatedTimestamp: ts.Add(1 * time.Minute),
-					DecisionScheduleID:   2,
-					DecisionStartedID:    3,
-					CompletionEvent:      &persistence.DataBlob{},
-					AutoResetPoints:      &persistence.DataBlob{},
-					CronOverlapPolicy:    0,
+					DomainID:                  "domain1",
+					WorkflowID:                "workflow1",
+					RunID:                     "runid1",
+					ParentRunID:               "parentRunID1",
+					WorkflowTypeName:          "workflowType1",
+					TaskList:                  "tasklist1",
+					TaskListKind:              types.TaskListKindNormal,
+					StartTimestamp:            ts,
+					LastUpdatedTimestamp:      ts.Add(1 * time.Minute),
+					DecisionScheduleID:        2,
+					DecisionStartedID:         3,
+					CompletionEvent:           &persistence.DataBlob{},
+					AutoResetPoints:           &persistence.DataBlob{},
+					CronOverlapPolicy:         0,
+					AppliedSignalOrigins:      []types.HistoryEventReference{{RunID: "source-run", EventID: 9, Version: 2}},
+					AppliedSignalOriginsAdded: common.Ptr(0),
 				},
 				PreviousNextEventIDCondition: common.Int64Ptr(10),
 				WorkflowTimerTasks:           nil,
@@ -2988,7 +2991,7 @@ func TestUpdateWorkflowExecution(t *testing.T) {
 					`non_retriable_errors: [], event_store_version: 2, branch_token: [], cron_schedule: , cron_overlap_policy: 0, expiration_seconds: 0, search_attributes: map[], ` +
 					`memo: map[], partition_config: map[], active_cluster_selection_policy: [], active_cluster_selection_policy_encoding: , ` +
 					`import_source_workflow_id: <nil>, import_source_run_id: <nil>, import_timestamp: 0001-01-01T00:00:00Z, import_in_progress: false` +
-					`}, next_event_id = 0 , version_histories = [] , version_histories_encoding =  , checksum = {version: 0, flavor: 0, value: [] }, workflow_last_write_version = 0 , workflow_state = 0 , last_updated_time = 2025-01-06T15:00:00Z , reapplied_signal_ids = [] ` +
+					`}, next_event_id = 0 , version_histories = [] , version_histories_encoding =  , checksum = {version: 0, flavor: 0, value: [] }, workflow_last_write_version = 0 , workflow_state = 0 , last_updated_time = 2025-01-06T15:00:00Z ` +
 					`WHERE ` +
 					`shard_id = 1000 and type = 1 and domain_id = domain1 and workflow_id = workflow1 and ` +
 					`run_id = runid1 and visibility_ts = 946684800000 and task_id = -10 ` +
@@ -3058,9 +3061,9 @@ func TestCreateWorkflowExecution(t *testing.T) {
 						WorkflowID: "sourceWorkflow1",
 						RunID:      "sourceRunID1",
 					},
-					ImportTimestamp:    ts,
-					ImportInProgress:   true,
-					ReappliedSignalIDs: []string{"0::source-run::9::2"},
+					ImportTimestamp:      ts,
+					ImportInProgress:     true,
+					AppliedSignalOrigins: []types.HistoryEventReference{{RunID: "source-run", EventID: 9, Version: 2}},
 				},
 				PreviousNextEventIDCondition: common.Int64Ptr(10),
 				WorkflowTimerTasks:           nil,
@@ -3068,7 +3071,7 @@ func TestCreateWorkflowExecution(t *testing.T) {
 				Checksums:                    &checksum.Checksum{},
 			},
 			wantQueries: []string{
-				`INSERT INTO executions (shard_id, domain_id, workflow_id, run_id, type, execution, next_event_id, visibility_ts, task_id, version_histories, version_histories_encoding, checksum, workflow_last_write_version, workflow_state, created_time, reapplied_signal_ids) ` +
+				`INSERT INTO executions (shard_id, domain_id, workflow_id, run_id, type, execution, next_event_id, visibility_ts, task_id, version_histories, version_histories_encoding, checksum, workflow_last_write_version, workflow_state, created_time) ` +
 					`VALUES(1000, domain1, workflow1, runid1, 1, ` +
 					`{domain_id: domain1, workflow_id: workflow1, run_id: runid1, first_run_id: , parent_domain_id: , parent_workflow_id: , ` +
 					`parent_run_id: parentRunID1, initiated_id: 0, completion_event_batch_id: 0, completion_event: [], completion_event_data_encoding: , ` +
@@ -3083,7 +3086,10 @@ func TestCreateWorkflowExecution(t *testing.T) {
 					`event_store_version: 2, branch_token: [], cron_schedule: , cron_overlap_policy: 1, expiration_seconds: 0, search_attributes: map[], memo: map[], partition_config: map[], ` +
 					`active_cluster_selection_policy: [116 104 114 105 102 116 45 101 110 99 111 100 101 100 45 97 99 116 105 118 101 45 99 108 117 115 116 101 114 45 115 101 108 101 99 116 105 111 110 45 112 111 108 105 99 121 45 100 97 116 97], active_cluster_selection_policy_encoding: thriftrw, ` +
 					`import_source_workflow_id: sourceWorkflow1, import_source_run_id: sourceRunID1, import_timestamp: 2023-12-19T22:08:41Z, import_in_progress: true` +
-					`}, 0, 946684800000, -10, [], , {version: 0, flavor: 0, value: [] }, 0, 0, 2025-01-06T15:00:00Z, [0::source-run::9::2]) IF NOT EXISTS `,
+					`}, 0, 946684800000, -10, [], , {version: 0, flavor: 0, value: [] }, 0, 0, 2025-01-06T15:00:00Z) IF NOT EXISTS `,
+				`UPDATE executions SET applied_signals_origins = applied_signals_origins + [{"runId":"source-run","eventId":9,"version":2}]
+		WHERE shard_id = 1000 AND type = 1 AND domain_id = domain1 AND workflow_id = workflow1 AND run_id = runid1
+		AND visibility_ts = 946684800000 AND task_id = -10`,
 			},
 		},
 	}

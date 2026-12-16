@@ -28,15 +28,16 @@ import (
 )
 
 const (
-	executionsColumns = `shard_id, domain_id, workflow_id, run_id, next_event_id, last_write_version, data, data_encoding, reapplied_signal_ids`
+	executionsColumns = `shard_id, domain_id, workflow_id, run_id, next_event_id, last_write_version, data, data_encoding, applied_signals_origins, applied_signals_origins_encoding`
 
 	createExecutionQuery = `INSERT INTO executions(` + executionsColumns + `)
- VALUES(:shard_id, :domain_id, :workflow_id, :run_id, :next_event_id, :last_write_version, :data, :data_encoding, :reapplied_signal_ids)`
+ VALUES(:shard_id, :domain_id, :workflow_id, :run_id, :next_event_id, :last_write_version, :data, :data_encoding, :applied_signals_origins, :applied_signals_origins_encoding)`
 
 	updateExecutionQuery = `UPDATE executions SET
- next_event_id = :next_event_id, last_write_version = :last_write_version, data = :data, data_encoding = :data_encoding,
- reapplied_signal_ids = :reapplied_signal_ids
- WHERE shard_id = :shard_id AND domain_id = :domain_id AND workflow_id = :workflow_id AND run_id = :run_id`
+ next_event_id = :next_event_id, last_write_version = :last_write_version, data = :data, data_encoding = :data_encoding`
+	updateExecutionOrigins = `, applied_signals_origins = :applied_signals_origins,
+ applied_signals_origins_encoding = :applied_signals_origins_encoding`
+	updateExecutionWhere = ` WHERE shard_id = :shard_id AND domain_id = :domain_id AND workflow_id = :workflow_id AND run_id = :run_id`
 
 	getExecutionQuery = `SELECT ` + executionsColumns + ` FROM executions
  WHERE shard_id = $1 AND domain_id = $2 AND workflow_id = $3 AND run_id = $4`
@@ -189,7 +190,11 @@ func (pdb *db) InsertIntoExecutions(ctx context.Context, row *sqlplugin.Executio
 // UpdateExecutions updates a single row in executions table
 func (pdb *db) UpdateExecutions(ctx context.Context, row *sqlplugin.ExecutionsRow) (sql.Result, error) {
 	dbShardID := sqlplugin.GetDBShardIDFromHistoryShardID(int(row.ShardID), pdb.GetTotalNumDBShards())
-	return pdb.driver.NamedExecContext(ctx, dbShardID, updateExecutionQuery, row)
+	query := updateExecutionQuery
+	if row.ReplaceAppliedSignalOrigins || row.AppliedSignalOriginsEncoding != nil {
+		query += updateExecutionOrigins
+	}
+	return pdb.driver.NamedExecContext(ctx, dbShardID, query+updateExecutionWhere, row)
 }
 
 // SelectFromExecutions reads a single row from executions table

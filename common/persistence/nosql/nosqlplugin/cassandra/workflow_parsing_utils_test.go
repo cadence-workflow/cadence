@@ -66,7 +66,7 @@ func Test_parseWorkflowExecutionInfo(t *testing.T) {
 		{
 			name: "full execution blob",
 			args: map[string]interface{}{
-				"reapplied_signal_ids": []string{"0::source-run::9::2"},
+				"applied_signals_origins": []string{`{"runId":"source-run","eventId":9,"version":2}`},
 				"execution": map[string]interface{}{
 					"domain_id":                                newMockUUID("domain_id"),
 					"workflow_id":                              "workflow_id",
@@ -191,9 +191,9 @@ func Test_parseWorkflowExecutionInfo(t *testing.T) {
 					WorkflowID: "import_source_workflow_id",
 					RunID:      "import_source_run_id",
 				},
-				ImportTimestamp:    timeNow,
-				ImportInProgress:   true,
-				ReappliedSignalIDs: []string{"0::source-run::9::2"},
+				ImportTimestamp:      timeNow,
+				ImportInProgress:     true,
+				AppliedSignalOrigins: []types.HistoryEventReference{{RunID: "source-run", EventID: 9, Version: 2}},
 			},
 		},
 		{
@@ -311,7 +311,7 @@ func Test_parseWorkflowExecutionInfo(t *testing.T) {
 			assert.Equal(t, tt.want.ImportSourceExecution, result.ImportSourceExecution)
 			assert.Equal(t, tt.want.ImportTimestamp, result.ImportTimestamp)
 			assert.Equal(t, tt.want.ImportInProgress, result.ImportInProgress)
-			assert.Equal(t, tt.want.ReappliedSignalIDs, result.ReappliedSignalIDs)
+			assert.Equal(t, tt.want.AppliedSignalOrigins, result.AppliedSignalOrigins)
 		})
 	}
 }
