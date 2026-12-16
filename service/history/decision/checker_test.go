@@ -892,6 +892,8 @@ func TestWorkflowSizeChecker_failWorkflowSizeExceedsLimit(t *testing.T) {
 
 		assertLogsAndMetrics func(*testing.T, *observer.ObservedLogs, tally.TestScope)
 		expectFail           bool
+		// expectSizeExceedLimit is the expected value of the history_size_exceed_limit counter.
+		expectSizeExceedLimit int64
 	}{
 		"no errors": {
 			historyCount:           1,
@@ -976,7 +978,25 @@ func TestWorkflowSizeChecker_failWorkflowSizeExceedsLimit(t *testing.T) {
 				require.Len(t, logEntries, 1)
 				assert.Equal(t, "history size exceeds error limit.", logEntries[0].Message)
 			},
-			expectFail: true,
+			expectFail:            true,
+			expectSizeExceedLimit: 1,
+		},
+		"size and count error": {
+			historyCount:           25,
+			historyCountLimitWarn:  10,
+			historyCountLimitError: 20,
+
+			historySize:           25,
+			historySizeLimitWarn:  10,
+			historySizeLimitError: 20,
+
+			assertLogsAndMetrics: func(t *testing.T, logs *observer.ObservedLogs, scope tally.TestScope) {
+				logEntries := logs.All()
+				require.Len(t, logEntries, 1)
+				assert.Equal(t, "history size exceeds error limit.", logEntries[0].Message)
+			},
+			expectFail:            true,
+			expectSizeExceedLimit: 1,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1019,6 +1039,16 @@ func TestWorkflowSizeChecker_failWorkflowSizeExceedsLimit(t *testing.T) {
 				tc.assertLogsAndMetrics(t, logs, metricsScope)
 			}
 			assert.Equal(t, tc.expectFail, failed)
+
+			// the counter is emitted only when the history size, not the event count, exceeds the error limit
+			var sizeExceedLimit int64
+			for _, counter := range metricsScope.Snapshot().Counters() {
+				if counter.Name() == "test.history_size_exceed_limit" {
+					assert.Equal(t, map[string]string{"domain": testDomainName, "operation": "RespondDecisionTaskCompleted"}, counter.Tags())
+					sizeExceedLimit += counter.Value()
+				}
+			}
+			assert.Equal(t, tc.expectSizeExceedLimit, sizeExceedLimit)
 		})
 	}
 }
