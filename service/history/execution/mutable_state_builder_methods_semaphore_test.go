@@ -641,6 +641,77 @@ func Test__AddSemaphoreReleasedEvent(t *testing.T) {
 	}
 }
 
+// Tests which buffered events AddSemaphoreReleasedEvent deletes.
+func Test__AddSemaphoreReleasedEvent_BufferedEvents(t *testing.T) {
+	// Buffered events. The test releases the hold started by event 2.
+	acquired := &types.HistoryEvent{
+		ID:                               constants.BufferedEventID,
+		EventType:                        types.EventTypeSemaphoreAcquired.Ptr(),
+		SemaphoreAcquiredEventAttributes: &types.SemaphoreAcquiredEventAttributes{InitiatedEventID: 2, TokenID: 9},
+	}
+	tokenLost := &types.HistoryEvent{
+		ID:                                constants.BufferedEventID,
+		EventType:                         types.EventTypeSemaphoreTokenLost.Ptr(),
+		SemaphoreTokenLostEventAttributes: &types.SemaphoreTokenLostEventAttributes{InitiatedEventID: 2, TokenID: 9},
+	}
+	acquiredAgain := &types.HistoryEvent{
+		ID:                               constants.BufferedEventID,
+		EventType:                        types.EventTypeSemaphoreAcquired.Ptr(),
+		SemaphoreAcquiredEventAttributes: &types.SemaphoreAcquiredEventAttributes{InitiatedEventID: 2, TokenID: 5},
+	}
+	otherHoldAcquired := &types.HistoryEvent{
+		ID:                               constants.BufferedEventID,
+		EventType:                        types.EventTypeSemaphoreAcquired.Ptr(),
+		SemaphoreAcquiredEventAttributes: &types.SemaphoreAcquiredEventAttributes{InitiatedEventID: 3, TokenID: 4},
+	}
+	signaled := &types.HistoryEvent{
+		ID:        constants.BufferedEventID,
+		EventType: types.EventTypeWorkflowExecutionSignaled.Ptr(),
+	}
+
+	tests := []struct {
+		name                     string
+		bufferedEvents           []*types.HistoryEvent
+		updateBufferedEvents     []*types.HistoryEvent
+		history                  []*types.HistoryEvent
+		wantBufferedEvents       []*types.HistoryEvent
+		wantUpdateBufferedEvents []*types.HistoryEvent
+		wantHistory              []*types.HistoryEvent // without the SemaphoreReleased event
+	}{
+		{
+			name:               "all of the hold's events are deleted, other events are kept",
+			bufferedEvents:     []*types.HistoryEvent{acquired, signaled, tokenLost, otherHoldAcquired, acquiredAgain},
+			wantBufferedEvents: []*types.HistoryEvent{signaled, otherHoldAcquired},
+		},
+		{
+			name:                     "the hold's events are deleted from each of the three lists",
+			bufferedEvents:           []*types.HistoryEvent{acquired},
+			updateBufferedEvents:     []*types.HistoryEvent{tokenLost},
+			history:                  []*types.HistoryEvent{acquiredAgain},
+			wantBufferedEvents:       []*types.HistoryEvent{},
+			wantUpdateBufferedEvents: []*types.HistoryEvent{},
+			wantHistory:              []*types.HistoryEvent{},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mb := testSemaphoreMutableStateBuilder(t)
+			mb.pendingSemaphoreInfoIDs[2] = testSemaphoreInfo(2)
+			mb.bufferedEvents = tc.bufferedEvents
+			mb.updateBufferedEvents = tc.updateBufferedEvents
+			mb.hBuilder.history = tc.history
+
+			event, err := mb.AddSemaphoreReleasedEvent(4, 2)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantBufferedEvents, mb.bufferedEvents)
+			assert.Equal(t, tc.wantUpdateBufferedEvents, mb.updateBufferedEvents)
+			assert.Equal(t, append(tc.wantHistory, event), mb.hBuilder.history)
+		})
+	}
+}
+
 func Test__ReplicateSemaphoreReleasedEvent(t *testing.T) {
 	event := &types.HistoryEvent{
 		ID:        10,
