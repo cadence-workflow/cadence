@@ -288,6 +288,12 @@ func TestImportHasCloseEvent(t *testing.T) {
 			runID:      "run-id",
 			want:       false,
 		},
+		"Valid: terminate with another identity after the failed decision that follows the imported events": {
+			startEvent: importedStartEvent,
+			closeEvent: terminateEvent(12, "client reason", "client identity"),
+			runID:      "run-id",
+			want:       false,
+		},
 		"Valid: terminate with another identity right after the imported events": {
 			startEvent: importedStartEvent,
 			closeEvent: terminateEvent(11, ImportAbortedReason, "other identity"),

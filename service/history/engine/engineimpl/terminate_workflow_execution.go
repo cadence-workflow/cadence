@@ -35,6 +35,10 @@ func (e *historyEngineImpl) TerminateWorkflowExecution(
 	terminateRequest *types.HistoryTerminateWorkflowExecutionRequest,
 ) error {
 	request := terminateRequest.TerminateRequest
+	// only the import abort writes a terminate event with the import identity, so that the abort is known from the history
+	if request.GetIdentity() == execution.ImportIdentity {
+		return &types.BadRequestError{Message: "The identity is reserved for the workflow import."}
+	}
 	parentExecution := terminateRequest.ExternalWorkflowExecution
 	childWorkflowOnly := terminateRequest.GetChildWorkflowOnly()
 	workflowExecution := types.WorkflowExecution{

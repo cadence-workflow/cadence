@@ -77,7 +77,7 @@ func ImportHasCloseEvent(
 	// The import was aborted. It can stop before it writes all the planned events. The abort event comes right
 	// after the last written event, or after the DecisionTaskFailed event when the terminate fails a started
 	// decision. So the abort event ID is at most plannedLastEventID + 2.
-	// A client terminate with the import identity at a later event ID fails this check.
+	// A client terminate cannot use the import identity, so it is never taken as the abort.
 	return closeEvent.ID <= plannedLastEventID+2
 }
 
