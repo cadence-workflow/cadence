@@ -2568,6 +2568,7 @@ const (
 
 	EventBlobSizeExceedLimit
 	HistorySizeExceedLimit
+	HistoryCountExceedLimit
 
 	DecisionResultCount
 	DecisionResultCountHistogram
@@ -3583,6 +3584,7 @@ var MetricDefs = map[ServiceIdx]map[MetricIdx]metricDefinition{
 		HistoryCountHistogram:                                        {metricName: "history_count_counts", metricType: Histogram, intExponentialBuckets: Mid1To50k},
 		EventBlobSizeExceedLimit:                                     {metricName: "blob_size_exceed_limit", metricType: Counter},
 		HistorySizeExceedLimit:                                       {metricName: "history_size_exceed_limit", metricType: Counter},
+		HistoryCountExceedLimit:                                      {metricName: "history_count_exceed_limit", metricType: Counter},
 		EventBlobSize:                                                {metricName: "event_blob_size", metricType: Timer},
 		EventBlobSizeHistogram:                                       {metricName: "event_blob_size_counts", metricType: Histogram, intExponentialBuckets: Mid8B16MB},
 		DecisionResultCount:                                          {metricName: "decision_result_count", metricType: Timer},
