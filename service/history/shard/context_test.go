@@ -437,7 +437,7 @@ func (s *contextTestSuite) TestRenewRangeLockedRetriesExceeded() {
 	someError := errors.New("some error")
 	s.mockShardManager.On("UpdateShard", mock.Anything, mock.Anything).Return(someError)
 
-	err := s.context.renewRangeLocked(false)
+	err := s.context.renewRangeLocked()
 	s.Error(err)
 }
 
@@ -1737,7 +1737,7 @@ func TestShardClosedGuard(t *testing.T) {
 		{
 			name: "renewRangeLocked",
 			call: func() error {
-				return shardContext.renewRangeLocked(false)
+				return shardContext.renewRangeLocked()
 			},
 		},
 		{
