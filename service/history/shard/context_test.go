@@ -653,6 +653,24 @@ func (s *contextTestSuite) TestReinjectHistoryTasks() {
 		s.Equal(assert.AnError, err)
 		s.NoError(s.context.closedError())
 	})
+
+	s.Run("shard closes before persistence is attempted: CreateHistoryTasks and notify are both skipped", func() {
+		s.SetupTest()
+		// No expectations on the engine: notify runs only in the notifying execution manager, after
+		// the write, so a skipped write must not notify.
+		mockEngine := engine.NewMockEngine(s.controller)
+		s.context.SetEngine(mockEngine)
+		// Close the shard as a side effect of the (out-of-lock) domain lookup, so the closedError()
+		// check right before CreateHistoryTasks sees it and skips the call (no .On registered for
+		// CreateHistoryTasks, so the mock would fail the test if it were called anyway).
+		s.mockResource.DomainCache.EXPECT().GetDomainByID(testDomainID).DoAndReturn(func(string) (*cache.DomainCacheEntry, error) {
+			s.context.closeShard()
+			return s.setupAllocateTimerIDsTest(), nil
+		})
+
+		err := s.context.ReinjectHistoryTasks(context.Background(), []persistence.Task{newTransferTask()})
+		s.ErrorContains(err, "shard closed")
+	})
 }
 
 func (s *contextTestSuite) TestCreateWorkflowExecution() {
