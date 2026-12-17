@@ -92,6 +92,9 @@ type (
 		UpdateQueueClusterAckLevel(category persistence.HistoryTaskCategory, cluster string, ackLevel persistence.HistoryTaskKey) error
 		GetQueueState(category persistence.HistoryTaskCategory) (*types.QueueState, error)
 		UpdateQueueState(category persistence.HistoryTaskCategory, state *types.QueueState) error
+		// GetTimerAckLevelAtLastWrite returns the timer ack level read at the start of this host's last successful
+		// write that is fenced by the shard range ID. Zero until the first one.
+		GetTimerAckLevelAtLastWrite() time.Time
 
 		GetTransferProcessingQueueStates(cluster string) []*types.ProcessingQueueState
 		UpdateTransferProcessingQueueStates(cluster string, states []*types.ProcessingQueueState) error
@@ -152,6 +155,7 @@ type (
 		asyncEnqueueMu               sync.Mutex
 		lastUpdated                  time.Time
 		shardInfo                    *persistence.ShardInfo
+		timerAckLevelAtLastWrite     time.Time
 		taskSequenceNumber           int64
 		maxTaskSequenceNumber        int64
 		immediateTaskMaxReadLevel    int64
@@ -477,6 +481,12 @@ func (s *contextImpl) UpdateQueueState(category persistence.HistoryTaskCategory,
 
 	s.shardInfo.StolenSinceRenew = 0
 	return s.updateShardInfoLocked()
+}
+
+func (s *contextImpl) GetTimerAckLevelAtLastWrite() time.Time {
+	s.RLock()
+	defer s.RUnlock()
+	return s.timerAckLevelAtLastWrite
 }
 
 func (s *contextImpl) GetTransferProcessingQueueStates(cluster string) []*types.ProcessingQueueState {

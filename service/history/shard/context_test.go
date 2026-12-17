@@ -1674,6 +1674,18 @@ func TestGetQueueState_Visibility(t *testing.T) {
 	}
 }
 
+func TestGetTimerAckLevelAtLastWrite(t *testing.T) {
+	tests := map[string]time.Time{
+		"zero before the first write": {},
+		"recorded level":              time.Unix(100, 0),
+	}
+	for name, recorded := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, recorded, (&contextImpl{timerAckLevelAtLastWrite: recorded}).GetTimerAckLevelAtLastWrite())
+		})
+	}
+}
+
 func TestCloseShard_AlreadyClosed(t *testing.T) {
 	closeTime := time.Unix(123, 456)
 
