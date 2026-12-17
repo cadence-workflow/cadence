@@ -31,6 +31,7 @@ func TestRegisterBootstrapContainer(t *testing.T) {
 	require.NoError(t, p.RegisterBootstrapContainer(serviceName, historyContainer, visibilityContainer))
 	require.ErrorIs(t, p.RegisterBootstrapContainer(serviceName, historyContainer, nil), ErrBootstrapContainerAlreadyRegistered)
 	require.ErrorIs(t, p.RegisterBootstrapContainer(serviceName, nil, visibilityContainer), ErrBootstrapContainerAlreadyRegistered)
+	require.NoError(t, p.RegisterBootstrapContainer(serviceName, nil, nil))
 	require.NoError(t, p.RegisterBootstrapContainer("nil-containers", nil, nil))
 }
 
