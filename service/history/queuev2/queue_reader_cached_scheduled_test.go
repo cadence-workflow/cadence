@@ -29,16 +29,20 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"github.com/uber-go/tally"
 	"go.uber.org/mock/gomock"
 
+	"github.com/uber/cadence/common/cache"
 	"github.com/uber/cadence/common/clock"
 	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
 	"github.com/uber/cadence/common/log/testlogger"
 	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/persistence"
+	hcommon "github.com/uber/cadence/service/history/common"
 	"github.com/uber/cadence/service/history/config"
+	"github.com/uber/cadence/service/history/engine"
 	"github.com/uber/cadence/service/history/shard"
 )
 
@@ -2390,6 +2394,115 @@ func TestCachedQueueReader_IsToBufferTask(t *testing.T) {
 			r.prefetchTargetUpper = tc.prefetchTargetUpper
 
 			assert.Equal(t, tc.want, r.isToBufferTask(tc.key))
+		})
+	}
+}
+
+// TestCachedScheduledQueueReader_WriteTimeoutThenRangeIDRenew runs issue #8890 through the shard write
+// path with a real shard context, task notifier, cached queue and cached timer reader. A write that
+// creates a timer task times out, and a prefetch reads the DB during the range ID renew, before the
+// write lands. After the renew, GetTask must return the timer task.
+func TestCachedScheduledQueueReader_WriteTimeoutThenRangeIDRenew(t *testing.T) {
+	const domainID = "test-domain-id"
+	type tasksByCategory = map[persistence.HistoryTaskCategory][]persistence.Task
+
+	tests := []struct {
+		// name is also the ExecutionManager method that the shard write calls.
+		name  string
+		write func(s shard.Context, info *persistence.WorkflowExecutionInfo, tasks tasksByCategory) error
+	}{
+		{
+			name: "CreateWorkflowExecution",
+			write: func(s shard.Context, info *persistence.WorkflowExecutionInfo, tasks tasksByCategory) error {
+				_, err := s.CreateWorkflowExecution(context.Background(), &persistence.CreateWorkflowExecutionRequest{
+					NewWorkflowSnapshot: persistence.WorkflowSnapshot{ExecutionInfo: info, TasksByCategory: tasks},
+				})
+				return err
+			},
+		},
+		{
+			name: "UpdateWorkflowExecution",
+			write: func(s shard.Context, info *persistence.WorkflowExecutionInfo, tasks tasksByCategory) error {
+				_, err := s.UpdateWorkflowExecution(context.Background(), &persistence.UpdateWorkflowExecutionRequest{
+					UpdateWorkflowMutation: persistence.WorkflowMutation{ExecutionInfo: info, TasksByCategory: tasks},
+				})
+				return err
+			},
+		},
+		{
+			name: "ConflictResolveWorkflowExecution",
+			write: func(s shard.Context, info *persistence.WorkflowExecutionInfo, tasks tasksByCategory) error {
+				_, err := s.ConflictResolveWorkflowExecution(context.Background(), &persistence.ConflictResolveWorkflowExecutionRequest{
+					ResetWorkflowSnapshot: persistence.WorkflowSnapshot{ExecutionInfo: info, TasksByCategory: tasks},
+				})
+				return err
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			s := shard.NewTestContext(t, ctrl, &persistence.ShardInfo{ShardID: 10, RangeID: 1}, config.NewForTest())
+			clusterName := s.GetClusterMetadata().GetCurrentClusterName()
+			s.Resource.DomainCache.EXPECT().GetDomainByID(domainID).Return(cache.NewLocalDomainCacheEntryForTest(
+				&persistence.DomainInfo{ID: domainID}, &persistence.DomainConfig{}, clusterName,
+			), nil)
+
+			base := NewMockQueueReader(ctrl)
+			opts := testOptions()
+			r := newCachedScheduledQueueReaderWithOptions(base, newInMemQueue(), s, s.GetTimeSource(), testlogger.New(t),
+				metrics.NoopScope, opts.cachedQueueReaderOptions, opts.scheduledCacheQueueReaderOptions)
+			cq := &cachedQueue{
+				Queue:  newMinimalInnerQueue(persistence.HistoryTaskCategoryTimer, &queueBase{metricsScope: metrics.NoopScope}),
+				reader: r,
+			}
+			mockEngine := engine.NewMockEngine(ctrl)
+			mockEngine.EXPECT().NotifyNewTimerTasks(gomock.Any()).Do(func(info *hcommon.NotifyTaskInfo) {
+				cq.NotifyNewTask(clusterName, info)
+			})
+			s.SetEngine(mockEngine)
+
+			now := s.GetTimeSource().Now()
+			timerTask := &persistence.UserTimerTask{TaskData: persistence.TaskData{VisibilityTimestamp: now.Add(10 * time.Second)}}
+
+			// The DB has the timer task only after the write lands.
+			landed := false
+			base.EXPECT().GetTask(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, req *GetTaskRequest) (*GetTaskResponse, error) {
+					end := req.Progress.Range.ExclusiveMaxTaskKey
+					resp := &GetTaskResponse{Progress: newProgress(end, end)}
+					if landed {
+						resp.Tasks = []persistence.Task{timerTask}
+					}
+					return resp, nil
+				}).AnyTimes()
+
+			require.NoError(t, r.prefetch())
+			require.False(t, r.IsEmpty())
+
+			// The write times out and clears the cache. During the renew, a prefetch reads the DB before the write lands.
+			writeErr := &persistence.TimeoutError{Msg: "write timed out"}
+			s.Resource.ExecutionMgr.On(tc.name, mock.Anything, mock.Anything).Return(nil, writeErr).Once()
+			s.Resource.ShardMgr.On("UpdateShard", mock.Anything, mock.Anything).Run(func(mock.Arguments) {
+				require.True(t, r.IsEmpty(), "the write timeout must clear the cache")
+				require.NoError(t, r.prefetch())
+				landed = true
+			}).Return(nil).Once()
+
+			err := tc.write(s, &persistence.WorkflowExecutionInfo{DomainID: domainID}, tasksByCategory{
+				persistence.HistoryTaskCategoryTimer: {timerTask},
+			})
+			require.Equal(t, writeErr, err)
+			require.Equal(t, int64(2), s.GetRangeID())
+
+			resp, err := r.GetTask(context.Background(), &GetTaskRequest{
+				Progress:  newProgress(newTimeKey(now), newTimeKey(now.Add(time.Minute))),
+				Predicate: NewUniversalPredicate(),
+				PageSize:  10,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, []persistence.Task{timerTask}, resp.Tasks)
 		})
 	}
 }
