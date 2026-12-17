@@ -25,6 +25,11 @@ func (g GRPCHandler) CloseShard(ctx context.Context, request *historyv1.CloseSha
 	return &historyv1.CloseShardResponse{}, proto.FromError(err)
 }
 
+func (g GRPCHandler) CompleteImportWorkflowExecution(ctx context.Context, request *historyv1.CompleteImportWorkflowExecutionRequest) (*historyv1.CompleteImportWorkflowExecutionResponse, error) {
+	response, err := g.h.CompleteImportWorkflowExecution(ctx, proto.ToHistoryCompleteImportWorkflowExecutionRequest(request))
+	return proto.FromHistoryCompleteImportWorkflowExecutionResponse(response), proto.FromError(err)
+}
+
 func (g GRPCHandler) CountDLQMessages(ctx context.Context, request *historyv1.CountDLQMessagesRequest) (*historyv1.CountDLQMessagesResponse, error) {
 	response, err := g.h.CountDLQMessages(ctx, proto.ToHistoryCountDLQMessagesRequest(request))
 	return proto.FromHistoryCountDLQMessagesResponse(response), proto.FromError(err)
@@ -78,6 +83,11 @@ func (g GRPCHandler) GetMutableState(ctx context.Context, request *historyv1.Get
 func (g GRPCHandler) GetReplicationMessages(ctx context.Context, request *historyv1.GetReplicationMessagesRequest) (*historyv1.GetReplicationMessagesResponse, error) {
 	response, err := g.h.GetReplicationMessages(ctx, proto.ToHistoryGetReplicationMessagesRequest(request))
 	return proto.FromHistoryGetReplicationMessagesResponse(response), proto.FromError(err)
+}
+
+func (g GRPCHandler) ImportWorkflowExecution(ctx context.Context, request *historyv1.ImportWorkflowExecutionRequest) (*historyv1.ImportWorkflowExecutionResponse, error) {
+	response, err := g.h.ImportWorkflowExecution(ctx, proto.ToHistoryImportWorkflowExecutionRequest(request))
+	return proto.FromHistoryImportWorkflowExecutionResponse(response), proto.FromError(err)
 }
 
 func (g GRPCHandler) MergeDLQMessages(ctx context.Context, request *historyv1.MergeDLQMessagesRequest) (*historyv1.MergeDLQMessagesResponse, error) {

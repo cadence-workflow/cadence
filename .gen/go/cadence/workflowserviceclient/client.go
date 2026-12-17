@@ -24,6 +24,12 @@ type Interface interface {
 		opts ...yarpc.CallOption,
 	) (*shared.BackfillScheduleResponse, error)
 
+	CompleteImportWorkflowExecution(
+		ctx context.Context,
+		Request *shared.CompleteImportWorkflowExecutionRequest,
+		opts ...yarpc.CallOption,
+	) (*shared.CompleteImportWorkflowExecutionResponse, error)
+
 	CountWorkflowExecutions(
 		ctx context.Context,
 		CountRequest *shared.CountWorkflowExecutionsRequest,
@@ -123,6 +129,12 @@ type Interface interface {
 		GetRequest *shared.GetWorkflowExecutionHistoryRequest,
 		opts ...yarpc.CallOption,
 	) (*shared.GetWorkflowExecutionHistoryResponse, error)
+
+	ImportWorkflowExecution(
+		ctx context.Context,
+		Request *shared.ImportWorkflowExecutionRequest,
+		opts ...yarpc.CallOption,
+	) (*shared.ImportWorkflowExecutionResponse, error)
 
 	ListArchivedWorkflowExecutions(
 		ctx context.Context,
@@ -413,6 +425,34 @@ func (c client) BackfillSchedule(
 	}
 
 	success, err = cadence.WorkflowService_BackfillSchedule_Helper.UnwrapResponse(&result)
+	return
+}
+
+func (c client) CompleteImportWorkflowExecution(
+	ctx context.Context,
+	_Request *shared.CompleteImportWorkflowExecutionRequest,
+	opts ...yarpc.CallOption,
+) (success *shared.CompleteImportWorkflowExecutionResponse, err error) {
+
+	var result cadence.WorkflowService_CompleteImportWorkflowExecution_Result
+	args := cadence.WorkflowService_CompleteImportWorkflowExecution_Helper.Args(_Request)
+
+	if c.nwc != nil && c.nwc.Enabled() {
+		if err = c.nwc.Call(ctx, args, &result, opts...); err != nil {
+			return
+		}
+	} else {
+		var body wire.Value
+		if body, err = c.c.Call(ctx, args, opts...); err != nil {
+			return
+		}
+
+		if err = result.FromWire(body); err != nil {
+			return
+		}
+	}
+
+	success, err = cadence.WorkflowService_CompleteImportWorkflowExecution_Helper.UnwrapResponse(&result)
 	return
 }
 
@@ -887,6 +927,34 @@ func (c client) GetWorkflowExecutionHistory(
 	}
 
 	success, err = cadence.WorkflowService_GetWorkflowExecutionHistory_Helper.UnwrapResponse(&result)
+	return
+}
+
+func (c client) ImportWorkflowExecution(
+	ctx context.Context,
+	_Request *shared.ImportWorkflowExecutionRequest,
+	opts ...yarpc.CallOption,
+) (success *shared.ImportWorkflowExecutionResponse, err error) {
+
+	var result cadence.WorkflowService_ImportWorkflowExecution_Result
+	args := cadence.WorkflowService_ImportWorkflowExecution_Helper.Args(_Request)
+
+	if c.nwc != nil && c.nwc.Enabled() {
+		if err = c.nwc.Call(ctx, args, &result, opts...); err != nil {
+			return
+		}
+	} else {
+		var body wire.Value
+		if body, err = c.c.Call(ctx, args, opts...); err != nil {
+			return
+		}
+
+		if err = result.FromWire(body); err != nil {
+			return
+		}
+	}
+
+	success, err = cadence.WorkflowService_ImportWorkflowExecution_Helper.UnwrapResponse(&result)
 	return
 }
 

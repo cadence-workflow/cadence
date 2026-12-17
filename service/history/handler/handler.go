@@ -1296,6 +1296,86 @@ func (h *handlerImpl) TerminateWorkflowExecution(
 	return nil
 }
 
+// ImportWorkflowExecution writes one page of an exported history to a run
+func (h *handlerImpl) ImportWorkflowExecution(
+	ctx context.Context,
+	wrappedRequest *types.HistoryImportWorkflowExecutionRequest,
+) (resp *types.ImportWorkflowExecutionResponse, retError error) {
+
+	defer func() { log.CapturePanic(recover(), h.GetLogger(), &retError) }()
+	h.startWG.Wait()
+
+	scope, sw := h.startRequestProfile(ctx, metrics.HistoryImportWorkflowExecutionScope)
+	defer sw.Stop()
+
+	if h.isShuttingDown() {
+		return nil, constants.ErrShuttingDown
+	}
+
+	domainID := wrappedRequest.GetDomainUUID()
+	if domainID == "" {
+		return nil, h.error(constants.ErrDomainNotSet, scope, domainID, "", "")
+	}
+
+	if ok := h.rateLimiter.Allow(); !ok {
+		return nil, h.error(constants.ErrHistoryHostThrottle, scope, domainID, "", "")
+	}
+
+	// the run ID is in the page token, and the shard depends only on the workflow ID
+	workflowID := wrappedRequest.GetRequest().GetWorkflowID()
+	engine, err := h.controller.GetEngine(workflowID)
+	if err != nil {
+		return nil, h.error(err, scope, domainID, workflowID, "")
+	}
+
+	resp, err = engine.ImportWorkflowExecution(ctx, wrappedRequest)
+	if err != nil {
+		return nil, h.error(err, scope, domainID, workflowID, "")
+	}
+
+	return resp, nil
+}
+
+// CompleteImportWorkflowExecution ends the import of a run after all its history is written
+func (h *handlerImpl) CompleteImportWorkflowExecution(
+	ctx context.Context,
+	wrappedRequest *types.HistoryCompleteImportWorkflowExecutionRequest,
+) (resp *types.CompleteImportWorkflowExecutionResponse, retError error) {
+
+	defer func() { log.CapturePanic(recover(), h.GetLogger(), &retError) }()
+	h.startWG.Wait()
+
+	scope, sw := h.startRequestProfile(ctx, metrics.HistoryCompleteImportWorkflowExecutionScope)
+	defer sw.Stop()
+
+	if h.isShuttingDown() {
+		return nil, constants.ErrShuttingDown
+	}
+
+	domainID := wrappedRequest.GetDomainUUID()
+	if domainID == "" {
+		return nil, h.error(constants.ErrDomainNotSet, scope, domainID, "", "")
+	}
+
+	if ok := h.rateLimiter.Allow(); !ok {
+		return nil, h.error(constants.ErrHistoryHostThrottle, scope, domainID, "", "")
+	}
+
+	// the run ID is in the page token, and the shard depends only on the workflow ID
+	workflowID := wrappedRequest.GetRequest().GetWorkflowID()
+	engine, err := h.controller.GetEngine(workflowID)
+	if err != nil {
+		return nil, h.error(err, scope, domainID, workflowID, "")
+	}
+
+	resp, err = engine.CompleteImportWorkflowExecution(ctx, wrappedRequest)
+	if err != nil {
+		return nil, h.error(err, scope, domainID, workflowID, "")
+	}
+
+	return resp, nil
+}
+
 // ResetWorkflowExecution reset an existing workflow execution
 // in the history and immediately terminating the execution instance.
 func (h *handlerImpl) ResetWorkflowExecution(

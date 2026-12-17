@@ -7244,3 +7244,123 @@ func ToExportWorkflowExecutionResponse(t *apiv1.ExportWorkflowExecutionResponse)
 		Version:        t.Version,
 	}
 }
+
+func FromImportWorkflowStartParameters(t *types.ImportWorkflowStartParameters) *apiv1.ImportWorkflowStartParameters {
+	if t == nil {
+		return nil
+	}
+	return &apiv1.ImportWorkflowStartParameters{
+		SourceExecution:          FromWorkflowExecution(t.SourceExecution),
+		ImportLastEventId:        t.ImportLastEventID,
+		RequestId:                t.RequestID,
+		WorkflowIdReusePolicy:    FromWorkflowIDReusePolicy(t.WorkflowIDReusePolicy),
+		ForceRestart:             t.ForceRestart,
+		TaskList:                 t.TaskList,
+		WorkflowExecutionTimeout: secondsToDuration(t.WorkflowExecutionTimeoutSeconds),
+		ExportVersion:            t.ExportVersion,
+	}
+}
+
+func ToImportWorkflowStartParameters(t *apiv1.ImportWorkflowStartParameters) *types.ImportWorkflowStartParameters {
+	if t == nil {
+		return nil
+	}
+	return &types.ImportWorkflowStartParameters{
+		SourceExecution:                 ToWorkflowExecution(t.SourceExecution),
+		ImportLastEventID:               t.ImportLastEventId,
+		RequestID:                       t.RequestId,
+		WorkflowIDReusePolicy:           ToWorkflowIDReusePolicy(t.WorkflowIdReusePolicy),
+		ForceRestart:                    t.ForceRestart,
+		TaskList:                        t.TaskList,
+		WorkflowExecutionTimeoutSeconds: durationToSeconds(t.WorkflowExecutionTimeout),
+		ExportVersion:                   t.ExportVersion,
+	}
+}
+
+func FromImportWorkflowExecutionRequest(t *types.ImportWorkflowExecutionRequest) *apiv1.ImportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &apiv1.ImportWorkflowExecutionRequest{
+		Domain:          t.Domain,
+		WorkflowId:      t.WorkflowID,
+		HistoryBatches:  FromDataBlobArray(t.HistoryBatches),
+		PageToken:       t.PageToken,
+		StartParameters: FromImportWorkflowStartParameters(t.StartParameters),
+	}
+}
+
+func ToImportWorkflowExecutionRequest(t *apiv1.ImportWorkflowExecutionRequest) *types.ImportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &types.ImportWorkflowExecutionRequest{
+		Domain:          t.Domain,
+		WorkflowID:      t.WorkflowId,
+		HistoryBatches:  ToDataBlobArray(t.HistoryBatches),
+		PageToken:       t.PageToken,
+		StartParameters: ToImportWorkflowStartParameters(t.StartParameters),
+	}
+}
+
+func FromImportWorkflowExecutionResponse(t *types.ImportWorkflowExecutionResponse) *apiv1.ImportWorkflowExecutionResponse {
+	if t == nil {
+		return nil
+	}
+	return &apiv1.ImportWorkflowExecutionResponse{
+		WorkflowExecution: FromWorkflowExecution(t.Execution),
+		PageToken:         t.PageToken,
+		NextEventId:       t.NextEventID,
+	}
+}
+
+func ToImportWorkflowExecutionResponse(t *apiv1.ImportWorkflowExecutionResponse) *types.ImportWorkflowExecutionResponse {
+	if t == nil {
+		return nil
+	}
+	return &types.ImportWorkflowExecutionResponse{
+		Execution:   ToWorkflowExecution(t.WorkflowExecution),
+		PageToken:   t.PageToken,
+		NextEventID: t.NextEventId,
+	}
+}
+
+func FromCompleteImportWorkflowExecutionRequest(t *types.CompleteImportWorkflowExecutionRequest) *apiv1.CompleteImportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &apiv1.CompleteImportWorkflowExecutionRequest{
+		Domain:     t.Domain,
+		WorkflowId: t.WorkflowID,
+		PageToken:  t.PageToken,
+	}
+}
+
+func ToCompleteImportWorkflowExecutionRequest(t *apiv1.CompleteImportWorkflowExecutionRequest) *types.CompleteImportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &types.CompleteImportWorkflowExecutionRequest{
+		Domain:     t.Domain,
+		WorkflowID: t.WorkflowId,
+		PageToken:  t.PageToken,
+	}
+}
+
+func FromCompleteImportWorkflowExecutionResponse(t *types.CompleteImportWorkflowExecutionResponse) *apiv1.CompleteImportWorkflowExecutionResponse {
+	if t == nil {
+		return nil
+	}
+	return &apiv1.CompleteImportWorkflowExecutionResponse{
+		WorkflowExecution: FromWorkflowExecution(t.Execution),
+	}
+}
+
+func ToCompleteImportWorkflowExecutionResponse(t *apiv1.CompleteImportWorkflowExecutionResponse) *types.CompleteImportWorkflowExecutionResponse {
+	if t == nil {
+		return nil
+	}
+	return &types.CompleteImportWorkflowExecutionResponse{
+		Execution: ToWorkflowExecution(t.WorkflowExecution),
+	}
+}

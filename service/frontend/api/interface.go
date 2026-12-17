@@ -105,5 +105,7 @@ type (
 		UpdateBatchOperation(context.Context, *types.UpdateBatchOperationRequest) (*types.UpdateBatchOperationResponse, error)
 
 		ExportWorkflowExecution(context.Context, *types.ExportWorkflowExecutionRequest) (*types.ExportWorkflowExecutionResponse, error)
+		ImportWorkflowExecution(context.Context, *types.ImportWorkflowExecutionRequest) (*types.ImportWorkflowExecutionResponse, error)
+		CompleteImportWorkflowExecution(context.Context, *types.CompleteImportWorkflowExecutionRequest) (*types.CompleteImportWorkflowExecutionResponse, error)
 	}
 )

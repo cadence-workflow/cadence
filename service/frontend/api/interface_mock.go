@@ -57,6 +57,21 @@ func (mr *MockHandlerMockRecorder) BackfillSchedule(arg0, arg1 any) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BackfillSchedule", reflect.TypeOf((*MockHandler)(nil).BackfillSchedule), arg0, arg1)
 }
 
+// CompleteImportWorkflowExecution mocks base method.
+func (m *MockHandler) CompleteImportWorkflowExecution(arg0 context.Context, arg1 *types.CompleteImportWorkflowExecutionRequest) (*types.CompleteImportWorkflowExecutionResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CompleteImportWorkflowExecution", arg0, arg1)
+	ret0, _ := ret[0].(*types.CompleteImportWorkflowExecutionResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CompleteImportWorkflowExecution indicates an expected call of CompleteImportWorkflowExecution.
+func (mr *MockHandlerMockRecorder) CompleteImportWorkflowExecution(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CompleteImportWorkflowExecution", reflect.TypeOf((*MockHandler)(nil).CompleteImportWorkflowExecution), arg0, arg1)
+}
+
 // CountWorkflowExecutions mocks base method.
 func (m *MockHandler) CountWorkflowExecutions(arg0 context.Context, arg1 *types.CountWorkflowExecutionsRequest) (*types.CountWorkflowExecutionsResponse, error) {
 	m.ctrl.T.Helper()
@@ -338,6 +353,21 @@ func (m *MockHandler) Health(arg0 context.Context) (*types.HealthStatus, error) 
 func (mr *MockHandlerMockRecorder) Health(arg0 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Health", reflect.TypeOf((*MockHandler)(nil).Health), arg0)
+}
+
+// ImportWorkflowExecution mocks base method.
+func (m *MockHandler) ImportWorkflowExecution(arg0 context.Context, arg1 *types.ImportWorkflowExecutionRequest) (*types.ImportWorkflowExecutionResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ImportWorkflowExecution", arg0, arg1)
+	ret0, _ := ret[0].(*types.ImportWorkflowExecutionResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ImportWorkflowExecution indicates an expected call of ImportWorkflowExecution.
+func (mr *MockHandlerMockRecorder) ImportWorkflowExecution(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ImportWorkflowExecution", reflect.TypeOf((*MockHandler)(nil).ImportWorkflowExecution), arg0, arg1)
 }
 
 // ListArchivedWorkflowExecutions mocks base method.

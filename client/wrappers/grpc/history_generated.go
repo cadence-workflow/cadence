@@ -18,6 +18,11 @@ func (g historyClient) CloseShard(ctx context.Context, cp1 *types.CloseShardRequ
 	return proto.ToError(err)
 }
 
+func (g historyClient) CompleteImportWorkflowExecution(ctx context.Context, hp1 *types.HistoryCompleteImportWorkflowExecutionRequest, p1 ...yarpc.CallOption) (cp1 *types.CompleteImportWorkflowExecutionResponse, err error) {
+	response, err := g.c.CompleteImportWorkflowExecution(ctx, proto.FromHistoryCompleteImportWorkflowExecutionRequest(hp1), p1...)
+	return proto.ToHistoryCompleteImportWorkflowExecutionResponse(response), proto.ToError(err)
+}
+
 func (g historyClient) CountDLQMessages(ctx context.Context, cp1 *types.CountDLQMessagesRequest, p1 ...yarpc.CallOption) (hp1 *types.HistoryCountDLQMessagesResponse, err error) {
 	response, err := g.c.CountDLQMessages(ctx, proto.FromHistoryCountDLQMessagesRequest(cp1), p1...)
 	return proto.ToHistoryCountDLQMessagesResponse(response), proto.ToError(err)
@@ -71,6 +76,11 @@ func (g historyClient) GetMutableState(ctx context.Context, gp1 *types.GetMutabl
 func (g historyClient) GetReplicationMessages(ctx context.Context, gp1 *types.GetReplicationMessagesRequest, p1 ...yarpc.CallOption) (gp2 *types.GetReplicationMessagesResponse, err error) {
 	response, err := g.c.GetReplicationMessages(ctx, proto.FromHistoryGetReplicationMessagesRequest(gp1), p1...)
 	return proto.ToHistoryGetReplicationMessagesResponse(response), proto.ToError(err)
+}
+
+func (g historyClient) ImportWorkflowExecution(ctx context.Context, hp1 *types.HistoryImportWorkflowExecutionRequest, p1 ...yarpc.CallOption) (ip1 *types.ImportWorkflowExecutionResponse, err error) {
+	response, err := g.c.ImportWorkflowExecution(ctx, proto.FromHistoryImportWorkflowExecutionRequest(hp1), p1...)
+	return proto.ToHistoryImportWorkflowExecutionResponse(response), proto.ToError(err)
 }
 
 func (g historyClient) MergeDLQMessages(ctx context.Context, mp1 *types.MergeDLQMessagesRequest, p1 ...yarpc.CallOption) (mp2 *types.MergeDLQMessagesResponse, err error) {

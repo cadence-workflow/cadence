@@ -62,6 +62,26 @@ func (mr *MockClientMockRecorder) CloseShard(arg0, arg1 any, arg2 ...any) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CloseShard", reflect.TypeOf((*MockClient)(nil).CloseShard), varargs...)
 }
 
+// CompleteImportWorkflowExecution mocks base method.
+func (m *MockClient) CompleteImportWorkflowExecution(arg0 context.Context, arg1 *types.HistoryCompleteImportWorkflowExecutionRequest, arg2 ...yarpc.CallOption) (*types.CompleteImportWorkflowExecutionResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{arg0, arg1}
+	for _, a := range arg2 {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "CompleteImportWorkflowExecution", varargs...)
+	ret0, _ := ret[0].(*types.CompleteImportWorkflowExecutionResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CompleteImportWorkflowExecution indicates an expected call of CompleteImportWorkflowExecution.
+func (mr *MockClientMockRecorder) CompleteImportWorkflowExecution(arg0, arg1 any, arg2 ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{arg0, arg1}, arg2...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CompleteImportWorkflowExecution", reflect.TypeOf((*MockClient)(nil).CompleteImportWorkflowExecution), varargs...)
+}
+
 // CountDLQMessages mocks base method.
 func (m *MockClient) CountDLQMessages(arg0 context.Context, arg1 *types.CountDLQMessagesRequest, arg2 ...yarpc.CallOption) (*types.HistoryCountDLQMessagesResponse, error) {
 	m.ctrl.T.Helper()
@@ -280,6 +300,26 @@ func (mr *MockClientMockRecorder) GetReplicationMessages(arg0, arg1 any, arg2 ..
 	mr.mock.ctrl.T.Helper()
 	varargs := append([]any{arg0, arg1}, arg2...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetReplicationMessages", reflect.TypeOf((*MockClient)(nil).GetReplicationMessages), varargs...)
+}
+
+// ImportWorkflowExecution mocks base method.
+func (m *MockClient) ImportWorkflowExecution(arg0 context.Context, arg1 *types.HistoryImportWorkflowExecutionRequest, arg2 ...yarpc.CallOption) (*types.ImportWorkflowExecutionResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{arg0, arg1}
+	for _, a := range arg2 {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "ImportWorkflowExecution", varargs...)
+	ret0, _ := ret[0].(*types.ImportWorkflowExecutionResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ImportWorkflowExecution indicates an expected call of ImportWorkflowExecution.
+func (mr *MockClientMockRecorder) ImportWorkflowExecution(arg0, arg1 any, arg2 ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{arg0, arg1}, arg2...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ImportWorkflowExecution", reflect.TypeOf((*MockClient)(nil).ImportWorkflowExecution), varargs...)
 }
 
 // MergeDLQMessages mocks base method.

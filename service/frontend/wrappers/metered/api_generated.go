@@ -57,6 +57,23 @@ func (h *apiHandler) BackfillSchedule(ctx context.Context, bp1 *types.BackfillSc
 	}
 	return bp2, err
 }
+func (h *apiHandler) CompleteImportWorkflowExecution(ctx context.Context, cp1 *types.CompleteImportWorkflowExecutionRequest) (cp2 *types.CompleteImportWorkflowExecutionResponse, err error) {
+	defer func() { log.CapturePanic(recover(), h.logger, &err) }()
+	tags := []tag.Tag{tag.WorkflowHandlerName("CompleteImportWorkflowExecution")}
+	tags = append(tags, toCompleteImportWorkflowExecutionRequestTags(cp1)...)
+	scope := h.metricsClient.Scope(metrics.FrontendCompleteImportWorkflowExecutionScope).Tagged(append(metrics.GetContextTags(ctx), metrics.DomainTag(cp1.GetDomain()))...)
+	scope.IncCounter(metrics.CadenceRequests)
+	swStart := time.Now()
+	sw := scope.StartTimer(metrics.CadenceLatency)
+	defer func() { sw.Stop(); scope.ExponentialHistogram(metrics.CadenceLatencyHistogram, time.Since(swStart)) }()
+	logger := h.logger.WithTags(tags...)
+
+	cp2, err = h.handler.CompleteImportWorkflowExecution(ctx, cp1)
+	if err != nil {
+		return nil, h.handleErr(err, scope, logger)
+	}
+	return cp2, err
+}
 func (h *apiHandler) CountWorkflowExecutions(ctx context.Context, cp1 *types.CountWorkflowExecutionsRequest) (cp2 *types.CountWorkflowExecutionsResponse, err error) {
 	defer func() { log.CapturePanic(recover(), h.logger, &err) }()
 	tags := []tag.Tag{tag.WorkflowHandlerName("CountWorkflowExecutions")}
@@ -371,6 +388,23 @@ func (h *apiHandler) GetWorkflowExecutionHistory(ctx context.Context, gp1 *types
 }
 func (h *apiHandler) Health(ctx context.Context) (hp1 *types.HealthStatus, err error) {
 	return h.handler.Health(ctx)
+}
+func (h *apiHandler) ImportWorkflowExecution(ctx context.Context, ip1 *types.ImportWorkflowExecutionRequest) (ip2 *types.ImportWorkflowExecutionResponse, err error) {
+	defer func() { log.CapturePanic(recover(), h.logger, &err) }()
+	tags := []tag.Tag{tag.WorkflowHandlerName("ImportWorkflowExecution")}
+	tags = append(tags, toImportWorkflowExecutionRequestTags(ip1)...)
+	scope := h.metricsClient.Scope(metrics.FrontendImportWorkflowExecutionScope).Tagged(append(metrics.GetContextTags(ctx), metrics.DomainTag(ip1.GetDomain()))...)
+	scope.IncCounter(metrics.CadenceRequests)
+	swStart := time.Now()
+	sw := scope.StartTimer(metrics.CadenceLatency)
+	defer func() { sw.Stop(); scope.ExponentialHistogram(metrics.CadenceLatencyHistogram, time.Since(swStart)) }()
+	logger := h.logger.WithTags(tags...)
+
+	ip2, err = h.handler.ImportWorkflowExecution(ctx, ip1)
+	if err != nil {
+		return nil, h.handleErr(err, scope, logger)
+	}
+	return ip2, err
 }
 func (h *apiHandler) ListArchivedWorkflowExecutions(ctx context.Context, lp1 *types.ListArchivedWorkflowExecutionsRequest) (lp2 *types.ListArchivedWorkflowExecutionsResponse, err error) {
 	defer func() { log.CapturePanic(recover(), h.logger, &err) }()

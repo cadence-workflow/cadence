@@ -23,6 +23,11 @@ type Interface interface {
 		Request *shared.BackfillScheduleRequest,
 	) (*shared.BackfillScheduleResponse, error)
 
+	CompleteImportWorkflowExecution(
+		ctx context.Context,
+		Request *shared.CompleteImportWorkflowExecutionRequest,
+	) (*shared.CompleteImportWorkflowExecutionResponse, error)
+
 	CountWorkflowExecutions(
 		ctx context.Context,
 		CountRequest *shared.CountWorkflowExecutionsRequest,
@@ -105,6 +110,11 @@ type Interface interface {
 		ctx context.Context,
 		GetRequest *shared.GetWorkflowExecutionHistoryRequest,
 	) (*shared.GetWorkflowExecutionHistoryResponse, error)
+
+	ImportWorkflowExecution(
+		ctx context.Context,
+		Request *shared.ImportWorkflowExecutionRequest,
+	) (*shared.ImportWorkflowExecutionResponse, error)
 
 	ListArchivedWorkflowExecutions(
 		ctx context.Context,
@@ -326,6 +336,18 @@ func New(impl Interface, opts ...thrift.RegisterOption) []transport.Procedure {
 			},
 
 			thrift.Method{
+				Name: "CompleteImportWorkflowExecution",
+				HandlerSpec: thrift.HandlerSpec{
+
+					Type:   transport.Unary,
+					Unary:  thrift.UnaryHandler(h.CompleteImportWorkflowExecution),
+					NoWire: completeimportworkflowexecution_NoWireHandler{impl},
+				},
+				Signature:    "CompleteImportWorkflowExecution(Request *shared.CompleteImportWorkflowExecutionRequest) (*shared.CompleteImportWorkflowExecutionResponse)",
+				ThriftModule: cadence.ThriftModule,
+			},
+
+			thrift.Method{
 				Name: "CountWorkflowExecutions",
 				HandlerSpec: thrift.HandlerSpec{
 
@@ -526,6 +548,18 @@ func New(impl Interface, opts ...thrift.RegisterOption) []transport.Procedure {
 					NoWire: getworkflowexecutionhistory_NoWireHandler{impl},
 				},
 				Signature:    "GetWorkflowExecutionHistory(GetRequest *shared.GetWorkflowExecutionHistoryRequest) (*shared.GetWorkflowExecutionHistoryResponse)",
+				ThriftModule: cadence.ThriftModule,
+			},
+
+			thrift.Method{
+				Name: "ImportWorkflowExecution",
+				HandlerSpec: thrift.HandlerSpec{
+
+					Type:   transport.Unary,
+					Unary:  thrift.UnaryHandler(h.ImportWorkflowExecution),
+					NoWire: importworkflowexecution_NoWireHandler{impl},
+				},
+				Signature:    "ImportWorkflowExecution(Request *shared.ImportWorkflowExecutionRequest) (*shared.ImportWorkflowExecutionResponse)",
 				ThriftModule: cadence.ThriftModule,
 			},
 
@@ -999,7 +1033,7 @@ func New(impl Interface, opts ...thrift.RegisterOption) []transport.Procedure {
 		},
 	}
 
-	procedures := make([]transport.Procedure, 0, 57)
+	procedures := make([]transport.Procedure, 0, 59)
 	procedures = append(procedures, thrift.BuildProcedures(service, opts...)...)
 	return procedures
 }
@@ -1021,6 +1055,36 @@ func (h handler) BackfillSchedule(ctx context.Context, body wire.Value) (thrift.
 
 	hadError := appErr != nil
 	result, err := cadence.WorkflowService_BackfillSchedule_Helper.WrapResponse(success, appErr)
+
+	var response thrift.Response
+	if err == nil {
+		response.IsApplicationError = hadError
+		response.Body = result
+		if namer, ok := appErr.(yarpcErrorNamer); ok {
+			response.ApplicationErrorName = namer.YARPCErrorName()
+		}
+		if extractor, ok := appErr.(yarpcErrorCoder); ok {
+			response.ApplicationErrorCode = extractor.YARPCErrorCode()
+		}
+		if appErr != nil {
+			response.ApplicationErrorDetails = appErr.Error()
+		}
+	}
+
+	return response, err
+}
+
+func (h handler) CompleteImportWorkflowExecution(ctx context.Context, body wire.Value) (thrift.Response, error) {
+	var args cadence.WorkflowService_CompleteImportWorkflowExecution_Args
+	if err := args.FromWire(body); err != nil {
+		return thrift.Response{}, yarpcerrors.InvalidArgumentErrorf(
+			"could not decode Thrift request for service 'WorkflowService' procedure 'CompleteImportWorkflowExecution': %w", err)
+	}
+
+	success, appErr := h.impl.CompleteImportWorkflowExecution(ctx, args.Request)
+
+	hadError := appErr != nil
+	result, err := cadence.WorkflowService_CompleteImportWorkflowExecution_Helper.WrapResponse(success, appErr)
 
 	var response thrift.Response
 	if err == nil {
@@ -1531,6 +1595,36 @@ func (h handler) GetWorkflowExecutionHistory(ctx context.Context, body wire.Valu
 
 	hadError := appErr != nil
 	result, err := cadence.WorkflowService_GetWorkflowExecutionHistory_Helper.WrapResponse(success, appErr)
+
+	var response thrift.Response
+	if err == nil {
+		response.IsApplicationError = hadError
+		response.Body = result
+		if namer, ok := appErr.(yarpcErrorNamer); ok {
+			response.ApplicationErrorName = namer.YARPCErrorName()
+		}
+		if extractor, ok := appErr.(yarpcErrorCoder); ok {
+			response.ApplicationErrorCode = extractor.YARPCErrorCode()
+		}
+		if appErr != nil {
+			response.ApplicationErrorDetails = appErr.Error()
+		}
+	}
+
+	return response, err
+}
+
+func (h handler) ImportWorkflowExecution(ctx context.Context, body wire.Value) (thrift.Response, error) {
+	var args cadence.WorkflowService_ImportWorkflowExecution_Args
+	if err := args.FromWire(body); err != nil {
+		return thrift.Response{}, yarpcerrors.InvalidArgumentErrorf(
+			"could not decode Thrift request for service 'WorkflowService' procedure 'ImportWorkflowExecution': %w", err)
+	}
+
+	success, appErr := h.impl.ImportWorkflowExecution(ctx, args.Request)
+
+	hadError := appErr != nil
+	result, err := cadence.WorkflowService_ImportWorkflowExecution_Helper.WrapResponse(success, appErr)
 
 	var response thrift.Response
 	if err == nil {
@@ -2757,6 +2851,43 @@ func (h backfillschedule_NoWireHandler) HandleNoWire(ctx context.Context, nwc *t
 
 }
 
+type completeimportworkflowexecution_NoWireHandler struct{ impl Interface }
+
+func (h completeimportworkflowexecution_NoWireHandler) HandleNoWire(ctx context.Context, nwc *thrift.NoWireCall) (thrift.NoWireResponse, error) {
+	var (
+		args cadence.WorkflowService_CompleteImportWorkflowExecution_Args
+		rw   stream.ResponseWriter
+		err  error
+	)
+
+	rw, err = nwc.RequestReader.ReadRequest(ctx, nwc.EnvelopeType, nwc.Reader, &args)
+	if err != nil {
+		return thrift.NoWireResponse{}, yarpcerrors.InvalidArgumentErrorf(
+			"could not decode (via no wire) Thrift request for service 'WorkflowService' procedure 'CompleteImportWorkflowExecution': %w", err)
+	}
+
+	success, appErr := h.impl.CompleteImportWorkflowExecution(ctx, args.Request)
+
+	hadError := appErr != nil
+	result, err := cadence.WorkflowService_CompleteImportWorkflowExecution_Helper.WrapResponse(success, appErr)
+	response := thrift.NoWireResponse{ResponseWriter: rw}
+	if err == nil {
+		response.IsApplicationError = hadError
+		response.Body = result
+		if namer, ok := appErr.(yarpcErrorNamer); ok {
+			response.ApplicationErrorName = namer.YARPCErrorName()
+		}
+		if extractor, ok := appErr.(yarpcErrorCoder); ok {
+			response.ApplicationErrorCode = extractor.YARPCErrorCode()
+		}
+		if appErr != nil {
+			response.ApplicationErrorDetails = appErr.Error()
+		}
+	}
+	return response, err
+
+}
+
 type countworkflowexecutions_NoWireHandler struct{ impl Interface }
 
 func (h countworkflowexecutions_NoWireHandler) HandleNoWire(ctx context.Context, nwc *thrift.NoWireCall) (thrift.NoWireResponse, error) {
@@ -3368,6 +3499,43 @@ func (h getworkflowexecutionhistory_NoWireHandler) HandleNoWire(ctx context.Cont
 
 	hadError := appErr != nil
 	result, err := cadence.WorkflowService_GetWorkflowExecutionHistory_Helper.WrapResponse(success, appErr)
+	response := thrift.NoWireResponse{ResponseWriter: rw}
+	if err == nil {
+		response.IsApplicationError = hadError
+		response.Body = result
+		if namer, ok := appErr.(yarpcErrorNamer); ok {
+			response.ApplicationErrorName = namer.YARPCErrorName()
+		}
+		if extractor, ok := appErr.(yarpcErrorCoder); ok {
+			response.ApplicationErrorCode = extractor.YARPCErrorCode()
+		}
+		if appErr != nil {
+			response.ApplicationErrorDetails = appErr.Error()
+		}
+	}
+	return response, err
+
+}
+
+type importworkflowexecution_NoWireHandler struct{ impl Interface }
+
+func (h importworkflowexecution_NoWireHandler) HandleNoWire(ctx context.Context, nwc *thrift.NoWireCall) (thrift.NoWireResponse, error) {
+	var (
+		args cadence.WorkflowService_ImportWorkflowExecution_Args
+		rw   stream.ResponseWriter
+		err  error
+	)
+
+	rw, err = nwc.RequestReader.ReadRequest(ctx, nwc.EnvelopeType, nwc.Reader, &args)
+	if err != nil {
+		return thrift.NoWireResponse{}, yarpcerrors.InvalidArgumentErrorf(
+			"could not decode (via no wire) Thrift request for service 'WorkflowService' procedure 'ImportWorkflowExecution': %w", err)
+	}
+
+	success, appErr := h.impl.ImportWorkflowExecution(ctx, args.Request)
+
+	hadError := appErr != nil
+	result, err := cadence.WorkflowService_ImportWorkflowExecution_Helper.WrapResponse(success, appErr)
 	response := thrift.NoWireResponse{ResponseWriter: rw}
 	if err == nil {
 		response.IsApplicationError = hadError

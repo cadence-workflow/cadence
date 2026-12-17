@@ -314,6 +314,16 @@ var (
 		ExternalWorkflowExecution: &WorkflowExecution,
 		ChildWorkflowOnly:         true,
 	}
+	HistoryImportWorkflowExecutionRequest = types.HistoryImportWorkflowExecutionRequest{
+		DomainUUID: DomainID,
+		Request:    &ImportWorkflowExecutionRequest,
+	}
+	HistoryImportWorkflowExecutionResponse        = ImportWorkflowExecutionResponse
+	HistoryCompleteImportWorkflowExecutionRequest = types.HistoryCompleteImportWorkflowExecutionRequest{
+		DomainUUID: DomainID,
+		Request:    &CompleteImportWorkflowExecutionRequest,
+	}
+	HistoryCompleteImportWorkflowExecutionResponse   = CompleteImportWorkflowExecutionResponse
 	HistoryGetCrossClusterTasksRequest               = GetCrossClusterTasksRequest
 	HistoryGetCrossClusterTasksResponse              = GetCrossClusterTasksResponse
 	HistoryRespondCrossClusterTasksCompletedRequest  = RespondCrossClusterTasksCompletedRequest

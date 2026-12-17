@@ -25,6 +25,12 @@ type Interface interface {
 		opts ...yarpc.CallOption,
 	) error
 
+	CompleteImportWorkflowExecution(
+		ctx context.Context,
+		CompleteImportRequest *history.CompleteImportWorkflowExecutionRequest,
+		opts ...yarpc.CallOption,
+	) (*shared.CompleteImportWorkflowExecutionResponse, error)
+
 	DescribeHistoryHost(
 		ctx context.Context,
 		Request *shared.DescribeHistoryHostRequest,
@@ -78,6 +84,12 @@ type Interface interface {
 		Request *replicator.GetReplicationMessagesRequest,
 		opts ...yarpc.CallOption,
 	) (*replicator.GetReplicationMessagesResponse, error)
+
+	ImportWorkflowExecution(
+		ctx context.Context,
+		ImportRequest *history.ImportWorkflowExecutionRequest,
+		opts ...yarpc.CallOption,
+	) (*shared.ImportWorkflowExecutionResponse, error)
 
 	MergeDLQMessages(
 		ctx context.Context,
@@ -341,6 +353,34 @@ func (c client) CloseShard(
 	return
 }
 
+func (c client) CompleteImportWorkflowExecution(
+	ctx context.Context,
+	_CompleteImportRequest *history.CompleteImportWorkflowExecutionRequest,
+	opts ...yarpc.CallOption,
+) (success *shared.CompleteImportWorkflowExecutionResponse, err error) {
+
+	var result history.HistoryService_CompleteImportWorkflowExecution_Result
+	args := history.HistoryService_CompleteImportWorkflowExecution_Helper.Args(_CompleteImportRequest)
+
+	if c.nwc != nil && c.nwc.Enabled() {
+		if err = c.nwc.Call(ctx, args, &result, opts...); err != nil {
+			return
+		}
+	} else {
+		var body wire.Value
+		if body, err = c.c.Call(ctx, args, opts...); err != nil {
+			return
+		}
+
+		if err = result.FromWire(body); err != nil {
+			return
+		}
+	}
+
+	success, err = history.HistoryService_CompleteImportWorkflowExecution_Helper.UnwrapResponse(&result)
+	return
+}
+
 func (c client) DescribeHistoryHost(
 	ctx context.Context,
 	_Request *shared.DescribeHistoryHostRequest,
@@ -590,6 +630,34 @@ func (c client) GetReplicationMessages(
 	}
 
 	success, err = history.HistoryService_GetReplicationMessages_Helper.UnwrapResponse(&result)
+	return
+}
+
+func (c client) ImportWorkflowExecution(
+	ctx context.Context,
+	_ImportRequest *history.ImportWorkflowExecutionRequest,
+	opts ...yarpc.CallOption,
+) (success *shared.ImportWorkflowExecutionResponse, err error) {
+
+	var result history.HistoryService_ImportWorkflowExecution_Result
+	args := history.HistoryService_ImportWorkflowExecution_Helper.Args(_ImportRequest)
+
+	if c.nwc != nil && c.nwc.Enabled() {
+		if err = c.nwc.Call(ctx, args, &result, opts...); err != nil {
+			return
+		}
+	} else {
+		var body wire.Value
+		if body, err = c.c.Call(ctx, args, opts...); err != nil {
+			return
+		}
+
+		if err = result.FromWire(body); err != nil {
+			return
+		}
+	}
+
+	success, err = history.HistoryService_ImportWorkflowExecution_Helper.UnwrapResponse(&result)
 	return
 }
 

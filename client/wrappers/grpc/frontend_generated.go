@@ -19,6 +19,11 @@ func (g frontendClient) BackfillSchedule(ctx context.Context, bp1 *types.Backfil
 	return proto.ToBackfillScheduleResponse(response), proto.ToError(err)
 }
 
+func (g frontendClient) CompleteImportWorkflowExecution(ctx context.Context, cp1 *types.CompleteImportWorkflowExecutionRequest, p1 ...yarpc.CallOption) (cp2 *types.CompleteImportWorkflowExecutionResponse, err error) {
+	response, err := g.c.CompleteImportWorkflowExecution(ctx, proto.FromCompleteImportWorkflowExecutionRequest(cp1), p1...)
+	return proto.ToCompleteImportWorkflowExecutionResponse(response), proto.ToError(err)
+}
+
 func (g frontendClient) CountWorkflowExecutions(ctx context.Context, cp1 *types.CountWorkflowExecutionsRequest, p1 ...yarpc.CallOption) (cp2 *types.CountWorkflowExecutionsResponse, err error) {
 	response, err := g.c.CountWorkflowExecutions(ctx, proto.FromCountWorkflowExecutionsRequest(cp1), p1...)
 	return proto.ToCountWorkflowExecutionsResponse(response), proto.ToError(err)
@@ -107,6 +112,11 @@ func (g frontendClient) GetTaskListsByDomain(ctx context.Context, gp1 *types.Get
 func (g frontendClient) GetWorkflowExecutionHistory(ctx context.Context, gp1 *types.GetWorkflowExecutionHistoryRequest, p1 ...yarpc.CallOption) (gp2 *types.GetWorkflowExecutionHistoryResponse, err error) {
 	response, err := g.c.GetWorkflowExecutionHistory(ctx, proto.FromGetWorkflowExecutionHistoryRequest(gp1), p1...)
 	return proto.ToGetWorkflowExecutionHistoryResponse(response), proto.ToError(err)
+}
+
+func (g frontendClient) ImportWorkflowExecution(ctx context.Context, ip1 *types.ImportWorkflowExecutionRequest, p1 ...yarpc.CallOption) (ip2 *types.ImportWorkflowExecutionResponse, err error) {
+	response, err := g.c.ImportWorkflowExecution(ctx, proto.FromImportWorkflowExecutionRequest(ip1), p1...)
+	return proto.ToImportWorkflowExecutionResponse(response), proto.ToError(err)
 }
 
 func (g frontendClient) ListArchivedWorkflowExecutions(ctx context.Context, lp1 *types.ListArchivedWorkflowExecutionsRequest, p1 ...yarpc.CallOption) (lp2 *types.ListArchivedWorkflowExecutionsResponse, err error) {
