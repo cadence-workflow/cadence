@@ -2478,10 +2478,14 @@ func TestCachedScheduledQueueReader_WriteTimeoutThenRangeIDRenew(t *testing.T) {
 					return resp, nil
 				}).AnyTimes()
 
-			// The write times out. During the renew, a prefetch reads the DB before the write lands.
+			require.NoError(t, r.prefetch())
+			require.False(t, r.IsEmpty())
+
+			// The write times out and clears the cache. During the renew, a prefetch reads the DB before the write lands.
 			writeErr := &persistence.TimeoutError{Msg: "write timed out"}
 			s.Resource.ExecutionMgr.On(tc.name, mock.Anything, mock.Anything).Return(nil, writeErr).Once()
 			s.Resource.ShardMgr.On("UpdateShard", mock.Anything, mock.Anything).Run(func(mock.Arguments) {
+				require.True(t, r.IsEmpty(), "the write timeout must clear the cache")
 				require.NoError(t, r.prefetch())
 				landed = true
 			}).Return(nil).Once()
