@@ -99,17 +99,6 @@ func (s *contextTestSuite) SetupTest() {
 	s.context = s.newContext()
 }
 
-// testTimerAckLevel is the shard timer ack level set by write tests. A successful fenced write records it.
-var testTimerAckLevel = time.Unix(100, 0)
-
-func (s *contextTestSuite) assertTimerAckLevelRecorded(recorded bool) {
-	want := time.Time{}
-	if recorded {
-		want = testTimerAckLevel
-	}
-	s.Equal(want, s.context.GetTimerAckLevelAtLastWrite(), "timer ack level at last write")
-}
-
 func (s *contextTestSuite) newContext() *contextImpl {
 	eventsCache := events.NewMockCache(s.controller)
 	config := config.NewForTest()
@@ -523,12 +512,10 @@ func (s *contextTestSuite) TestReplicateFailoverMarkers() {
 		s.Run(tc.name, func() {
 			// Need setup the suite manually, since we are in a subtest
 			s.SetupTest()
-			s.context.shardInfo.TimerAckLevel = testTimerAckLevel
 			s.mockResource.ExecutionMgr.On("CreateFailoverMarkerTasks", mock.Anything, mock.Anything).Once().Return(tc.err)
 
 			err := s.context.ReplicateFailoverMarkers(context.Background(), tc.markers)
 			s.Equal(tc.err, err)
-			s.assertTimerAckLevelRecorded(tc.err == nil)
 		})
 	}
 }
@@ -553,7 +540,6 @@ func (s *contextTestSuite) TestReinjectHistoryTasks() {
 
 	s.Run("transfer tasks get fresh, strictly-increasing IDs", func() {
 		s.SetupTest()
-		s.context.shardInfo.TimerAckLevel = testTimerAckLevel
 		mockEngine := engine.NewMockEngine(s.controller)
 		s.context.SetEngine(mockEngine)
 		mockEngine.EXPECT().NotifyNewTransferTasks(gomock.Any()).Times(1)
@@ -569,7 +555,6 @@ func (s *contextTestSuite) TestReinjectHistoryTasks() {
 		s.NoError(err)
 		s.NotZero(task1.GetTaskID())
 		s.Greater(task2.GetTaskID(), task1.GetTaskID())
-		s.assertTimerAckLevelRecorded(true)
 	})
 
 	s.Run("timer tasks are allocated using the per-domain entry", func() {
@@ -641,7 +626,6 @@ func (s *contextTestSuite) TestReinjectHistoryTasks() {
 
 	s.Run("shard ownership lost closes the shard", func() {
 		s.SetupTest()
-		s.context.shardInfo.TimerAckLevel = testTimerAckLevel
 		mockEngine := engine.NewMockEngine(s.controller)
 		s.context.SetEngine(mockEngine)
 		// ShardOwnershipLostError is a definitive failure — no notification should fire.
@@ -651,12 +635,10 @@ func (s *contextTestSuite) TestReinjectHistoryTasks() {
 		err := s.context.ReinjectHistoryTasks(context.Background(), []persistence.Task{newTransferTask()})
 		s.IsType(&persistence.ShardOwnershipLostError{}, err)
 		s.ErrorContains(s.context.closedError(), "shard closed")
-		s.assertTimerAckLevelRecorded(false)
 	})
 
 	s.Run("other errors are propagated without closing the shard", func() {
 		s.SetupTest()
-		s.context.shardInfo.TimerAckLevel = testTimerAckLevel
 		mockEngine := engine.NewMockEngine(s.controller)
 		s.context.SetEngine(mockEngine)
 		// assert.AnError is not in the definitive-failure whitelist, so it is treated as
@@ -670,7 +652,6 @@ func (s *contextTestSuite) TestReinjectHistoryTasks() {
 		err := s.context.ReinjectHistoryTasks(context.Background(), []persistence.Task{newTransferTask()})
 		s.Equal(assert.AnError, err)
 		s.NoError(s.context.closedError())
-		s.assertTimerAckLevelRecorded(false)
 	})
 
 	s.Run("shard closes before persistence is attempted: CreateHistoryTasks and notify are both skipped", func() {
@@ -700,13 +681,11 @@ func (s *contextTestSuite) TestCreateWorkflowExecution() {
 		err             error
 		response        *persistence.CreateWorkflowExecutionResponse
 		setupMocks      func()
-		wantRecorded    bool
 		asserts         func(*persistence.CreateWorkflowExecutionResponse, error)
 	}{
 		{
-			name:         "Success",
-			wantRecorded: true,
-			response:     &persistence.CreateWorkflowExecutionResponse{},
+			name:     "Success",
+			response: &persistence.CreateWorkflowExecutionResponse{},
 			asserts: func(response *persistence.CreateWorkflowExecutionResponse, err error) {
 				s.NoError(err)
 				s.NotNil(response)
@@ -729,9 +708,8 @@ func (s *contextTestSuite) TestCreateWorkflowExecution() {
 			},
 		},
 		{
-			name:         "Other error - update shard succeed",
-			wantRecorded: true,
-			err:          assert.AnError,
+			name: "Other error - update shard succeed",
+			err:  assert.AnError,
 			setupMocks: func() {
 				s.mockShardManager.On("UpdateShard", mock.Anything, mock.Anything).Return(nil)
 			},
@@ -759,8 +737,7 @@ func (s *contextTestSuite) TestCreateWorkflowExecution() {
 			},
 		},
 		{
-			name:         "Success with transfer tasks - notify called",
-			wantRecorded: true,
+			name: "Success with transfer tasks - notify called",
 			request: &persistence.CreateWorkflowExecutionRequest{
 				DomainName: testDomain,
 				NewWorkflowSnapshot: persistence.WorkflowSnapshot{
@@ -823,7 +800,6 @@ func (s *contextTestSuite) TestCreateWorkflowExecution() {
 		s.Run(tc.name, func() {
 			// Need setup the suite manually, since we are in a subtest
 			s.SetupTest()
-			s.context.shardInfo.TimerAckLevel = testTimerAckLevel
 			ctx := context.Background()
 			request := tc.request
 			if request == nil {
@@ -852,7 +828,6 @@ func (s *contextTestSuite) TestCreateWorkflowExecution() {
 
 			resp, err := s.context.CreateWorkflowExecution(ctx, request)
 			tc.asserts(resp, err)
-			s.assertTimerAckLevelRecorded(tc.wantRecorded)
 		})
 	}
 }
@@ -865,13 +840,11 @@ func (s *contextTestSuite) TestUpdateWorkflowExecution() {
 		err             error
 		response        *persistence.UpdateWorkflowExecutionResponse
 		setupMocks      func()
-		wantRecorded    bool
 		asserts         func(*persistence.UpdateWorkflowExecutionResponse, error)
 	}{
 		{
-			name:         "Success",
-			wantRecorded: true,
-			response:     &persistence.UpdateWorkflowExecutionResponse{},
+			name:     "Success",
+			response: &persistence.UpdateWorkflowExecutionResponse{},
 			asserts: func(response *persistence.UpdateWorkflowExecutionResponse, err error) {
 				s.NoError(err)
 				s.NotNil(response)
@@ -894,9 +867,8 @@ func (s *contextTestSuite) TestUpdateWorkflowExecution() {
 			},
 		},
 		{
-			name:         "Other error - update shard succeed",
-			wantRecorded: true,
-			err:          assert.AnError,
+			name: "Other error - update shard succeed",
+			err:  assert.AnError,
 			setupMocks: func() {
 				s.mockShardManager.On("UpdateShard", mock.Anything, mock.Anything).Return(nil)
 			},
@@ -924,8 +896,7 @@ func (s *contextTestSuite) TestUpdateWorkflowExecution() {
 			},
 		},
 		{
-			name:         "Success with timer tasks - notify called",
-			wantRecorded: true,
+			name: "Success with timer tasks - notify called",
 			request: &persistence.UpdateWorkflowExecutionRequest{
 				RangeID: 123,
 				Mode:    persistence.UpdateWorkflowModeUpdateCurrent,
@@ -960,8 +931,7 @@ func (s *contextTestSuite) TestUpdateWorkflowExecution() {
 			},
 		},
 		{
-			name:         "Ambiguous error with tasks - notify called with persistenceError=true",
-			wantRecorded: true,
+			name: "Ambiguous error with tasks - notify called with persistenceError=true",
 			request: &persistence.UpdateWorkflowExecutionRequest{
 				RangeID: 123,
 				Mode:    persistence.UpdateWorkflowModeUpdateCurrent,
@@ -993,8 +963,7 @@ func (s *contextTestSuite) TestUpdateWorkflowExecution() {
 		{
 			// Covers the nil-snapshot guard in notifyTasksFromSnapshot: NewWorkflowSnapshot
 			// is a pointer that may legitimately be nil on an update.
-			name:         "Success with timer task and nil new snapshot",
-			wantRecorded: true,
+			name: "Success with timer task and nil new snapshot",
 			request: &persistence.UpdateWorkflowExecutionRequest{
 				RangeID: 123,
 				Mode:    persistence.UpdateWorkflowModeUpdateCurrent,
@@ -1029,7 +998,6 @@ func (s *contextTestSuite) TestUpdateWorkflowExecution() {
 		s.Run(tc.name, func() {
 			// Need setup the suite manually, since we are in a subtest
 			s.SetupTest()
-			s.context.shardInfo.TimerAckLevel = testTimerAckLevel
 			ctx := context.Background()
 			request := tc.request
 			if request == nil {
@@ -1061,7 +1029,6 @@ func (s *contextTestSuite) TestUpdateWorkflowExecution() {
 
 			resp, err := s.context.UpdateWorkflowExecution(ctx, request)
 			tc.asserts(resp, err)
-			s.assertTimerAckLevelRecorded(tc.wantRecorded)
 		})
 	}
 }
@@ -1074,13 +1041,11 @@ func (s *contextTestSuite) TestConflictResolveWorkflowExecution() {
 		err             error
 		response        *persistence.ConflictResolveWorkflowExecutionResponse
 		setupMocks      func()
-		wantRecorded    bool
 		asserts         func(*persistence.ConflictResolveWorkflowExecutionResponse, error)
 	}{
 		{
-			name:         "Success",
-			wantRecorded: true,
-			response:     &persistence.ConflictResolveWorkflowExecutionResponse{},
+			name:     "Success",
+			response: &persistence.ConflictResolveWorkflowExecutionResponse{},
 			asserts: func(response *persistence.ConflictResolveWorkflowExecutionResponse, err error) {
 				s.NoError(err)
 				s.NotNil(response)
@@ -1103,9 +1068,8 @@ func (s *contextTestSuite) TestConflictResolveWorkflowExecution() {
 			},
 		},
 		{
-			name:         "Other error - update shard succeed",
-			wantRecorded: true,
-			err:          assert.AnError,
+			name: "Other error - update shard succeed",
+			err:  assert.AnError,
 			setupMocks: func() {
 				s.mockShardManager.On("UpdateShard", mock.Anything, mock.Anything).Return(nil)
 			},
@@ -1133,8 +1097,7 @@ func (s *contextTestSuite) TestConflictResolveWorkflowExecution() {
 			},
 		},
 		{
-			name:         "Success with tasks in reset snapshot - notify called",
-			wantRecorded: true,
+			name: "Success with tasks in reset snapshot - notify called",
 			request: &persistence.ConflictResolveWorkflowExecutionRequest{
 				ResetWorkflowSnapshot: persistence.WorkflowSnapshot{
 					ExecutionInfo: &persistence.WorkflowExecutionInfo{
@@ -1170,8 +1133,7 @@ func (s *contextTestSuite) TestConflictResolveWorkflowExecution() {
 		{
 			// Covers the nil-mutation guard in notifyTasksFromMutation: CurrentWorkflowMutation
 			// is a pointer that may legitimately be nil on a conflict-resolve.
-			name:         "Success with transfer task in reset snapshot and nil current mutation",
-			wantRecorded: true,
+			name: "Success with transfer task in reset snapshot and nil current mutation",
 			request: &persistence.ConflictResolveWorkflowExecutionRequest{
 				ResetWorkflowSnapshot: persistence.WorkflowSnapshot{
 					ExecutionInfo: &persistence.WorkflowExecutionInfo{
@@ -1205,7 +1167,6 @@ func (s *contextTestSuite) TestConflictResolveWorkflowExecution() {
 		s.Run(tc.name, func() {
 			// Need setup the suite manually, since we are in a subtest
 			s.SetupTest()
-			s.context.shardInfo.TimerAckLevel = testTimerAckLevel
 			ctx := context.Background()
 			request := tc.request
 			if request == nil {
@@ -1236,7 +1197,6 @@ func (s *contextTestSuite) TestConflictResolveWorkflowExecution() {
 
 			resp, err := s.context.ConflictResolveWorkflowExecution(ctx, request)
 			tc.asserts(resp, err)
-			s.assertTimerAckLevelRecorded(tc.wantRecorded)
 		})
 	}
 }
@@ -1710,75 +1670,6 @@ func TestGetQueueState_Visibility(t *testing.T) {
 			got, err := shardContext.GetQueueState(persistence.HistoryTaskCategoryVisibility)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestGetTimerAckLevelAtLastWrite(t *testing.T) {
-	tests := map[string]time.Time{
-		"zero before the first write": {},
-		"recorded level":              time.Unix(100, 0),
-	}
-	for name, recorded := range tests {
-		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, recorded, (&contextImpl{timerAckLevelAtLastWrite: recorded}).GetTimerAckLevelAtLastWrite())
-		})
-	}
-}
-
-func TestShardWritesRecordTimerAckLevel(t *testing.T) {
-	savedTimerAckLevel := time.Unix(200, 0)
-	previousTimerAckLevel := time.Unix(100, 0)
-
-	tests := map[string]struct {
-		write          func(s *contextImpl) error
-		updateShardErr error
-		want           time.Time
-	}{
-		"range renew succeeds": {
-			write: func(s *contextImpl) error { return s.renewRangeLocked(false) },
-			want:  savedTimerAckLevel,
-		},
-		"range renew fails": {
-			write:          func(s *contextImpl) error { return s.renewRangeLocked(false) },
-			updateShardErr: assert.AnError,
-			want:           previousTimerAckLevel,
-		},
-		"shard info save succeeds": {
-			write: func(s *contextImpl) error { return s.persistShardInfoLocked(false) },
-			want:  savedTimerAckLevel,
-		},
-		"shard info save fails": {
-			write:          func(s *contextImpl) error { return s.persistShardInfoLocked(false) },
-			updateShardErr: &persistence.ShardOwnershipLostError{ShardID: testShardID},
-			want:           previousTimerAckLevel,
-		},
-		"shard info save skipped within the min interval": {
-			write: func(s *contextImpl) error {
-				s.lastUpdated = time.Now()
-				return s.persistShardInfoLocked(false)
-			},
-			want: previousTimerAckLevel,
-		},
-	}
-
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			mockResource := resource.NewTest(t, gomock.NewController(t), metrics.History)
-			mockResource.ShardMgr.On("UpdateShard", mock.Anything, mock.Anything).Return(tc.updateShardErr).Maybe()
-			shardContext := &contextImpl{
-				Resource:                 mockResource,
-				config:                   config.NewForTest(),
-				logger:                   testlogger.New(t),
-				closeCallback:            func(int, *historyShardsItem) {},
-				shardInfo:                (&persistence.ShardInfo{ShardID: testShardID, RangeID: testRangeID, TimerAckLevel: savedTimerAckLevel}).ToNilSafeCopy(),
-				timerAckLevelAtLastWrite: previousTimerAckLevel,
-			}
-
-			err := tc.write(shardContext)
-
-			assert.Equal(t, tc.updateShardErr, err)
-			assert.Equal(t, tc.want, shardContext.GetTimerAckLevelAtLastWrite())
 		})
 	}
 }

@@ -509,20 +509,6 @@ func (mr *MockContextMockRecorder) GetTimeSource() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTimeSource", reflect.TypeOf((*MockContext)(nil).GetTimeSource))
 }
 
-// GetTimerAckLevelAtLastWrite mocks base method.
-func (m *MockContext) GetTimerAckLevelAtLastWrite() time.Time {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetTimerAckLevelAtLastWrite")
-	ret0, _ := ret[0].(time.Time)
-	return ret0
-}
-
-// GetTimerAckLevelAtLastWrite indicates an expected call of GetTimerAckLevelAtLastWrite.
-func (mr *MockContextMockRecorder) GetTimerAckLevelAtLastWrite() *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTimerAckLevelAtLastWrite", reflect.TypeOf((*MockContext)(nil).GetTimerAckLevelAtLastWrite))
-}
-
 // GetTimerProcessingQueueStates mocks base method.
 func (m *MockContext) GetTimerProcessingQueueStates(arg0 string) []*types.ProcessingQueueState {
 	m.ctrl.T.Helper()
