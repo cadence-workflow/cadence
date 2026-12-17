@@ -92,6 +92,9 @@ type (
 		UpdateQueueClusterAckLevel(category persistence.HistoryTaskCategory, cluster string, ackLevel persistence.HistoryTaskKey) error
 		GetQueueState(category persistence.HistoryTaskCategory) (*types.QueueState, error)
 		UpdateQueueState(category persistence.HistoryTaskCategory, state *types.QueueState) error
+		// GetTimerAckLevelAtLastWrite returns the timer ack level read at the start of this host's last successful
+		// write that is fenced by the shard range ID. Zero until the first one.
+		GetTimerAckLevelAtLastWrite() time.Time
 
 		GetTransferProcessingQueueStates(cluster string) []*types.ProcessingQueueState
 		UpdateTransferProcessingQueueStates(cluster string, states []*types.ProcessingQueueState) error
@@ -152,6 +155,7 @@ type (
 		asyncEnqueueMu               sync.Mutex
 		lastUpdated                  time.Time
 		shardInfo                    *persistence.ShardInfo
+		timerAckLevelAtLastWrite     time.Time
 		taskSequenceNumber           int64
 		maxTaskSequenceNumber        int64
 		immediateTaskMaxReadLevel    int64
@@ -479,6 +483,18 @@ func (s *contextImpl) UpdateQueueState(category persistence.HistoryTaskCategory,
 	return s.updateShardInfoLocked()
 }
 
+func (s *contextImpl) GetTimerAckLevelAtLastWrite() time.Time {
+	s.RLock()
+	defer s.RUnlock()
+	return s.timerAckLevelAtLastWrite
+}
+
+// recordTimerAckLevelAtLastWriteLocked must be called right after a successful write fenced by the range ID,
+// under the shard lock held across that write, so the timer ack level can't move during the write.
+func (s *contextImpl) recordTimerAckLevelAtLastWriteLocked() {
+	s.timerAckLevelAtLastWrite = s.shardInfo.TimerAckLevel
+}
+
 func (s *contextImpl) GetTransferProcessingQueueStates(cluster string) []*types.ProcessingQueueState {
 	s.RLock()
 	defer s.RUnlock()
@@ -718,6 +734,7 @@ func (s *contextImpl) createWorkflowExecutionLocked(
 	response, err := s.executionManager.CreateWorkflowExecution(ctx, request)
 	switch err.(type) {
 	case nil:
+		s.recordTimerAckLevelAtLastWriteLocked()
 		// Update MaxReadLevel if write to DB succeeds
 		s.updateMaxReadLevelLocked(immediateTaskMaxReadLevel)
 		s.logCreateWorkflowExecutionEvents(request)
@@ -833,6 +850,7 @@ func (s *contextImpl) updateWorkflowExecutionLocked(
 	resp, err := s.executionManager.UpdateWorkflowExecution(ctx, request)
 	switch err.(type) {
 	case nil:
+		s.recordTimerAckLevelAtLastWriteLocked()
 		// Update MaxReadLevel if write to DB succeeds
 		s.updateMaxReadLevelLocked(immediateTaskMaxReadLevel)
 		s.logUpdateWorkflowExecutionEvents(request)
@@ -953,6 +971,7 @@ func (s *contextImpl) conflictResolveWorkflowExecutionLocked(
 	resp, err := s.executionManager.ConflictResolveWorkflowExecution(ctx, request)
 	switch err.(type) {
 	case nil:
+		s.recordTimerAckLevelAtLastWriteLocked()
 		// Update MaxReadLevel if write to DB succeeds
 		s.updateMaxReadLevelLocked(immediateTaskMaxReadLevel)
 		s.logConflictResolveWorkflowExecutionEvents(request)
@@ -1186,6 +1205,7 @@ func (s *contextImpl) renewRangeLocked(isStealing bool) error {
 	s.immediateTaskMaxReadLevel = s.taskSequenceNumber - 1
 	atomic.StoreInt64(&s.rangeID, updatedShardInfo.RangeID)
 	s.shardInfo = updatedShardInfo
+	s.recordTimerAckLevelAtLastWriteLocked()
 
 	s.logger.Info("Range updated for shardID",
 		tag.ShardRangeID(s.shardInfo.RangeID),
@@ -1241,6 +1261,7 @@ func (s *contextImpl) persistShardInfoLocked(
 		}
 	} else {
 		s.lastUpdated = now
+		s.recordTimerAckLevelAtLastWriteLocked()
 	}
 
 	return err
@@ -1545,6 +1566,7 @@ func (s *contextImpl) ReplicateFailoverMarkers(
 	)
 	switch err.(type) {
 	case nil:
+		s.recordTimerAckLevelAtLastWriteLocked()
 		// Update MaxReadLevel if write to DB succeeds
 		s.updateMaxReadLevelLocked(immediateTaskMaxReadLevel)
 	case *persistence.ShardOwnershipLostError:
@@ -1706,6 +1728,7 @@ func (s *contextImpl) reinjectHistoryTasksLocked(
 		},
 	)
 	if err == nil {
+		s.recordTimerAckLevelAtLastWriteLocked()
 		// Update MaxReadLevel if write to DB succeeds
 		s.updateMaxReadLevelLocked(immediateTaskMaxReadLevel)
 	} else if errors.As(err, new(*persistence.ShardOwnershipLostError)) {
