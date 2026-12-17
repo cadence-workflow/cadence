@@ -92,6 +92,10 @@ type (
 		UpdateQueueClusterAckLevel(category persistence.HistoryTaskCategory, cluster string, ackLevel persistence.HistoryTaskKey) error
 		GetQueueState(category persistence.HistoryTaskCategory) (*types.QueueState, error)
 		UpdateQueueState(category persistence.HistoryTaskCategory, state *types.QueueState) error
+		// GetFencedUntilAt returns the time this host last proved it owns the shard: the start time of its last
+		// successful write fenced by the shard range ID. A newer owner can only take the shard after that write, so
+		// every timer task it writes is due after this time, unless host clocks differ. Zero until the first one.
+		GetFencedUntilAt() time.Time
 
 		GetTransferProcessingQueueStates(cluster string) []*types.ProcessingQueueState
 		UpdateTransferProcessingQueueStates(cluster string, states []*types.ProcessingQueueState) error
@@ -152,6 +156,7 @@ type (
 		asyncEnqueueMu               sync.Mutex
 		lastUpdated                  time.Time
 		shardInfo                    *persistence.ShardInfo
+		fencedUntilAt                time.Time
 		taskSequenceNumber           int64
 		maxTaskSequenceNumber        int64
 		immediateTaskMaxReadLevel    int64
@@ -479,6 +484,18 @@ func (s *contextImpl) UpdateQueueState(category persistence.HistoryTaskCategory,
 	return s.updateShardInfoLocked()
 }
 
+func (s *contextImpl) GetFencedUntilAt() time.Time {
+	s.RLock()
+	defer s.RUnlock()
+	return s.fencedUntilAt
+}
+
+// recordFencedUntilAtLocked must be called right after a successful write fenced by the range ID, with the time
+// read before that write started: a time read after it could be later than a newer owner's first timer tasks.
+func (s *contextImpl) recordFencedUntilAtLocked(writeStart time.Time) {
+	s.fencedUntilAt = writeStart
+}
+
 func (s *contextImpl) GetTransferProcessingQueueStates(cluster string) []*types.ProcessingQueueState {
 	s.RLock()
 	defer s.RUnlock()
@@ -715,9 +732,11 @@ func (s *contextImpl) createWorkflowExecutionLocked(
 	request.RangeID = currentRangeID
 	request.ShardID = common.Ptr(s.shardID)
 
+	writeStart := s.GetTimeSource().Now()
 	response, err := s.executionManager.CreateWorkflowExecution(ctx, request)
 	switch err.(type) {
 	case nil:
+		s.recordFencedUntilAtLocked(writeStart)
 		// Update MaxReadLevel if write to DB succeeds
 		s.updateMaxReadLevelLocked(immediateTaskMaxReadLevel)
 		s.logCreateWorkflowExecutionEvents(request)
@@ -830,9 +849,11 @@ func (s *contextImpl) updateWorkflowExecutionLocked(
 	request.RangeID = currentRangeID
 	request.ShardID = common.Ptr(s.shardID)
 
+	writeStart := s.GetTimeSource().Now()
 	resp, err := s.executionManager.UpdateWorkflowExecution(ctx, request)
 	switch err.(type) {
 	case nil:
+		s.recordFencedUntilAtLocked(writeStart)
 		// Update MaxReadLevel if write to DB succeeds
 		s.updateMaxReadLevelLocked(immediateTaskMaxReadLevel)
 		s.logUpdateWorkflowExecutionEvents(request)
@@ -950,9 +971,11 @@ func (s *contextImpl) conflictResolveWorkflowExecutionLocked(
 	currentRangeID := s.getRangeID()
 	request.RangeID = currentRangeID
 	request.ShardID = common.Ptr(s.shardID)
+	writeStart := s.GetTimeSource().Now()
 	resp, err := s.executionManager.ConflictResolveWorkflowExecution(ctx, request)
 	switch err.(type) {
 	case nil:
+		s.recordFencedUntilAtLocked(writeStart)
 		// Update MaxReadLevel if write to DB succeeds
 		s.updateMaxReadLevelLocked(immediateTaskMaxReadLevel)
 		s.logConflictResolveWorkflowExecutionEvents(request)
@@ -1152,6 +1175,7 @@ func (s *contextImpl) renewRangeLocked(isStealing bool) error {
 	if err := s.closedError(); err != nil {
 		return err
 	}
+	writeStart := s.GetTimeSource().Now()
 	err = s.GetShardManager().UpdateShard(context.Background(), &persistence.UpdateShardRequest{
 		ShardInfo:       updatedShardInfo,
 		PreviousRangeID: s.shardInfo.RangeID})
@@ -1186,6 +1210,7 @@ func (s *contextImpl) renewRangeLocked(isStealing bool) error {
 	s.immediateTaskMaxReadLevel = s.taskSequenceNumber - 1
 	atomic.StoreInt64(&s.rangeID, updatedShardInfo.RangeID)
 	s.shardInfo = updatedShardInfo
+	s.recordFencedUntilAtLocked(writeStart)
 
 	s.logger.Info("Range updated for shardID",
 		tag.ShardRangeID(s.shardInfo.RangeID),
@@ -1225,6 +1250,7 @@ func (s *contextImpl) persistShardInfoLocked(
 	updatedShardInfo := s.shardInfo.ToNilSafeCopy()
 	s.emitShardInfoMetricsLogsLocked()
 
+	writeStart := s.GetTimeSource().Now()
 	err = s.GetShardManager().UpdateShard(context.Background(), &persistence.UpdateShardRequest{
 		ShardInfo:       updatedShardInfo,
 		PreviousRangeID: s.shardInfo.RangeID,
@@ -1241,6 +1267,7 @@ func (s *contextImpl) persistShardInfoLocked(
 		}
 	} else {
 		s.lastUpdated = now
+		s.recordFencedUntilAtLocked(writeStart)
 	}
 
 	return err
@@ -1449,6 +1476,7 @@ func (s *contextImpl) allocateTimerIDsLocked(
 			}
 			ts = readCursorTS.Add(persistence.DBTimestampMinPrecision)
 		}
+		// GetFencedUntilAt relies on this: a new owner's timer tasks are due after the previous owner's last fenced write.
 		if ts.Before(now) {
 			if shouldLog {
 				s.logger.Warn("New timer generated is in the past",
@@ -1535,6 +1563,7 @@ func (s *contextImpl) ReplicateFailoverMarkers(
 	if err := s.closedError(); err != nil {
 		return err
 	}
+	writeStart := s.GetTimeSource().Now()
 	err = s.executionManager.CreateFailoverMarkerTasks(
 		ctx,
 		&persistence.CreateFailoverMarkersRequest{
@@ -1545,6 +1574,7 @@ func (s *contextImpl) ReplicateFailoverMarkers(
 	)
 	switch err.(type) {
 	case nil:
+		s.recordFencedUntilAtLocked(writeStart)
 		// Update MaxReadLevel if write to DB succeeds
 		s.updateMaxReadLevelLocked(immediateTaskMaxReadLevel)
 	case *persistence.ShardOwnershipLostError:
@@ -1697,6 +1727,7 @@ func (s *contextImpl) reinjectHistoryTasksLocked(
 	if err := s.closedError(); err != nil {
 		return err
 	}
+	writeStart := s.GetTimeSource().Now()
 	err := s.executionManager.CreateHistoryTasks(
 		ctx,
 		&persistence.CreateHistoryTasksRequest{
@@ -1706,6 +1737,7 @@ func (s *contextImpl) reinjectHistoryTasksLocked(
 		},
 	)
 	if err == nil {
+		s.recordFencedUntilAtLocked(writeStart)
 		// Update MaxReadLevel if write to DB succeeds
 		s.updateMaxReadLevelLocked(immediateTaskMaxReadLevel)
 	} else if errors.As(err, new(*persistence.ShardOwnershipLostError)) {

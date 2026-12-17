@@ -312,6 +312,20 @@ func (mr *MockContextMockRecorder) GetExecutionManager() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetExecutionManager", reflect.TypeOf((*MockContext)(nil).GetExecutionManager))
 }
 
+// GetFencedUntilAt mocks base method.
+func (m *MockContext) GetFencedUntilAt() time.Time {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetFencedUntilAt")
+	ret0, _ := ret[0].(time.Time)
+	return ret0
+}
+
+// GetFencedUntilAt indicates an expected call of GetFencedUntilAt.
+func (mr *MockContextMockRecorder) GetFencedUntilAt() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetFencedUntilAt", reflect.TypeOf((*MockContext)(nil).GetFencedUntilAt))
+}
+
 // GetHistoryManager mocks base method.
 func (m *MockContext) GetHistoryManager() persistence.HistoryManager {
 	m.ctrl.T.Helper()
