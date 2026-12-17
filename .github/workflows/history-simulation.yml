@@ -15,6 +15,7 @@ jobs:
         scenario:
           - default
           - queuev2_split
+          - queuev2_scheduled_cache_shadow
     continue-on-error: ${{ matrix.experimental == true }}
 
     steps:
