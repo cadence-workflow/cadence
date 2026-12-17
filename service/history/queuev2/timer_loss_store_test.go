@@ -8,6 +8,7 @@ package queuev2
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -104,4 +105,122 @@ func sortedKeys(m map[int64]persistence.Task) []int64 {
 	}
 	sort.Slice(ids, func(i, j int) bool { return m[ids[i]].GetTaskKey().Less(m[ids[j]].GetTaskKey()) })
 	return ids
+}
+
+func (s *simStore) getShard() (*persistence.GetShardResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.logf("GetShard: range %d, timer ack %s", s.row.RangeID, ts(s.row.TimerAckLevel))
+	return &persistence.GetShardResponse{ShardInfo: s.row.ToNilSafeCopy()}, nil
+}
+
+// updateShard is conditional on the range ID and writes the whole row, like the real update.
+func (s *simStore) updateShard(req *persistence.UpdateShardRequest) error {
+	if req.ShardInfo.RangeID > req.PreviousRangeID {
+		s.wait(opRenew)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.row.RangeID != req.PreviousRangeID {
+		s.logf("UpdateShard fenced: row range %d, expected %d", s.row.RangeID, req.PreviousRangeID)
+		return &persistence.ShardOwnershipLostError{Msg: "range ID mismatch"}
+	}
+	s.logf("UpdateShard: range %d->%d, timer ack %s->%s", s.row.RangeID, req.ShardInfo.RangeID, ts(s.row.TimerAckLevel), ts(req.ShardInfo.TimerAckLevel))
+	s.row = req.ShardInfo.ToNilSafeCopy()
+	return nil
+}
+
+func (s *simStore) updateWorkflow(req *persistence.UpdateWorkflowExecutionRequest) (*persistence.UpdateWorkflowExecutionResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mode := s.nextWrite
+	s.nextWrite = writeOK
+	tasks := req.UpdateWorkflowMutation.TasksByCategory[persistence.HistoryTaskCategoryTimer]
+	switch {
+	case mode == writeTimeoutLate:
+		s.pending = append(s.pending, &pendingWrite{rangeID: req.RangeID, tasks: tasks})
+		s.logf("write timed out, may land later: %s", describe(tasks))
+	case mode == writeTimeoutLost:
+		s.logf("write timed out, never lands: %s", describe(tasks))
+	case s.row.RangeID != req.RangeID:
+		s.logf("write fenced: row range %d, write range %d", s.row.RangeID, req.RangeID)
+		return nil, &persistence.ShardOwnershipLostError{Msg: "range ID mismatch"}
+	default:
+		s.landLocked("write landed", tasks)
+		return &persistence.UpdateWorkflowExecutionResponse{}, nil
+	}
+	return nil, &persistence.TimeoutError{Msg: "simulated timeout"}
+}
+
+// landPending lands the i-th timed-out write if the shard row still has its range ID, because the
+// real write is conditional on it.
+func (s *simStore) landPending(i int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.pending[i]
+	s.pending = append(s.pending[:i], s.pending[i+1:]...)
+	if s.row.RangeID != p.rangeID {
+		s.logf("late write fenced: row range %d, write range %d", s.row.RangeID, p.rangeID)
+		return
+	}
+	s.landLocked("timed-out write landed", p.tasks)
+}
+
+func (s *simStore) landLocked(what string, tasks []persistence.Task) {
+	for _, t := range tasks {
+		s.timers[t.GetTaskID()] = t
+		s.landed[t.GetTaskID()] = t
+	}
+	s.logf("%s: %s", what, describe(tasks))
+}
+
+// getTasks filters on the timestamp only, [min, max), and orders by (timestamp, task ID), like the
+// real timer query. The page token is the ID of the last task returned.
+func (s *simStore) getTasks(req *persistence.GetHistoryTasksRequest) (*persistence.GetHistoryTasksResponse, error) {
+	s.mu.Lock()
+	minTS, maxTS := req.InclusiveMinTaskKey.GetScheduledTime(), req.ExclusiveMaxTaskKey.GetScheduledTime()
+	var after *persistence.HistoryTaskKey
+	if req.NextPageToken != nil {
+		id, err := strconv.ParseInt(string(req.NextPageToken), 10, 64)
+		if err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
+		k := s.landed[id].GetTaskKey()
+		after = &k
+	}
+	var out []persistence.Task
+	var token []byte
+	for _, id := range sortedKeys(s.timers) {
+		t := s.timers[id]
+		if v := t.GetVisibilityTimestamp(); v.Before(minTS) || !v.Before(maxTS) || (after != nil && !after.Less(t.GetTaskKey())) {
+			continue
+		}
+		if len(out) == req.PageSize {
+			token = []byte(strconv.FormatInt(out[len(out)-1].GetTaskID(), 10))
+			break
+		}
+		out = append(out, t)
+	}
+	s.logf("read [%s,%s): %s", ts(minTS), ts(maxTS), describe(out))
+	s.mu.Unlock()
+	s.wait(opRead)
+	return &persistence.GetHistoryTasksResponse{Tasks: out, NextPageToken: token}, nil
+}
+
+// rangeDelete has no range ID check, like production: the request has no range ID.
+func (s *simStore) rangeDelete(req *persistence.RangeCompleteHistoryTaskRequest) (*persistence.RangeCompleteHistoryTaskResponse, error) {
+	s.wait(opDelete)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	minTS, maxTS := req.InclusiveMinTaskKey.GetScheduledTime(), req.ExclusiveMaxTaskKey.GetScheduledTime()
+	var removed []int64
+	for _, id := range sortedKeys(s.timers) {
+		if v := s.timers[id].GetVisibilityTimestamp(); !v.Before(minTS) && v.Before(maxTS) {
+			delete(s.timers, id)
+			removed = append(removed, id)
+		}
+	}
+	s.logf("range delete [%s,%s): removed %v", ts(minTS), ts(maxTS), removed)
+	return &persistence.RangeCompleteHistoryTaskResponse{TasksCompleted: persistence.UnknownNumRowsAffected}, nil
 }
