@@ -16,6 +16,7 @@ import (
 	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/types"
+	"github.com/uber/cadence/service/history/config"
 	"github.com/uber/cadence/service/history/shard"
 	"github.com/uber/cadence/service/history/task"
 )
@@ -365,6 +366,84 @@ func TestQueueBase_UpdateQueueState(t *testing.T) {
 				})
 
 				return mockShard, mockTaskProcessor, mockTimeSource, mockVirtualQueueManager, mockMonitor, mockMitigator
+			},
+		},
+		{
+			name:                     "Timer queue deletes only up to FencedUntilAt minus the max time shift",
+			category:                 persistence.HistoryTaskCategoryTimer,
+			initialExclusiveAckLevel: persistence.NewHistoryTaskKey(time.Unix(100, 0), 0),
+			initialVirtualSliceState: VirtualSliceState{
+				Range: Range{
+					InclusiveMinTaskKey: persistence.MaximumHistoryTaskKey,
+					ExclusiveMaxTaskKey: persistence.MaximumHistoryTaskKey,
+				},
+				Predicate: NewUniversalPredicate(),
+			},
+			expectedExclusiveAckLevel: persistence.NewHistoryTaskKey(time.Unix(150, 0), 0),
+			setupMocks: func(ctrl *gomock.Controller) (*shard.MockContext, *task.MockProcessor, clock.TimeSource, *MockVirtualQueueManager, *MockMonitor, *MockMitigator) {
+				mockShard := shard.NewMockContext(ctrl)
+				mockExecutionManager := persistence.NewMockExecutionManager(ctrl)
+				mockVirtualQueueManager := NewMockVirtualQueueManager(ctrl)
+				mockMonitor := NewMockMonitor(ctrl)
+
+				mockMonitor.EXPECT().GetTotalPendingTaskCount().Return(100)
+				mockShard.EXPECT().GetFencedUntilAt().Return(time.Unix(151, 0))
+				mockShard.EXPECT().GetConfig().Return(&config.Config{TimerProcessorMaxTimeShift: dynamicproperties.GetDurationPropertyFn(time.Second)})
+				mockShard.EXPECT().GetShardID().Return(0)
+				mockShard.EXPECT().GetExecutionManager().Return(mockExecutionManager)
+				mockExecutionManager.EXPECT().RangeCompleteHistoryTask(gomock.Any(), &persistence.RangeCompleteHistoryTaskRequest{
+					TaskCategory:        persistence.HistoryTaskCategoryTimer,
+					InclusiveMinTaskKey: persistence.NewHistoryTaskKey(time.Unix(100, 0), 0),
+					ExclusiveMaxTaskKey: persistence.NewHistoryTaskKey(time.Unix(150, 0), 0),
+					PageSize:            100,
+					ShardID:             common.Ptr(0),
+				}).Return(&persistence.RangeCompleteHistoryTaskResponse{TasksCompleted: 10}, nil)
+				mockShard.EXPECT().UpdateQueueState(persistence.HistoryTaskCategoryTimer, gomock.Any()).Return(nil)
+				mockVirtualQueueManager.EXPECT().UpdateAndGetState().Return(map[int64][]VirtualSliceState{
+					1: {{
+						Range: Range{
+							InclusiveMinTaskKey: persistence.NewHistoryTaskKey(time.Unix(200, 0), 0),
+							ExclusiveMaxTaskKey: persistence.MaximumHistoryTaskKey,
+						},
+						Predicate: NewUniversalPredicate(),
+					}},
+				})
+
+				return mockShard, task.NewMockProcessor(ctrl), clock.NewMockedTimeSource(), mockVirtualQueueManager, mockMonitor, NewMockMitigator(ctrl)
+			},
+		},
+		{
+			name:                     "Timer queue deletes nothing before the first successful write",
+			category:                 persistence.HistoryTaskCategoryTimer,
+			initialExclusiveAckLevel: persistence.NewHistoryTaskKey(time.Unix(100, 0), 0),
+			initialVirtualSliceState: VirtualSliceState{
+				Range: Range{
+					InclusiveMinTaskKey: persistence.MaximumHistoryTaskKey,
+					ExclusiveMaxTaskKey: persistence.MaximumHistoryTaskKey,
+				},
+				Predicate: NewUniversalPredicate(),
+			},
+			expectedExclusiveAckLevel: persistence.NewHistoryTaskKey(time.Unix(100, 0), 0),
+			setupMocks: func(ctrl *gomock.Controller) (*shard.MockContext, *task.MockProcessor, clock.TimeSource, *MockVirtualQueueManager, *MockMonitor, *MockMitigator) {
+				mockShard := shard.NewMockContext(ctrl)
+				mockVirtualQueueManager := NewMockVirtualQueueManager(ctrl)
+				mockMonitor := NewMockMonitor(ctrl)
+
+				mockMonitor.EXPECT().GetTotalPendingTaskCount().Return(100)
+				mockShard.EXPECT().GetFencedUntilAt().Return(time.Time{})
+				mockShard.EXPECT().GetConfig().Return(&config.Config{TimerProcessorMaxTimeShift: dynamicproperties.GetDurationPropertyFn(time.Second)})
+				mockShard.EXPECT().UpdateQueueState(persistence.HistoryTaskCategoryTimer, gomock.Any()).Return(nil)
+				mockVirtualQueueManager.EXPECT().UpdateAndGetState().Return(map[int64][]VirtualSliceState{
+					1: {{
+						Range: Range{
+							InclusiveMinTaskKey: persistence.NewHistoryTaskKey(time.Unix(200, 0), 0),
+							ExclusiveMaxTaskKey: persistence.MaximumHistoryTaskKey,
+						},
+						Predicate: NewUniversalPredicate(),
+					}},
+				})
+
+				return mockShard, task.NewMockProcessor(ctrl), clock.NewMockedTimeSource(), mockVirtualQueueManager, mockMonitor, NewMockMitigator(ctrl)
 			},
 		},
 	}

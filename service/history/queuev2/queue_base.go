@@ -297,6 +297,13 @@ func (q *queueBase) updateQueueState(ctx context.Context) {
 	// TODO: review the metrics and remove this comment or change the metric from gauge to histogram
 	q.metricsScope.UpdateGauge(metrics.PendingTaskGauge, float64(pendingTaskCount))
 
+	if q.category == persistence.HistoryTaskCategoryTimer {
+		// The timer range delete has no range ID check (#8889): delete only timer tasks due before this host last proved it
+		// owns the shard, so a host that lost the shard can't delete the new owner's timers. The margin covers clock skew.
+		fencedUntil := q.shard.GetFencedUntilAt().Add(-q.shard.GetConfig().TimerProcessorMaxTimeShift())
+		newExclusiveAckLevel = persistence.MinHistoryTaskKey(newExclusiveAckLevel, persistence.NewHistoryTaskKey(fencedUntil, 0))
+	}
+
 	q.logger.Debug("complete history tasks", tag.Dynamic("oldExclusiveAckLevel", q.exclusiveAckLevel), tag.Dynamic("newExclusiveAckLevel", newExclusiveAckLevel))
 	if newExclusiveAckLevel.Compare(q.exclusiveAckLevel) > 0 {
 		q.metricsScope.IncCounter(metrics.TaskBatchCompleteCounter)

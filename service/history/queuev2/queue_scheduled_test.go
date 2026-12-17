@@ -20,6 +20,7 @@ import (
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/types"
 	hcommon "github.com/uber/cadence/service/history/common"
+	"github.com/uber/cadence/service/history/config"
 	"github.com/uber/cadence/service/history/shard"
 	"github.com/uber/cadence/service/history/task"
 )
@@ -79,6 +80,8 @@ func TestScheduledQueue_LifeCycle(t *testing.T) {
 	mockQueueReader.EXPECT().LookAHead(gomock.Any(), gomock.Any()).Return(&LookAHeadResponse{}, nil).AnyTimes()
 	mockShard.EXPECT().UpdateIfNeededAndGetQueueMaxReadLevel(persistence.HistoryTaskCategoryTimer, cluster.TestCurrentClusterName).Return(persistence.NewHistoryTaskKey(time.Now(), 10)).AnyTimes()
 	mockShard.EXPECT().UpdateQueueState(persistence.HistoryTaskCategoryTimer, gomock.Any()).Return(nil).AnyTimes()
+	mockShard.EXPECT().GetFencedUntilAt().Return(mockTimeSource.Now()).AnyTimes()
+	mockShard.EXPECT().GetConfig().Return(config.NewForTest()).AnyTimes()
 
 	options := &Options{
 		DeleteBatchSize:                      dynamicproperties.GetIntPropertyFn(100),
