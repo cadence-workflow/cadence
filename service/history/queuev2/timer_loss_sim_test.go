@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	"github.com/uber/cadence/common/cache"
@@ -13,10 +14,13 @@ import (
 	"github.com/uber/cadence/common/log"
 	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/persistence"
+	ctask "github.com/uber/cadence/common/task"
+	hcommon "github.com/uber/cadence/service/history/common"
 	"github.com/uber/cadence/service/history/config"
 	"github.com/uber/cadence/service/history/engine"
 	hresource "github.com/uber/cadence/service/history/resource"
 	"github.com/uber/cadence/service/history/shard"
+	"github.com/uber/cadence/service/history/task"
 )
 
 // hostResource replaces the testify persistence mocks of resource.Test with the fake database.
@@ -108,4 +112,109 @@ func newSim(t *testing.T) *sim {
 	res.MembershipResolver.EXPECT().Lookup(gomock.Any(), gomock.Any()).Return(res.GetHostInfo(), nil).AnyTimes()
 	s.h = &simHost{res: &hostResource{Test: res, em: em, sm: sm}, clk: clk}
 	return s
+}
+
+// acquire loads the shard through the real shard controller: GetShard, then UpdateShard with a new
+// range ID. The engine factory builds the queue stack on the new shard context.
+func (s *sim) acquire() {
+	h := s.h
+	factory := shard.NewMockEngineFactory(s.ctrl)
+	factory.EXPECT().CreateEngine(gomock.Any()).DoAndReturn(func(sc shard.Context) engine.Engine {
+		s.buildStack(sc)
+		return h.eng
+	})
+	_, err := shard.NewShardController(h.res, factory, s.cfg, nil).GetEngineForShard(0)
+	require.NoError(s.t, err)
+}
+
+// buildStack builds the cached timer queue like timer_queue_factory.go, without starting it.
+func (s *sim) buildStack(sc shard.Context) {
+	h := s.h
+	h.sh = sc
+	scope := sc.GetMetricsClient().Scope(metrics.TimerQueueProcessorV2Scope)
+	opts := &Options{
+		PageSize:                           s.cfg.TimerTaskBatchSize,
+		DeleteBatchSize:                    s.cfg.TimerTaskDeleteBatchSize,
+		MaxPollRPS:                         s.cfg.TimerProcessorMaxPollRPS,
+		MaxPollInterval:                    s.cfg.TimerProcessorMaxPollInterval,
+		MaxPollIntervalJitterCoefficient:   s.cfg.TimerProcessorMaxPollIntervalJitterCoefficient,
+		UpdateAckInterval:                  s.cfg.TimerProcessorUpdateAckInterval,
+		UpdateAckIntervalJitterCoefficient: s.cfg.TimerProcessorUpdateAckIntervalJitterCoefficient,
+		MaxPendingTasksCount:               s.cfg.QueueMaxPendingTaskCount,
+		CriticalPendingTaskCount:           s.cfg.QueueCriticalPendingTaskCount,
+		EnablePendingTaskCountAlert:        func() bool { return false },
+		MaxVirtualQueueCount:               s.cfg.QueueMaxVirtualQueueCount,
+	}
+	dbReader := NewQueueReader(sc, persistence.HistoryTaskCategoryTimer, opts.MaxPollInterval, opts.MaxPollIntervalJitterCoefficient)
+	h.reader = newCachedScheduledQueueReader(dbReader, newInMemQueue(), sc, scope)
+	q := newScheduledQueue(sc, persistence.HistoryTaskCategoryTimer, task.NewMockProcessor(s.ctrl), task.NewMockExecutor(s.ctrl),
+		log.NewNoop(), sc.GetMetricsClient(), scope, h.reader, opts)
+	h.qb = q.base
+	h.qb.updateQueueStateTimer = h.clk.NewTimer(time.Hour)
+	h.qb.taskInitializer = s.taskInit
+	h.qb.virtualQueueManager = s.virtualQueueManager()
+	cq := newCachedQueue(q, q.base, h.reader)
+	h.eng = engine.NewMockEngine(s.ctrl)
+	h.eng.EXPECT().Start().AnyTimes()
+	h.eng.EXPECT().Stop().AnyTimes()
+	h.eng.EXPECT().NotifyNewTimerTasks(gomock.Any()).DoAndReturn(func(info *hcommon.NotifyTaskInfo) {
+		cq.NotifyNewTask("", info)
+	}).AnyTimes()
+	sc.SetEngine(h.eng)
+}
+
+// virtualQueueManager keeps the slices in h.slices. A new slice is merged into the last one, except
+// for the first slice and once per VirtualSliceForceAppendInterval, like appendOrMergeSlice.
+func (s *sim) virtualQueueManager() VirtualQueueManager {
+	h := s.h
+	m := NewMockVirtualQueueManager(s.ctrl)
+	m.EXPECT().AddNewVirtualSliceToRootQueue(gomock.Any()).DoAndReturn(func(sl VirtualSlice) {
+		if now := h.clk.Now(); len(h.slices) == 0 || now.After(h.nextForce) {
+			h.slices = append(h.slices, sl)
+			h.nextForce = now.Add(s.cfg.VirtualSliceForceAppendInterval())
+			return
+		}
+		if merged, ok := h.slices[len(h.slices)-1].TryMergeWithVirtualSlice(sl); ok {
+			h.slices = append(h.slices[:len(h.slices)-1], merged...)
+			return
+		}
+		h.slices = append(h.slices, sl)
+	}).AnyTimes()
+	m.EXPECT().UpdateAndGetState().DoAndReturn(func() map[int64][]VirtualSliceState {
+		var states []VirtualSliceState
+		kept := h.slices[:0]
+		for _, sl := range h.slices {
+			if st := sl.UpdateAndGetState(); !sl.IsEmpty() {
+				kept = append(kept, sl)
+				states = append(states, st)
+			}
+		}
+		h.slices = kept
+		return map[int64][]VirtualSliceState{rootQueueID: states}
+	}).AnyTimes()
+	m.EXPECT().GetMinReadLevel().DoAndReturn(func() persistence.HistoryTaskKey {
+		minKey := persistence.MaximumHistoryTaskKey
+		for _, sl := range h.slices {
+			minKey = persistence.MinHistoryTaskKey(minKey, sl.GetReadLevel())
+		}
+		return minKey
+	}).AnyTimes()
+	return m
+}
+
+// taskInit makes a task mock for each task that a slice reads. fire acks it.
+func (s *sim) taskInit(t persistence.Task) task.Task {
+	d := &deliveredTask{id: t.GetTaskID()}
+	m := task.NewMockTask(s.ctrl)
+	m.EXPECT().GetTaskKey().Return(t.GetTaskKey()).AnyTimes()
+	m.EXPECT().GetDomainID().Return("d").AnyTimes()
+	m.EXPECT().State().DoAndReturn(func() ctask.State {
+		if d.acked {
+			return ctask.TaskStateAcked
+		}
+		return ctask.TaskStatePending
+	}).AnyTimes()
+	m.EXPECT().Cancel().AnyTimes()
+	s.h.delivered = append(s.h.delivered, d)
+	return m
 }
