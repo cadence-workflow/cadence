@@ -169,6 +169,9 @@ func (c *workflowSizeChecker) failWorkflowSizeExceedsLimit() (bool, error) {
 	c.metricsScope.IntExponentialHistogram(metrics.HistoryCountHistogram, historyCount)
 
 	if historySize > c.historySizeLimitError || historyCount > c.historyCountLimitError {
+		if historySize > c.historySizeLimitError {
+			c.metricsScope.IncCounter(metrics.HistorySizeExceedLimit)
+		}
 		executionInfo := c.mutableState.GetExecutionInfo()
 		c.logger.Error("history size exceeds error limit.",
 			tag.WorkflowDomainName(c.domainName),
