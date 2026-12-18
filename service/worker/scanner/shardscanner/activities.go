@@ -294,6 +294,7 @@ func fixerCorruptedKeysActivity(
 		MinShard:                  minShardID,
 		MaxShard:                  maxShardID,
 		ShardQueryPaginationToken: queryResult.ShardQueryPaginationToken,
+		ScannerWorkflowRunID:      params.ScannerWorkflowRunID,
 	}, nil
 }
 

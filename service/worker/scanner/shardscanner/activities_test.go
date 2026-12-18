@@ -406,6 +406,7 @@ func (s *activitiesSuite) TestFixerCorruptedKeysActivity() {
 		},
 	}
 	queryResultData, err := json.Marshal(queryResult)
+	scannerRunID := uuid.New()
 	response := &shared.ListClosedWorkflowExecutionsResponse{
 		Executions: []*shared.WorkflowExecutionInfo{
 			{
@@ -414,7 +415,7 @@ func (s *activitiesSuite) TestFixerCorruptedKeysActivity() {
 			{
 				Execution: &shared.WorkflowExecution{
 					WorkflowId: common.StringPtr("test-list-workflow-id"),
-					RunId:      common.StringPtr(uuid.New()),
+					RunId:      common.StringPtr(scannerRunID),
 				},
 				Type: &shared.WorkflowType{
 					Name: common.StringPtr("test-list-workflow-type"),
@@ -437,6 +438,7 @@ func (s *activitiesSuite) TestFixerCorruptedKeysActivity() {
 	s.NoError(err)
 	fixerResult := &FixerCorruptedKeysActivityResult{}
 	s.NoError(fixerResultValue.Get(&fixerResult))
+	s.Equal(scannerRunID, fixerResult.ScannerWorkflowRunID)
 	s.Equal(1, *fixerResult.MinShard)
 	s.Equal(3, *fixerResult.MaxShard)
 	s.Equal(ShardQueryPaginationToken{
