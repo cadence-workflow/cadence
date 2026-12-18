@@ -687,8 +687,8 @@ func AdminRefreshWorkflowTasks(c *cli.Context) error {
 
 	domain := c.String(FlagDomain)
 	domainID := c.String(FlagDomainID)
-	if (domain == "") == (domainID == "") {
-		return commoncli.Problem("Required flag not found", fmt.Errorf("exactly one of %s or %s is required", FlagDomain, FlagDomainID))
+	if domain == "" && domainID == "" {
+		return commoncli.Problem("Required flag not found", fmt.Errorf("one of %s or %s is required", FlagDomain, FlagDomainID))
 	}
 	wid, err := getRequiredOption(c, FlagWorkflowID)
 	if err != nil {

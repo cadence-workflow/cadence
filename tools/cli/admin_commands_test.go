@@ -356,17 +356,33 @@ func TestAdminRefreshWorkflowTasks(t *testing.T) {
 			errContains: "Refresh workflow task failed",
 		},
 		{
-			name: "both domain and domain_id provided",
+			name: "domain_id takes precedence when both domain and domain_id are provided",
 			testSetup: func(td *cliTestData) *cli.Context {
-				return clitest.NewCLIContext(
+				cliCtx := clitest.NewCLIContext(
 					t,
 					td.app,
-					clitest.StringArgument(FlagDomain, testDomain),
+					clitest.StringArgument(FlagDomain, "ignored-domain"),
 					clitest.StringArgument(FlagDomainID, testDomainID),
 					clitest.StringArgument(FlagWorkflowID, testWorkflowID),
+					clitest.StringArgument(FlagRunID, testRunID),
 				)
+
+				td.mockFrontendClient.EXPECT().DescribeDomain(gomock.Any(), &types.DescribeDomainRequest{
+					UUID: common.StringPtr(testDomainID),
+				}).Return(&types.DescribeDomainResponse{
+					DomainInfo: &types.DomainInfo{Name: testDomain, UUID: testDomainID},
+				}, nil)
+				td.mockAdminClient.EXPECT().RefreshWorkflowTasks(gomock.Any(), &types.RefreshWorkflowTasksRequest{
+					Domain: testDomain,
+					Execution: &types.WorkflowExecution{
+						WorkflowID: testWorkflowID,
+						RunID:      testRunID,
+					},
+				}).Return(nil)
+
+				return cliCtx
 			},
-			errContains: "exactly one of domain or domain_id is required",
+			expectedOutput: "Refresh workflow task succeeded.\n",
 		},
 		{
 			name: "domain_id provided instead of domain",
