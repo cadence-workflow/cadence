@@ -2615,7 +2615,9 @@ const (
 	// Allowed filters: ShardID
 	AsyncWorkflowQueueConsumerEnabled
 
-	// EnableReappliedSignalOrigin enables writing origins for reapplied signals after all history servers in the replication topology have been upgraded.
+	// EnableReappliedSignalOrigin is a temporary flag for testing and quick rollback of persisted signal origins.
+	// Enable it only after all history servers in the replication topology have been upgraded.
+	// Remove it once the fix is stable.
 	// KeyName: history.enableReappliedSignalOrigin
 	// Value type: Bool
 	// Default value: false
@@ -5314,7 +5316,7 @@ var BoolKeys = map[BoolKey]DynamicBool{
 	},
 	EnableReappliedSignalOrigin: {
 		KeyName:      "history.enableReappliedSignalOrigin",
-		Description:  "Write origins for reapplied signals. Enable after all history servers in the replication topology have been upgraded.",
+		Description:  "Temporary flag for testing and quick rollback of persisted signal origins. Enable only after all history servers in the replication topology have been upgraded. Remove once the fix is stable.",
 		DefaultValue: false,
 	},
 	UseNewInitialFailoverVersion: {

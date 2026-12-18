@@ -23,7 +23,6 @@ package cassandra
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -32,11 +31,13 @@ import (
 	gogocql "github.com/gocql/gocql"
 
 	"github.com/uber/cadence/common"
+	"github.com/uber/cadence/common/codec"
 	"github.com/uber/cadence/common/constants"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/persistence/nosql/nosqlplugin"
 	"github.com/uber/cadence/common/persistence/nosql/nosqlplugin/cassandra/gocql"
 	"github.com/uber/cadence/common/types"
+	"github.com/uber/cadence/common/types/mapper/thrift"
 )
 
 func executeCreateWorkflowBatchTransaction(
@@ -1807,16 +1808,17 @@ func writeAppliedSignalOrigins(batch gocql.Batch, shardID int, domainID, workflo
 	if len(origins) == 0 && !replace {
 		return nil
 	}
-	var values []string
+	encoder := codec.NewThriftRWEncoder()
+	var values [][]byte
 	if len(origins) > 0 {
-		values = make([]string, 0, len(origins))
+		values = make([][]byte, 0, len(origins))
 	}
 	for _, origin := range origins {
-		value, err := json.Marshal(origin)
+		value, err := encoder.Encode(thrift.FromHistoryEventReference(&origin))
 		if err != nil {
-			return err
+			return fmt.Errorf("encode applied signal origin: %w", err)
 		}
-		values = append(values, string(value))
+		values = append(values, value)
 	}
 	assignment := "applied_signals_origins + ?"
 	if replace {

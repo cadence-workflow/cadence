@@ -1,1 +1,1 @@
-ALTER TABLE executions ADD applied_signals_origins set<text>;
+ALTER TABLE executions ADD applied_signals_origins set<blob>;

@@ -573,13 +573,17 @@ func (s *mutableStateSuite) TestEventReapplied() {
 }
 
 func TestReappliedSignalOriginSurvivesLoadAndReplay(t *testing.T) {
+	scope := tally.NewTestScope("test", nil)
+	metricsClient := metrics.NewClient(scope, metrics.History, metrics.MigrationConfig{})
 	ctrl := gomock.NewController(t)
 	cfg := config.NewForTest()
 	cfg.EnableReappliedSignalOrigin = dynamicproperties.GetBoolPropertyFn(true)
 	testShard := shard.NewTestContext(t, ctrl, &persistence.ShardInfo{ShardID: 0, RangeID: 1}, cfg)
 	domain := constants.TestLocalDomainEntry
 	newState := func() *mutableStateBuilder {
-		return newMutableStateBuilder(testShard, log.NewNoop(), domain, domain.GetFailoverVersion())
+		state := newMutableStateBuilder(testShard, log.NewNoop(), domain, domain.GetFailoverVersion())
+		state.metricsClient = metricsClient
+		return state
 	}
 	source := &types.HistoryEvent{
 		ID: 9, Version: 2,
@@ -599,6 +603,8 @@ func TestReappliedSignalOriginSurvivesLoadAndReplay(t *testing.T) {
 	require.Nil(t, source.GetWorkflowExecutionSignaledEventAttributes().Origin)
 	require.True(t, state.IsResourceDuplicated(originalKey))
 	require.NoError(t, state.FlushBufferedEvents())
+	_, err = state.prepareEventsAndReplicationTasks(TransactionPolicyActive)
+	require.NoError(t, err)
 
 	reloaded := newState()
 	reloaded.Load(context.Background(), state.CopyToPersistence())
@@ -608,6 +614,11 @@ func TestReappliedSignalOriginSurvivesLoadAndReplay(t *testing.T) {
 	require.NoError(t, rebuilt.ReplicateWorkflowExecutionSignaled(reapplied))
 	require.True(t, rebuilt.IsResourceDuplicated(originalKey))
 	require.Equal(t, originalKey, SignalReapplyDedupID(reapplied, "intermediate-run"))
+	_, err = rebuilt.prepareEventsAndReplicationTasks(TransactionPolicyPassive)
+	require.NoError(t, err)
+	counter := scope.Snapshot().Counters()["test.applied_signal_origin_recorded_count+operation=EventReapplication"]
+	require.NotNil(t, counter)
+	require.EqualValues(t, 1, counter.Value())
 
 	reset := newState()
 	copied, err := reset.AddReappliedWorkflowExecutionSignaled(reapplied, "intermediate-run")
@@ -687,9 +698,14 @@ func TestBufferedReappliedSignalDeduplication(t *testing.T) {
 					PutEvent(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any())
 				testShard.Resource.DomainCache.EXPECT().GetDomainByID(gomock.Any()).Return(domain, nil).AnyTimes()
 			}
+			scope := tally.NewTestScope("test", nil)
+			metricsClient := metrics.NewClient(scope, metrics.History, metrics.MigrationConfig{})
 			newState := func() *mutableStateBuilder {
-				return newMutableStateBuilder(testShard, log.NewNoop(), domain, domain.GetFailoverVersion())
+				state := newMutableStateBuilder(testShard, log.NewNoop(), domain, domain.GetFailoverVersion())
+				state.metricsClient = metricsClient
+				return state
 			}
+			const counterKey = "test.applied_signal_origin_recorded_count+operation=EventReapplication"
 			state := newState()
 			state.executionInfo.State = persistence.WorkflowStateRunning
 			state.executionInfo.NextEventID = 9
@@ -711,6 +727,9 @@ func TestBufferedReappliedSignalDeduplication(t *testing.T) {
 
 			// Close the first transaction while the decision is still running, then reload its buffer.
 			require.NoError(t, state.FlushBufferedEvents())
+			_, err = state.prepareEventsAndReplicationTasks(TransactionPolicyActive)
+			require.NoError(t, err)
+			require.NotContains(t, scope.Snapshot().Counters(), counterKey)
 			require.NoError(t, state.cleanupTransaction())
 			reloaded := newState()
 			reloaded.Load(t.Context(), state.CopyToPersistence())
@@ -727,6 +746,16 @@ func TestBufferedReappliedSignalDeduplication(t *testing.T) {
 			require.Equal(t, !tc.terminate, slices.ContainsFunc(reloaded.hBuilder.history, func(event *types.HistoryEvent) bool {
 				return event.GetEventType() == types.EventTypeWorkflowExecutionSignaled
 			}))
+
+			_, err = reloaded.prepareEventsAndReplicationTasks(TransactionPolicyActive)
+			require.NoError(t, err)
+			counter := scope.Snapshot().Counters()[counterKey]
+			if tc.terminate {
+				require.Nil(t, counter)
+			} else {
+				require.NotNil(t, counter)
+				require.EqualValues(t, 1, counter.Value())
+			}
 
 			afterFlush := newState()
 			afterFlush.Load(t.Context(), reloaded.CopyToPersistence())

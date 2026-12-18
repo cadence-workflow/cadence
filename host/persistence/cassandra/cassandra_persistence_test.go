@@ -21,7 +21,6 @@
 package cassandra
 
 import (
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -29,13 +28,16 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
+	shared "github.com/uber/cadence/.gen/go/shared"
 	"github.com/uber/cadence/common"
+	"github.com/uber/cadence/common/codec"
 	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/persistence/nosql/nosqlplugin/cassandra/gocql"
 	"github.com/uber/cadence/common/persistence/nosql/nosqlplugin/cassandra/gocql/public"
 	pt "github.com/uber/cadence/common/persistence/persistence-tests"
 	"github.com/uber/cadence/common/types"
+	"github.com/uber/cadence/common/types/mapper/thrift"
 	"github.com/uber/cadence/environment"
 	"github.com/uber/cadence/testflags"
 
@@ -188,9 +190,9 @@ func TestCassandraAppliedSignalOriginsSurviveLegacyWrite(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, applied)
 
-	readOrigins := func() ([]string, int64) {
+	readOrigins := func() ([][]byte, int64) {
 		t.Helper()
-		var saved []string
+		var saved [][]byte
 		var nextEventID int64
 		err := session.Query(`SELECT applied_signals_origins, next_event_id FROM executions
 			WHERE shard_id = ? AND type = 1 AND domain_id = ? AND workflow_id = ?
@@ -203,11 +205,12 @@ func TestCassandraAppliedSignalOriginsSurviveLegacyWrite(t *testing.T) {
 	}
 	saved, nextEventID := readOrigins()
 	require.EqualValues(t, 4, nextEventID)
+	encoder := codec.NewThriftRWEncoder()
 	var actual []types.HistoryEventReference
 	for _, value := range saved {
-		var origin types.HistoryEventReference
-		require.NoError(t, json.Unmarshal([]byte(value), &origin))
-		actual = append(actual, origin)
+		var origin shared.HistoryEventReference
+		require.NoError(t, encoder.Decode(value, &origin))
+		actual = append(actual, *thrift.ToHistoryEventReference(&origin))
 	}
 	require.ElementsMatch(t, origins, actual)
 

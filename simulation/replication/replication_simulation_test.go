@@ -460,14 +460,16 @@ func reapplyEvents(t *testing.T, op *simTypes.Operation, simCfg *simTypes.Replic
 		if err != nil {
 			return fmt.Errorf("serialize signal event %d in run %s: %w", op.EventID, runID, err)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		client := simCfg.MustGetAdminClient(t, op.Cluster)
 		simTypes.Logf(t, "Reapplying signal event %d (version %d) from run %s on %s to the current run on %s", op.EventID, event.Version, runID, op.SourceCluster, op.Cluster)
-		return simCfg.MustGetAdminClient(t, op.Cluster).ReapplyEvents(ctx, &types.ReapplyEventsRequest{
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err = client.ReapplyEvents(ctx, &types.ReapplyEventsRequest{
 			DomainName:        op.Domain,
 			WorkflowExecution: &types.WorkflowExecution{WorkflowID: op.WorkflowID, RunID: runID},
 			Events:            blob.ToInternal(),
 		})
+		cancel()
+		return err
 	}
 	return fmt.Errorf("signal event %d not found in run %s on %s", op.EventID, runID, op.SourceCluster)
 }
@@ -841,7 +843,8 @@ func checkHistoryEventCount(
 		count := 0
 		if err == nil {
 			var invalidOrigin *types.HistoryEvent
-			for _, event := range history {
+			for i := range history {
+				event := &history[i]
 				signal := event.GetWorkflowExecutionSignaledEventAttributes()
 				if event.GetEventType().String() != op.EventType || (op.SignalName != "" && signal.GetSignalName() != op.SignalName) {
 					continue
@@ -850,7 +853,7 @@ func checkHistoryEventCount(
 				if originRunID != "" {
 					origin := signal.GetOrigin()
 					if origin == nil || origin.RunID != originRunID || (op.EventID > 0 && origin.EventID != op.EventID) || origin.Version == event.Version {
-						invalidOrigin = &event
+						invalidOrigin = event
 					}
 				}
 			}

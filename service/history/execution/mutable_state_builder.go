@@ -1888,6 +1888,20 @@ func (e *mutableStateBuilder) prepareEventsAndReplicationTasks(
 		}
 	}
 
+	// Count origins in new active history, including signals that survived the
+	// buffer flush. Replay can rebuild the same origins without writing history.
+	if transactionPolicy == TransactionPolicyActive && e.appliedSignalOriginsAdded > 0 {
+		var originsRecorded int64
+		for _, event := range e.hBuilder.history {
+			if event.GetWorkflowExecutionSignaledEventAttributes().GetOrigin() != nil {
+				originsRecorded++
+			}
+		}
+		if originsRecorded > 0 {
+			e.metricsClient.AddCounter(metrics.HistoryReapplyEventsScope, metrics.AppliedSignalOriginRecordedCount, originsRecorded)
+		}
+	}
+
 	return workflowEventsSeq, nil
 }
 

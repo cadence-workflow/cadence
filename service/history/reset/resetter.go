@@ -537,6 +537,8 @@ func (r *workflowResetterImpl) reapplyResetAndContinueAsNewWorkflowEvents(
 	var nextRunID string
 	var err error
 
+	// Rebuilding from base history preserves the base run's cluster selection policy
+	// and start timestamp, which are the only metadata used from this execution info.
 	baseSource := resetSignalSource{info: resetMutableState.GetExecutionInfo()}
 	if baseRunID == currentRunID {
 		baseSource = currentSource

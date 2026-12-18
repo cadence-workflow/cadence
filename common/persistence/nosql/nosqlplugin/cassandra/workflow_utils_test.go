@@ -3087,9 +3087,9 @@ func TestCreateWorkflowExecution(t *testing.T) {
 					`active_cluster_selection_policy: [116 104 114 105 102 116 45 101 110 99 111 100 101 100 45 97 99 116 105 118 101 45 99 108 117 115 116 101 114 45 115 101 108 101 99 116 105 111 110 45 112 111 108 105 99 121 45 100 97 116 97], active_cluster_selection_policy_encoding: thriftrw, ` +
 					`import_source_workflow_id: sourceWorkflow1, import_source_run_id: sourceRunID1, import_timestamp: 2023-12-19T22:08:41Z, import_in_progress: true` +
 					`}, 0, 946684800000, -10, [], , {version: 0, flavor: 0, value: [] }, 0, 0, 2025-01-06T15:00:00Z) IF NOT EXISTS `,
-				`UPDATE executions SET applied_signals_origins = applied_signals_origins + [{"runId":"source-run","eventId":9,"version":2}]
+				fmt.Sprintf(`UPDATE executions SET applied_signals_origins = applied_signals_origins + %v
 		WHERE shard_id = 1000 AND type = 1 AND domain_id = domain1 AND workflow_id = workflow1 AND run_id = runid1
-		AND visibility_ts = 946684800000 AND task_id = -10`,
+		AND visibility_ts = 946684800000 AND task_id = -10`, [][]byte{[]byte(appliedSignalOriginFixture)}),
 			},
 		},
 	}

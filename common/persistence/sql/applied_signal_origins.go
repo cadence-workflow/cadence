@@ -42,7 +42,6 @@ func decodeAppliedSignalOrigins(data []byte, encoding *string) ([]types.HistoryE
 			continue
 		}
 		list := field.Value.GetList()
-		defer list.Close()
 		origins := make([]types.HistoryEventReference, 0, list.Size())
 		err := list.ForEach(func(value wire.Value) error {
 			var ref shared.HistoryEventReference
@@ -52,6 +51,7 @@ func decodeAppliedSignalOrigins(data []byte, encoding *string) ([]types.HistoryE
 			origins = append(origins, *thrift.ToHistoryEventReference(&ref))
 			return nil
 		})
+		list.Close()
 		return origins, err
 	}
 	return nil, fmt.Errorf("missing applied signal origins list")
