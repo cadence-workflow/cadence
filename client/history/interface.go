@@ -82,6 +82,8 @@ type Client interface {
 	ReplicateWorkflowPreparingEnded(context.Context, *types.ReplicateWorkflowPreparingEndedRequest, ...yarpc.CallOption) error
 	SyncShardStatus(context.Context, *types.SyncShardStatusRequest, ...yarpc.CallOption) error
 	TerminateWorkflowExecution(context.Context, *types.HistoryTerminateWorkflowExecutionRequest, ...yarpc.CallOption) error
+	ImportWorkflowExecution(context.Context, *types.HistoryImportWorkflowExecutionRequest, ...yarpc.CallOption) (*types.ImportWorkflowExecutionResponse, error)
+	CompleteImportWorkflowExecution(context.Context, *types.HistoryCompleteImportWorkflowExecutionRequest, ...yarpc.CallOption) (*types.CompleteImportWorkflowExecutionResponse, error)
 	GetFailoverInfo(context.Context, *types.GetFailoverInfoRequest, ...yarpc.CallOption) (*types.GetFailoverInfoResponse, error)
 
 	// RatelimitUpdate pushes usage info for the passed ratelimit keys, and requests updated weight info from aggregating hosts.

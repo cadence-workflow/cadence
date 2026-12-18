@@ -101,6 +101,45 @@ func (handler *clusterRedirectionHandler) BackfillSchedule(ctx context.Context, 
 	return bp2, err
 }
 
+func (handler *clusterRedirectionHandler) CompleteImportWorkflowExecution(ctx context.Context, cp1 *types.CompleteImportWorkflowExecutionRequest) (cp2 *types.CompleteImportWorkflowExecutionResponse, err error) {
+	var (
+		apiName                   = "CompleteImportWorkflowExecution"
+		cluster                   string
+		requestedConsistencyLevel types.QueryConsistencyLevel = getRequestedConsistencyLevelFromContext(ctx)
+	)
+
+	var domainEntry *cache.DomainCacheEntry
+	scope, startTime := handler.beforeCall(metrics.DCRedirectionCompleteImportWorkflowExecutionScope)
+	defer func() {
+		handler.afterCall(recover(), scope, startTime, domainEntry, cluster, &err)
+	}()
+
+	domainEntry, err = handler.domainCache.GetDomain(cp1.Domain)
+	if err != nil {
+		return nil, err
+	}
+
+	var actClSelPolicyForNewWF *types.ActiveClusterSelectionPolicy
+	var workflowExecution *types.WorkflowExecution
+
+	err = handler.redirectionPolicy.Redirect(ctx, domainEntry, workflowExecution, actClSelPolicyForNewWF, apiName, requestedConsistencyLevel, func(targetDC string) error {
+		cluster = targetDC
+		switch {
+		case targetDC == handler.currentClusterName:
+			cp2, err = handler.frontendHandler.CompleteImportWorkflowExecution(ctx, cp1)
+		default:
+			remoteClient, clientErr := handler.GetRemoteFrontendClient(targetDC)
+			if clientErr != nil {
+				return clientErr
+			}
+			cp2, err = remoteClient.CompleteImportWorkflowExecution(ctx, cp1, handler.callOptions...)
+		}
+		return err
+	})
+
+	return cp2, err
+}
+
 func (handler *clusterRedirectionHandler) CountWorkflowExecutions(ctx context.Context, cp1 *types.CountWorkflowExecutionsRequest) (cp2 *types.CountWorkflowExecutionsResponse, err error) {
 	var (
 		apiName                   = "CountWorkflowExecutions"
@@ -504,6 +543,45 @@ func (handler *clusterRedirectionHandler) GetWorkflowExecutionHistory(ctx contex
 
 func (handler *clusterRedirectionHandler) Health(ctx context.Context) (hp1 *types.HealthStatus, err error) {
 	return handler.frontendHandler.Health(ctx)
+}
+
+func (handler *clusterRedirectionHandler) ImportWorkflowExecution(ctx context.Context, ip1 *types.ImportWorkflowExecutionRequest) (ip2 *types.ImportWorkflowExecutionResponse, err error) {
+	var (
+		apiName                   = "ImportWorkflowExecution"
+		cluster                   string
+		requestedConsistencyLevel types.QueryConsistencyLevel = getRequestedConsistencyLevelFromContext(ctx)
+	)
+
+	var domainEntry *cache.DomainCacheEntry
+	scope, startTime := handler.beforeCall(metrics.DCRedirectionImportWorkflowExecutionScope)
+	defer func() {
+		handler.afterCall(recover(), scope, startTime, domainEntry, cluster, &err)
+	}()
+
+	domainEntry, err = handler.domainCache.GetDomain(ip1.Domain)
+	if err != nil {
+		return nil, err
+	}
+
+	var actClSelPolicyForNewWF *types.ActiveClusterSelectionPolicy
+	var workflowExecution *types.WorkflowExecution
+
+	err = handler.redirectionPolicy.Redirect(ctx, domainEntry, workflowExecution, actClSelPolicyForNewWF, apiName, requestedConsistencyLevel, func(targetDC string) error {
+		cluster = targetDC
+		switch {
+		case targetDC == handler.currentClusterName:
+			ip2, err = handler.frontendHandler.ImportWorkflowExecution(ctx, ip1)
+		default:
+			remoteClient, clientErr := handler.GetRemoteFrontendClient(targetDC)
+			if clientErr != nil {
+				return clientErr
+			}
+			ip2, err = remoteClient.ImportWorkflowExecution(ctx, ip1, handler.callOptions...)
+		}
+		return err
+	})
+
+	return ip2, err
 }
 
 func (handler *clusterRedirectionHandler) ListArchivedWorkflowExecutions(ctx context.Context, lp1 *types.ListArchivedWorkflowExecutionsRequest) (lp2 *types.ListArchivedWorkflowExecutionsResponse, err error) {

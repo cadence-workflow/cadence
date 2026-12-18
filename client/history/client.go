@@ -599,6 +599,48 @@ func (c *clientImpl) TerminateWorkflowExecution(
 	return err
 }
 
+func (c *clientImpl) ImportWorkflowExecution(
+	ctx context.Context,
+	request *types.HistoryImportWorkflowExecutionRequest,
+	opts ...yarpc.CallOption,
+) (*types.ImportWorkflowExecutionResponse, error) {
+	peer, err := c.peerResolver.FromWorkflowID(request.GetRequest().GetWorkflowID())
+	if err != nil {
+		return nil, err
+	}
+	var response *types.ImportWorkflowExecutionResponse
+	op := func(ctx context.Context, peer string) error {
+		response, err = c.client.ImportWorkflowExecution(ctx, request, append(opts, yarpc.WithShardKey(peer))...)
+		return err
+	}
+	err = c.executeWithRedirect(ctx, peer, op)
+	if err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+func (c *clientImpl) CompleteImportWorkflowExecution(
+	ctx context.Context,
+	request *types.HistoryCompleteImportWorkflowExecutionRequest,
+	opts ...yarpc.CallOption,
+) (*types.CompleteImportWorkflowExecutionResponse, error) {
+	peer, err := c.peerResolver.FromWorkflowID(request.GetRequest().GetWorkflowID())
+	if err != nil {
+		return nil, err
+	}
+	var response *types.CompleteImportWorkflowExecutionResponse
+	op := func(ctx context.Context, peer string) error {
+		response, err = c.client.CompleteImportWorkflowExecution(ctx, request, append(opts, yarpc.WithShardKey(peer))...)
+		return err
+	}
+	err = c.executeWithRedirect(ctx, peer, op)
+	if err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
 func (c *clientImpl) ResetWorkflowExecution(
 	ctx context.Context,
 	request *types.HistoryResetWorkflowExecutionRequest,

@@ -69,6 +69,22 @@ func (h *apiHandler) BackfillSchedule(ctx context.Context, bp1 *types.BackfillSc
 	return h.wrapped.BackfillSchedule(ctx, bp1)
 }
 
+func (h *apiHandler) CompleteImportWorkflowExecution(ctx context.Context, cp1 *types.CompleteImportWorkflowExecutionRequest) (cp2 *types.CompleteImportWorkflowExecutionResponse, err error) {
+	if cp1 == nil {
+		err = validate.ErrRequestNotSet
+		return
+	}
+	if cp1.GetDomain() == "" {
+		err = validate.ErrDomainNotSet
+		return
+	}
+	if limitErr := h.allowDomain(ctx, ratelimitTypeUser, quotas.Info{Domain: cp1.GetDomain()}); limitErr != nil {
+		err = limitErr
+		return
+	}
+	return h.wrapped.CompleteImportWorkflowExecution(ctx, cp1)
+}
+
 func (h *apiHandler) CountWorkflowExecutions(ctx context.Context, cp1 *types.CountWorkflowExecutionsRequest) (cp2 *types.CountWorkflowExecutionsResponse, err error) {
 	if cp1 == nil {
 		err = validate.ErrRequestNotSet
@@ -299,6 +315,22 @@ func (h *apiHandler) GetWorkflowExecutionHistory(ctx context.Context, gp1 *types
 
 func (h *apiHandler) Health(ctx context.Context) (hp1 *types.HealthStatus, err error) {
 	return h.wrapped.Health(ctx)
+}
+
+func (h *apiHandler) ImportWorkflowExecution(ctx context.Context, ip1 *types.ImportWorkflowExecutionRequest) (ip2 *types.ImportWorkflowExecutionResponse, err error) {
+	if ip1 == nil {
+		err = validate.ErrRequestNotSet
+		return
+	}
+	if ip1.GetDomain() == "" {
+		err = validate.ErrDomainNotSet
+		return
+	}
+	if limitErr := h.allowDomain(ctx, ratelimitTypeUser, quotas.Info{Domain: ip1.GetDomain()}); limitErr != nil {
+		err = limitErr
+		return
+	}
+	return h.wrapped.ImportWorkflowExecution(ctx, ip1)
 }
 
 func (h *apiHandler) ListArchivedWorkflowExecutions(ctx context.Context, lp1 *types.ListArchivedWorkflowExecutionsRequest) (lp2 *types.ListArchivedWorkflowExecutionsResponse, err error) {

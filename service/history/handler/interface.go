@@ -87,6 +87,8 @@ type Handler interface {
 	ReplicateWorkflowPreparingEnded(context.Context, *types.ReplicateWorkflowPreparingEndedRequest) error
 	SyncShardStatus(context.Context, *types.SyncShardStatusRequest) error
 	TerminateWorkflowExecution(context.Context, *types.HistoryTerminateWorkflowExecutionRequest) error
+	ImportWorkflowExecution(context.Context, *types.HistoryImportWorkflowExecutionRequest) (*types.ImportWorkflowExecutionResponse, error)
+	CompleteImportWorkflowExecution(context.Context, *types.HistoryCompleteImportWorkflowExecutionRequest) (*types.CompleteImportWorkflowExecutionResponse, error)
 	GetFailoverInfo(context.Context, *types.GetFailoverInfoRequest) (*types.GetFailoverInfoResponse, error)
 	RatelimitUpdate(context.Context, *types.RatelimitUpdateRequest) (*types.RatelimitUpdateResponse, error)
 	EnqueueAsyncWorkflowMessage(context.Context, *types.EnqueueAsyncWorkflowMessageRequest) (*types.EnqueueAsyncWorkflowMessageResponse, error)

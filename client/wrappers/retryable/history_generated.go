@@ -38,6 +38,17 @@ func (c *historyClient) CloseShard(ctx context.Context, cp1 *types.CloseShardReq
 	return c.throttleRetry.Do(ctx, op)
 }
 
+func (c *historyClient) CompleteImportWorkflowExecution(ctx context.Context, hp1 *types.HistoryCompleteImportWorkflowExecutionRequest, p1 ...yarpc.CallOption) (cp1 *types.CompleteImportWorkflowExecutionResponse, err error) {
+	var resp *types.CompleteImportWorkflowExecutionResponse
+	op := func(ctx context.Context) error {
+		var err error
+		resp, err = c.client.CompleteImportWorkflowExecution(ctx, hp1, p1...)
+		return err
+	}
+	err = c.throttleRetry.Do(ctx, op)
+	return resp, err
+}
+
 func (c *historyClient) CountDLQMessages(ctx context.Context, cp1 *types.CountDLQMessagesRequest, p1 ...yarpc.CallOption) (hp1 *types.HistoryCountDLQMessagesResponse, err error) {
 	var resp *types.HistoryCountDLQMessagesResponse
 	op := func(ctx context.Context) error {
@@ -153,6 +164,17 @@ func (c *historyClient) GetReplicationMessages(ctx context.Context, gp1 *types.G
 	op := func(ctx context.Context) error {
 		var err error
 		resp, err = c.client.GetReplicationMessages(ctx, gp1, p1...)
+		return err
+	}
+	err = c.throttleRetry.Do(ctx, op)
+	return resp, err
+}
+
+func (c *historyClient) ImportWorkflowExecution(ctx context.Context, hp1 *types.HistoryImportWorkflowExecutionRequest, p1 ...yarpc.CallOption) (ip1 *types.ImportWorkflowExecutionResponse, err error) {
+	var resp *types.ImportWorkflowExecutionResponse
+	op := func(ctx context.Context) error {
+		var err error
+		resp, err = c.client.ImportWorkflowExecution(ctx, hp1, p1...)
 		return err
 	}
 	err = c.throttleRetry.Do(ctx, op)
