@@ -355,6 +355,80 @@ func TestAdminRefreshWorkflowTasks(t *testing.T) {
 			},
 			errContains: "Refresh workflow task failed",
 		},
+		{
+			name: "domain_id takes precedence when both domain and domain_id are provided",
+			testSetup: func(td *cliTestData) *cli.Context {
+				cliCtx := clitest.NewCLIContext(
+					t,
+					td.app,
+					clitest.StringArgument(FlagDomain, "ignored-domain"),
+					clitest.StringArgument(FlagDomainID, testDomainID),
+					clitest.StringArgument(FlagWorkflowID, testWorkflowID),
+					clitest.StringArgument(FlagRunID, testRunID),
+				)
+
+				td.mockFrontendClient.EXPECT().DescribeDomain(gomock.Any(), &types.DescribeDomainRequest{
+					UUID: common.StringPtr(testDomainID),
+				}).Return(&types.DescribeDomainResponse{
+					DomainInfo: &types.DomainInfo{Name: testDomain, UUID: testDomainID},
+				}, nil)
+				td.mockAdminClient.EXPECT().RefreshWorkflowTasks(gomock.Any(), &types.RefreshWorkflowTasksRequest{
+					Domain: testDomain,
+					Execution: &types.WorkflowExecution{
+						WorkflowID: testWorkflowID,
+						RunID:      testRunID,
+					},
+				}).Return(nil)
+
+				return cliCtx
+			},
+			expectedOutput: "Refresh workflow task succeeded.\n",
+		},
+		{
+			name: "domain_id provided instead of domain",
+			testSetup: func(td *cliTestData) *cli.Context {
+				cliCtx := clitest.NewCLIContext(
+					t,
+					td.app,
+					clitest.StringArgument(FlagDomainID, testDomainID),
+					clitest.StringArgument(FlagWorkflowID, testWorkflowID),
+					clitest.StringArgument(FlagRunID, testRunID),
+				)
+
+				td.mockFrontendClient.EXPECT().DescribeDomain(gomock.Any(), &types.DescribeDomainRequest{
+					UUID: common.StringPtr(testDomainID),
+				}).Return(&types.DescribeDomainResponse{
+					DomainInfo: &types.DomainInfo{Name: testDomain, UUID: testDomainID},
+				}, nil)
+				td.mockAdminClient.EXPECT().RefreshWorkflowTasks(gomock.Any(), &types.RefreshWorkflowTasksRequest{
+					Domain: testDomain,
+					Execution: &types.WorkflowExecution{
+						WorkflowID: testWorkflowID,
+						RunID:      testRunID,
+					},
+				}).Return(nil)
+
+				return cliCtx
+			},
+			expectedOutput: "Refresh workflow task succeeded.\n",
+		},
+		{
+			name: "DescribeDomain returns an error for domain_id",
+			testSetup: func(td *cliTestData) *cli.Context {
+				cliCtx := clitest.NewCLIContext(
+					t,
+					td.app,
+					clitest.StringArgument(FlagDomainID, testDomainID),
+					clitest.StringArgument(FlagWorkflowID, testWorkflowID),
+				)
+
+				td.mockFrontendClient.EXPECT().DescribeDomain(gomock.Any(), gomock.Any()).
+					Return(nil, &types.EntityNotExistsError{Message: "domain not found"})
+
+				return cliCtx
+			},
+			errContains: "Failed to describe domain with ID " + testDomainID,
+		},
 	}
 
 	for _, tt := range tests {

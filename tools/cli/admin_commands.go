@@ -685,9 +685,10 @@ func AdminRefreshWorkflowTasks(c *cli.Context) error {
 		return err
 	}
 
-	domain, err := getRequiredOption(c, FlagDomain)
-	if err != nil {
-		return commoncli.Problem("Required flag not found", err)
+	domain := c.String(FlagDomain)
+	domainID := c.String(FlagDomainID)
+	if domain == "" && domainID == "" {
+		return commoncli.Problem("Required flag not found", fmt.Errorf("one of %s or %s is required", FlagDomain, FlagDomainID))
 	}
 	wid, err := getRequiredOption(c, FlagWorkflowID)
 	if err != nil {
@@ -699,6 +700,17 @@ func AdminRefreshWorkflowTasks(c *cli.Context) error {
 	defer cancel()
 	if err != nil {
 		return commoncli.Problem("Error in creating context: ", err)
+	}
+	if domainID != "" {
+		frontendClient, err := getDeps(c).ServerFrontendClient(c)
+		if err != nil {
+			return err
+		}
+		resp, err := frontendClient.DescribeDomain(ctx, &types.DescribeDomainRequest{UUID: common.StringPtr(domainID)})
+		if err != nil {
+			return commoncli.Problem(fmt.Sprintf("Failed to describe domain with ID %s", domainID), err)
+		}
+		domain = resp.GetDomainInfo().GetName()
 	}
 	err = adminClient.RefreshWorkflowTasks(ctx, &types.RefreshWorkflowTasksRequest{
 		Domain: domain,
