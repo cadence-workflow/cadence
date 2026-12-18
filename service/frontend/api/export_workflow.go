@@ -74,28 +74,10 @@ func (wh *WorkflowHandler) ExportWorkflowExecution(
 		}
 	} else {
 		// Next page: check that the token belongs to this request.
-		token = &exportContinuationToken{}
-		if err := json.Unmarshal(request.GetNextPageToken(), token); err != nil {
-			return nil, validate.ErrInvalidNextPageToken
-		}
-		if token.DomainID != domainID {
-			return nil, validate.ErrNextPageTokenDomainMismatch
-		}
-		if token.ClusterName != wh.GetClusterMetadata().GetCurrentClusterName() {
-			return nil, errExportTokenFromOtherCluster
-		}
-		if token.Execution.GetWorkflowID() != request.GetWorkflowExecution().GetWorkflowID() {
-			return nil, validate.ErrNextPageTokenWorkflowIDMismatch
-		}
-		if request.GetWorkflowExecution().GetRunID() != "" && request.GetWorkflowExecution().GetRunID() != token.Execution.GetRunID() {
-			return nil, validate.ErrNextPageTokenRunIDMismatch
-		}
-		if err := wh.checkNextPageTokenBranch(ctx, domainID, token.Execution, token.BranchToken); err != nil {
+		token, err = wh.validateExportNextPageToken(ctx, request, domainID)
+		if err != nil {
 			return nil, err
 		}
-		// The shard and the domain name are known from the request, so do not take them from the token.
-		token.ShardID = common.WorkflowIDToHistoryShard(token.Execution.GetWorkflowID(), wh.config.NumHistoryShards)
-		token.DomainName = domainName
 	}
 
 	rawResp, err := wh.GetHistoryManager().ReadRawHistoryBranch(ctx, &persistence.ReadHistoryBranchRequest{
