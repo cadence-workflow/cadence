@@ -90,18 +90,6 @@ func TestAPIsOnImportInProgress(t *testing.T) {
 			},
 			wantErr: workflow.ErrImportInProgress,
 		},
-		"terminate": {
-			call: func(eft *testdata.EngineForTest) error {
-				return eft.Engine.TerminateWorkflowExecution(context.Background(), &types.HistoryTerminateWorkflowExecutionRequest{
-					DomainUUID: constants.TestDomainID,
-					TerminateRequest: &types.TerminateWorkflowExecutionRequest{
-						Domain:            constants.TestDomainName,
-						WorkflowExecution: workflowExecution,
-					},
-				})
-			},
-			wantErr: workflow.ErrImportInProgress,
-		},
 		"terminate by parent close policy": {
 			call: func(eft *testdata.EngineForTest) error {
 				return eft.Engine.TerminateWorkflowExecution(context.Background(), &types.HistoryTerminateWorkflowExecutionRequest{

@@ -41,6 +41,12 @@ const (
 	EmptyEventTaskID int64 = -1234
 	// TransientEventID is the id of the transient event
 	TransientEventID int64 = -124
+	// ExportVersion is the version of the workflow export format that export writes. It is also the newest
+	// version that import reads.
+	ExportVersion int32 = 1
+	// MinImportExportVersion is the oldest version of the workflow export format that import reads. Keep it
+	// lower than ExportVersion while import still supports the older formats.
+	MinImportExportVersion int32 = 1
 	// FirstBlobPageToken is the page token identifying the first blob for each history archival
 	FirstBlobPageToken = 1
 	// LastBlobNextPageToken is the next page token on the last blob for each history archival

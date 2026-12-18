@@ -1039,12 +1039,25 @@ func mergeContinueAsNewReplicationTasks(
 		return nil
 	}
 
-	// the end of an import of a run that continued as new has no new run and no history replication task.
-	// An import never creates a new run, so the imported history has the continue as new event, and the
-	// transaction that ends the import has only the WorkflowPreparingEnded replication task.
-	if newWorkflowSnapshot == nil &&
-		!hasHistoryReplicationTask(currentWorkflowMutation.TasksByCategory[persistence.HistoryTaskCategoryReplication]) {
+	// the end of an import of a run that continued as new has no history replication task. An import never
+	// creates the new run of a continue as new, so the imported history has the continue as new event, and the
+	// transaction that ends the import has only the WorkflowPreparingEnded replication task. A new run in the
+	// same transaction is a new import that replaces the current run, so its replication task stays with it
+	currentReplicationTasks := currentWorkflowMutation.TasksByCategory[persistence.HistoryTaskCategoryReplication]
+	if !hasHistoryReplicationTask(currentReplicationTasks) &&
+		(newWorkflowSnapshot == nil || hasWorkflowPreparingEndedTask(currentReplicationTasks)) {
 		logger.Debug("mergeContinueAsNewReplicationTasks: no history replication task and no new workflow",
+			tag.WorkflowDomainID(currentWorkflowMutation.ExecutionInfo.DomainID),
+			tag.WorkflowID(currentWorkflowMutation.ExecutionInfo.WorkflowID),
+			tag.WorkflowRunID(currentWorkflowMutation.ExecutionInfo.RunID),
+		)
+		return nil
+	}
+
+	// an import page with the continue as new event has a history replication task but no new run, because an
+	// import never creates the new run
+	if newWorkflowSnapshot == nil && currentWorkflowMutation.ExecutionInfo.ImportInProgress {
+		logger.Debug("mergeContinueAsNewReplicationTasks: import in progress and no new workflow",
 			tag.WorkflowDomainID(currentWorkflowMutation.ExecutionInfo.DomainID),
 			tag.WorkflowID(currentWorkflowMutation.ExecutionInfo.WorkflowID),
 			tag.WorkflowRunID(currentWorkflowMutation.ExecutionInfo.RunID),
@@ -1090,6 +1103,15 @@ func mergeContinueAsNewReplicationTasks(
 func hasHistoryReplicationTask(replicationTasks []persistence.Task) bool {
 	for _, replicationTask := range replicationTasks {
 		if _, ok := replicationTask.(*persistence.HistoryReplicationTask); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func hasWorkflowPreparingEndedTask(replicationTasks []persistence.Task) bool {
+	for _, replicationTask := range replicationTasks {
+		if _, ok := replicationTask.(*persistence.WorkflowPreparingEndedTask); ok {
 			return true
 		}
 	}
