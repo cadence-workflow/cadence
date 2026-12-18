@@ -156,13 +156,18 @@ func validateImportBatches(batches [][]*types.HistoryEvent, importLastEventID in
 			if event == nil {
 				return &types.BadRequestError{Message: "A history batch has an event that is not set."}
 			}
+			// the state builder reads the attributes without a check
+			if !event.HasAttributes() {
+				return &types.BadRequestError{Message: fmt.Sprintf(
+					"Event %v has no type, or it has no attributes for its type.", event.ID,
+				)}
+			}
 			if previous != nil && event.ID != previous.ID+1 {
 				return &types.BadRequestError{Message: fmt.Sprintf(
 					"The event IDs are not contiguous. Event %v follows event %v.", event.ID, previous.ID,
 				)}
 			}
-			if event.GetEventType() == types.EventTypeWorkflowExecutionStarted &&
-				(event.ID != constants.FirstEventID || event.WorkflowExecutionStartedEventAttributes == nil) {
+			if event.GetEventType() == types.EventTypeWorkflowExecutionStarted && event.ID != constants.FirstEventID {
 				return errImportFirstEventNotStarted
 			}
 			if event.ID > importLastEventID {

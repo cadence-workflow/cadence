@@ -23,11 +23,14 @@
 package types
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 	"unsafe"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDataBlobDeepCopy(t *testing.T) {
@@ -753,6 +756,58 @@ func TestHistoryEvent_IsWorkflowCloseEventAndIsExportStopEvent(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, tc.wantClose, tc.event.IsWorkflowCloseEvent())
 			assert.Equal(t, tc.wantExportEnd, tc.event.IsExportStopEvent())
+		})
+	}
+}
+
+func TestHistoryEvent_HasAttributes(t *testing.T) {
+	// the event types by name, until String has no name for the value
+	eventTypes := map[string]EventType{}
+	for i := EventType(0); !strings.HasPrefix(i.String(), "EventType("); i++ {
+		eventTypes[i.String()] = i
+	}
+
+	// each attributes field of the event must have its event type, and the event type must need that field
+	eventType := reflect.TypeOf(HistoryEvent{})
+	attributeFields := 0
+	for i := 0; i < eventType.NumField(); i++ {
+		field := eventType.Field(i)
+		name, ok := strings.CutSuffix(field.Name, "EventAttributes")
+		if !ok {
+			continue
+		}
+		attributeFields++
+		t.Run(name, func(t *testing.T) {
+			eventTypeValue, ok := eventTypes[name]
+			require.True(t, ok, "no event type for the field %v", field.Name)
+
+			event := &HistoryEvent{EventType: eventTypeValue.Ptr()}
+			assert.False(t, event.HasAttributes(), "no attributes")
+
+			reflect.ValueOf(event).Elem().Field(i).Set(reflect.New(field.Type.Elem()))
+			assert.True(t, event.HasAttributes(), "has attributes")
+		})
+	}
+	assert.Equal(t, len(eventTypes), attributeFields, "each event type must have an attributes field")
+
+	tests := map[string]struct {
+		event *HistoryEvent
+	}{
+		"no attributes: nil event": {event: nil},
+		"no attributes: no event type": {
+			event: &HistoryEvent{WorkflowExecutionStartedEventAttributes: &WorkflowExecutionStartedEventAttributes{}},
+		},
+		"no attributes: attributes of another event type": {
+			event: &HistoryEvent{
+				EventType:                               EventTypeActivityTaskScheduled.Ptr(),
+				WorkflowExecutionStartedEventAttributes: &WorkflowExecutionStartedEventAttributes{},
+			},
+		},
+		"no attributes: unknown event type": {event: &HistoryEvent{EventType: EventType(1000).Ptr()}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.False(t, tc.event.HasAttributes())
 		})
 	}
 }

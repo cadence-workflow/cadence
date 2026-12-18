@@ -38,6 +38,7 @@ import (
 	"github.com/uber/cadence/service/history/constants"
 	"github.com/uber/cadence/service/history/engine/testdata"
 	"github.com/uber/cadence/service/history/execution"
+	"github.com/uber/cadence/service/history/workflow"
 )
 
 func TestTerminateWorkflowExecution(t *testing.T) {
@@ -692,6 +693,116 @@ func TestTerminateWorkflowExecution_ImportInProgress(t *testing.T) {
 			require.NoError(t, err)
 			eft.ShardCtx.Resource.ExecutionMgr.AssertNumberOfCalls(t, "UpdateWorkflowExecution", 1)
 			eft.ShardCtx.Resource.HistoryMgr.AssertNumberOfCalls(t, "AppendHistoryNodes", 1)
+		})
+	}
+}
+
+func TestTerminateAction(t *testing.T) {
+	parent := &types.WorkflowExecution{WorkflowID: "parent-workflow-id", RunID: "parent-run-id"}
+	tests := map[string]struct {
+		info              *persistence.WorkflowExecutionInfo
+		firstRunID        string
+		childWorkflowOnly bool
+		setupMocks        func(*execution.MockMutableState)
+		wantAction        *workflow.UpdateAction
+		wantErr           error
+		wantErrType       error
+	}{
+		"error: import in progress for a child only request": {
+			info:              &persistence.WorkflowExecutionInfo{State: persistence.WorkflowStatePreparing, ImportInProgress: true},
+			childWorkflowOnly: true,
+			wantErr:           workflow.ErrParentMismatch,
+		},
+		"error: import in progress for a run chain request": {
+			info:        &persistence.WorkflowExecutionInfo{State: persistence.WorkflowStatePreparing, ImportInProgress: true},
+			firstRunID:  "first-run-id",
+			wantErrType: &types.EntityNotExistsError{},
+		},
+		"error: preparing run that is not an import in progress": {
+			info: &persistence.WorkflowExecutionInfo{State: persistence.WorkflowStatePreparing},
+			setupMocks: func(ms *execution.MockMutableState) {
+				ms.EXPECT().GetWorkflowStateCloseStatus().Return(persistence.WorkflowStatePreparing, persistence.WorkflowCloseStatusNone)
+			},
+			wantErrType: &types.InternalServiceError{},
+		},
+		"error: closed run": {
+			info: &persistence.WorkflowExecutionInfo{State: persistence.WorkflowStateCompleted},
+			setupMocks: func(ms *execution.MockMutableState) {
+				ms.EXPECT().IsWorkflowExecutionRunning().Return(false)
+			},
+			wantErr: workflow.ErrAlreadyCompleted,
+		},
+		"error: first run ID that does not match": {
+			info:       &persistence.WorkflowExecutionInfo{State: persistence.WorkflowStateRunning, FirstExecutionRunID: "other-run-id"},
+			firstRunID: "first-run-id",
+			setupMocks: func(ms *execution.MockMutableState) {
+				ms.EXPECT().IsWorkflowExecutionRunning().Return(true)
+			},
+			wantErrType: &types.EntityNotExistsError{},
+		},
+		"error: child only request with another parent": {
+			info:              &persistence.WorkflowExecutionInfo{State: persistence.WorkflowStateRunning, ParentWorkflowID: "other", ParentRunID: "other"},
+			childWorkflowOnly: true,
+			setupMocks: func(ms *execution.MockMutableState) {
+				ms.EXPECT().IsWorkflowExecutionRunning().Return(true)
+			},
+			wantErr: workflow.ErrParentMismatch,
+		},
+		"success: running run is terminated": {
+			info: &persistence.WorkflowExecutionInfo{
+				State:               persistence.WorkflowStateRunning,
+				FirstExecutionRunID: "first-run-id",
+				ParentWorkflowID:    parent.WorkflowID,
+				ParentRunID:         parent.RunID,
+			},
+			firstRunID:        "first-run-id",
+			childWorkflowOnly: true,
+			setupMocks: func(ms *execution.MockMutableState) {
+				ms.EXPECT().IsWorkflowExecutionRunning().Return(true)
+				ms.EXPECT().GetNextEventID().Return(int64(5))
+				ms.EXPECT().GetInFlightDecision().Return(nil, false)
+				ms.EXPECT().AddWorkflowExecutionTerminatedEvent(int64(5), "reason", []byte("details"), "identity").
+					Return(&types.HistoryEvent{}, nil)
+			},
+			wantAction: workflow.UpdateWithoutDecision,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			eft := testdata.NewEngineForTest(t, NewEngineWithShardContext)
+			eft.Engine.Start()
+			defer eft.Engine.Stop()
+			engine := eft.Engine.(*historyEngineImpl)
+			mutableState := execution.NewMockMutableState(gomock.NewController(t))
+			mutableState.EXPECT().GetExecutionInfo().Return(tc.info).AnyTimes()
+			if tc.setupMocks != nil {
+				tc.setupMocks(mutableState)
+			}
+
+			action := engine.terminateAction(context.Background(), &types.HistoryTerminateWorkflowExecutionRequest{
+				DomainUUID: constants.TestDomainID,
+				TerminateRequest: &types.TerminateWorkflowExecutionRequest{
+					Domain:              constants.TestDomainName,
+					WorkflowExecution:   &types.WorkflowExecution{WorkflowID: constants.TestWorkflowID},
+					Reason:              "reason",
+					Details:             []byte("details"),
+					Identity:            "identity",
+					FirstExecutionRunID: tc.firstRunID,
+				},
+				ExternalWorkflowExecution: parent,
+				ChildWorkflowOnly:         tc.childWorkflowOnly,
+			})
+			gotAction, err := action(nil, mutableState)
+			if tc.wantErr != nil {
+				assert.Equal(t, tc.wantErr, err)
+				return
+			}
+			if tc.wantErrType != nil {
+				assert.IsType(t, tc.wantErrType, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantAction, gotAction)
 		})
 	}
 }

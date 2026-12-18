@@ -79,8 +79,12 @@ func (e *historyEngineImpl) CompleteImportWorkflowExecution(
 	if mutableState.GetExecutionInfo().CloseStatus == persistence.WorkflowCloseStatusNone {
 		canContinue, refusalReason = e.canContinueImportedRun(wfContext, mutableState, importLastEventID, domainEntry.GetInfo().Name)
 	}
+	var resultErr error
 	if !canContinue {
 		updateMode, err = execution.AbortImport(ctx, mutableState, e.newTaskRefresher(), []byte(refusalReason))
+		// the abort is written, and the client gets the reason as an error
+		response = nil
+		resultErr = &types.BadRequestError{Message: "The import is aborted, because " + refusalReason + "."}
 	} else {
 		updateMode, err = execution.EndImport(ctx, mutableState, e.newTaskRefresher())
 	}
@@ -100,11 +104,7 @@ func (e *historyEngineImpl) CompleteImportWorkflowExecution(
 	); err != nil {
 		return nil, err
 	}
-
-	if !canContinue {
-		return nil, &types.BadRequestError{Message: "The import is aborted, because " + refusalReason + "."}
-	}
-	return response, nil
+	return response, resultErr
 }
 
 // canContinueImportedRun returns true when the open imported run can continue in this domain. When it returns
@@ -117,7 +117,7 @@ func (e *historyEngineImpl) canContinueImportedRun(
 	domainName string,
 ) (bool, string) {
 	if refers, reason := execution.RefersToWorkflowsOnSourceCluster(mutableState, importLastEventID); refers {
-		return false, reason
+		return false, string(reason)
 	}
 
 	historyCount := mutableState.GetNextEventID() - 1

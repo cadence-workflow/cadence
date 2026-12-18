@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -226,11 +227,14 @@ func TestDeserializeImportBatches(t *testing.T) {
 
 func TestValidateImportBatches(t *testing.T) {
 	started := importEvent(1, types.EventTypeWorkflowExecutionStarted)
-	started.WorkflowExecutionStartedEventAttributes = &types.WorkflowExecutionStartedEventAttributes{}
 	startedNoAttributes := importEvent(1, types.EventTypeWorkflowExecutionStarted)
+	startedNoAttributes.WorkflowExecutionStartedEventAttributes = nil
 	startedLater := importEvent(3, types.EventTypeWorkflowExecutionStarted)
-	startedLater.WorkflowExecutionStartedEventAttributes = &types.WorkflowExecutionStartedEventAttributes{}
 	decisionScheduled := importEvent(2, types.EventTypeDecisionTaskScheduled)
+	decisionScheduledNoAttributes := importEvent(2, types.EventTypeDecisionTaskScheduled)
+	decisionScheduledNoAttributes.DecisionTaskScheduledEventAttributes = nil
+	noType := importEvent(2, types.EventTypeDecisionTaskScheduled)
+	noType.EventType = nil
 	decisionStarted := importEvent(3, types.EventTypeDecisionTaskStarted)
 	decisionCompleted := importEvent(4, types.EventTypeDecisionTaskCompleted)
 	completed := importEvent(5, types.EventTypeWorkflowExecutionCompleted)
@@ -264,6 +268,16 @@ func TestValidateImportBatches(t *testing.T) {
 		},
 		"error: started event with no attributes": {
 			batches:           [][]*types.HistoryEvent{{startedNoAttributes, decisionScheduled}},
+			importLastEventID: 5,
+			wantErr:           true,
+		},
+		"error: event with no attributes for its type": {
+			batches:           [][]*types.HistoryEvent{{started, decisionScheduledNoAttributes}},
+			importLastEventID: 5,
+			wantErr:           true,
+		},
+		"error: event with no type": {
+			batches:           [][]*types.HistoryEvent{{started, noType}},
 			importLastEventID: 5,
 			wantErr:           true,
 		},
@@ -632,8 +646,12 @@ func TestIsImportAborted(t *testing.T) {
 	}
 }
 
+// importEvent returns an event of the type with empty attributes of that type
 func importEvent(id int64, eventType types.EventType) *types.HistoryEvent {
-	return &types.HistoryEvent{ID: id, EventType: eventType.Ptr()}
+	event := &types.HistoryEvent{ID: id, EventType: eventType.Ptr()}
+	attributes := reflect.ValueOf(event).Elem().FieldByName(eventType.String() + "EventAttributes")
+	attributes.Set(reflect.New(attributes.Type().Elem()))
+	return event
 }
 
 func serializeImportBatch(t *testing.T, events []*types.HistoryEvent) *types.DataBlob {

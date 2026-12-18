@@ -36,8 +36,11 @@ func TestImportWorkflowExecution_FirstPage(t *testing.T) {
 		setupMocks    func(*testing.T, *testdata.EngineForTest)
 		wantNextID    int64
 		wantWrite     string
-		wantErr       error
-		wantErrType   error
+		// wantUpdates and wantAppends are checked when they are set
+		wantUpdates int
+		wantAppends int
+		wantErr     error
+		wantErrType error
 	}{
 		"success: retry of the first page finds its own run": {
 			parameters: testImportStartParameters(),
@@ -173,6 +176,33 @@ func TestImportWorkflowExecution_FirstPage(t *testing.T) {
 			},
 			wantNextID: 3,
 			wantWrite:  "CreateWorkflowExecution",
+		},
+		"success: first page with two batches creates the run and applies the second batch": {
+			parameters: testImportStartParameters(),
+			batches:    [][]*types.HistoryEvent{testImportFirstBatch(), {testImportDecisionStartedEvent()}},
+			setupMocks: func(t *testing.T, eft *testdata.EngineForTest) {
+				eft.ShardCtx.Resource.ExecutionMgr.On("GetCurrentExecution", mock.Anything, mock.Anything).
+					Return(nil, &types.EntityNotExistsError{}).Once()
+				eft.ShardCtx.Resource.HistoryMgr.On("AppendHistoryNodes", mock.Anything, mock.Anything).
+					Return(&persistence.AppendHistoryNodesResponse{}, nil).Twice()
+				eft.ShardCtx.Resource.ExecutionMgr.On("CreateWorkflowExecution", mock.Anything, mock.MatchedBy(func(req *persistence.CreateWorkflowExecutionRequest) bool {
+					info := req.NewWorkflowSnapshot.ExecutionInfo
+					return req.Mode == persistence.CreateWorkflowModeBrandNew &&
+						info.State == persistence.WorkflowStatePreparing &&
+						info.ImportInProgress &&
+						info.NextEventID == 3
+				})).Return(&persistence.CreateWorkflowExecutionResponse{MutableStateUpdateSessionStats: &persistence.MutableStateUpdateSessionStats{}}, nil).Once()
+				eft.ShardCtx.Resource.ExecutionMgr.On("UpdateWorkflowExecution", mock.Anything, mock.MatchedBy(func(req *persistence.UpdateWorkflowExecutionRequest) bool {
+					info := req.UpdateWorkflowMutation.ExecutionInfo
+					return info.State == persistence.WorkflowStatePreparing &&
+						info.ImportInProgress &&
+						info.NextEventID == 4
+				})).Return(&persistence.UpdateWorkflowExecutionResponse{MutableStateUpdateSessionStats: &persistence.MutableStateUpdateSessionStats{}}, nil).Once()
+			},
+			wantNextID:  4,
+			wantWrite:   "CreateWorkflowExecution",
+			wantUpdates: 1,
+			wantAppends: 2,
 		},
 		"success: default allow duplicate failed only policy replaces the failed current run": {
 			parameters: testImportStartParameters(),
@@ -342,6 +372,12 @@ func TestImportWorkflowExecution_FirstPage(t *testing.T) {
 			assert.Equal(t, resp.GetExecution().GetRunID(), token.RunID)
 			assert.Equal(t, tc.wantNextID, token.NextExpectedEventID)
 			assert.Equal(t, testImportSourceTaskList, token.SourceTaskList)
+			if tc.wantUpdates > 0 {
+				eft.ShardCtx.Resource.ExecutionMgr.AssertNumberOfCalls(t, "UpdateWorkflowExecution", tc.wantUpdates)
+			}
+			if tc.wantAppends > 0 {
+				eft.ShardCtx.Resource.HistoryMgr.AssertNumberOfCalls(t, "AppendHistoryNodes", tc.wantAppends)
+			}
 			if tc.wantWrite != "" {
 				eft.ShardCtx.Resource.ExecutionMgr.AssertNumberOfCalls(t, tc.wantWrite, 1)
 			} else {
@@ -392,10 +428,12 @@ func TestImportWorkflowExecution_NextPage(t *testing.T) {
 		closeStatus  int
 		notImported  bool
 		importSource *types.WorkflowExecution
-		setupMocks   func(*testing.T, *testdata.EngineForTest)
-		wantNextID   int64
-		wantWrite    bool
-		wantErrType  error
+		// importLastEventID replaces the last event of the import when it is set
+		importLastEventID int64
+		setupMocks        func(*testing.T, *testdata.EngineForTest)
+		wantNextID        int64
+		wantUpdates       int
+		wantErrType       error
 	}{
 		"success: page applies the next batch": {
 			state:       persistence.WorkflowStatePreparing,
@@ -412,8 +450,54 @@ func TestImportWorkflowExecution_NextPage(t *testing.T) {
 						info.NextEventID == 4
 				})).Return(&persistence.UpdateWorkflowExecutionResponse{MutableStateUpdateSessionStats: &persistence.MutableStateUpdateSessionStats{}}, nil).Once()
 			},
-			wantNextID: 4,
-			wantWrite:  true,
+			wantNextID:  4,
+			wantUpdates: 1,
+		},
+		"success: page with two batches applies both batches": {
+			state:             persistence.WorkflowStatePreparing,
+			nextEventID:       3,
+			importLastEventID: 6,
+			batches: [][]*types.HistoryEvent{
+				{testImportDecisionStartedEvent()},
+				{
+					{
+						ID:        4,
+						Timestamp: common.Int64Ptr(4),
+						EventType: types.EventTypeDecisionTaskCompleted.Ptr(),
+						DecisionTaskCompletedEventAttributes: &types.DecisionTaskCompletedEventAttributes{
+							ScheduledEventID: 2,
+							StartedEventID:   3,
+						},
+					},
+					{
+						ID:        5,
+						Timestamp: common.Int64Ptr(4),
+						EventType: types.EventTypeMarkerRecorded.Ptr(),
+						MarkerRecordedEventAttributes: &types.MarkerRecordedEventAttributes{
+							MarkerName:                   "marker",
+							DecisionTaskCompletedEventID: 4,
+						},
+					},
+				},
+			},
+			setupMocks: func(t *testing.T, eft *testdata.EngineForTest) {
+				eft.ShardCtx.Resource.HistoryMgr.On("AppendHistoryNodes", mock.Anything, mock.Anything).
+					Return(&persistence.AppendHistoryNodesResponse{}, nil).Twice()
+				eft.ShardCtx.Resource.ExecutionMgr.On("UpdateWorkflowExecution", mock.Anything, mock.MatchedBy(func(req *persistence.UpdateWorkflowExecutionRequest) bool {
+					info := req.UpdateWorkflowMutation.ExecutionInfo
+					return info.State == persistence.WorkflowStatePreparing &&
+						info.ImportInProgress &&
+						info.NextEventID == 4
+				})).Return(&persistence.UpdateWorkflowExecutionResponse{MutableStateUpdateSessionStats: &persistence.MutableStateUpdateSessionStats{}}, nil).Once()
+				eft.ShardCtx.Resource.ExecutionMgr.On("UpdateWorkflowExecution", mock.Anything, mock.MatchedBy(func(req *persistence.UpdateWorkflowExecutionRequest) bool {
+					info := req.UpdateWorkflowMutation.ExecutionInfo
+					return info.State == persistence.WorkflowStatePreparing &&
+						info.ImportInProgress &&
+						info.NextEventID == 6
+				})).Return(&persistence.UpdateWorkflowExecutionResponse{MutableStateUpdateSessionStats: &persistence.MutableStateUpdateSessionStats{}}, nil).Once()
+			},
+			wantNextID:  6,
+			wantUpdates: 2,
 		},
 		"success: page that the run already has": {
 			state:       persistence.WorkflowStatePreparing,
@@ -485,8 +569,12 @@ func TestImportWorkflowExecution_NextPage(t *testing.T) {
 			}
 			eft.ShardCtx.Resource.ExecutionMgr.On("GetWorkflowExecution", mock.Anything, mock.Anything).
 				Return(importExecution, nil).Once()
+			startAttributes := testImportStartAttributes()
+			if tc.importLastEventID != 0 {
+				startAttributes.ImportLastEventID = common.Int64Ptr(tc.importLastEventID)
+			}
 			eft.ShardCtx.Resource.HistoryMgr.On("ReadHistoryBranch", mock.Anything, mock.Anything).
-				Return(testImportStartEventBranch(testImportStartAttributes()), nil).Maybe()
+				Return(testImportStartEventBranch(startAttributes), nil).Maybe()
 			if tc.setupMocks != nil {
 				tc.setupMocks(t, eft)
 			}
@@ -512,8 +600,9 @@ func TestImportWorkflowExecution_NextPage(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantNextID, resp.GetNextEventID())
 			assert.Equal(t, constants.TestRunID, resp.GetExecution().GetRunID())
-			if tc.wantWrite {
-				eft.ShardCtx.Resource.ExecutionMgr.AssertNumberOfCalls(t, "UpdateWorkflowExecution", 1)
+			if tc.wantUpdates > 0 {
+				eft.ShardCtx.Resource.ExecutionMgr.AssertNumberOfCalls(t, "UpdateWorkflowExecution", tc.wantUpdates)
+				eft.ShardCtx.Resource.HistoryMgr.AssertNumberOfCalls(t, "AppendHistoryNodes", tc.wantUpdates)
 			} else {
 				eft.ShardCtx.Resource.ExecutionMgr.AssertNotCalled(t, "UpdateWorkflowExecution", mock.Anything, mock.Anything)
 			}

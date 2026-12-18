@@ -3861,6 +3861,111 @@ func (v *HistoryEvent) IsExportStopEvent() bool {
 	}
 }
 
+// HasAttributes returns true when the event has a type and the attributes of that type.
+func (v *HistoryEvent) HasAttributes() bool {
+	if v == nil || v.EventType == nil {
+		return false
+	}
+	switch *v.EventType {
+	case EventTypeWorkflowExecutionStarted:
+		return v.WorkflowExecutionStartedEventAttributes != nil
+	case EventTypeWorkflowExecutionCompleted:
+		return v.WorkflowExecutionCompletedEventAttributes != nil
+	case EventTypeWorkflowExecutionFailed:
+		return v.WorkflowExecutionFailedEventAttributes != nil
+	case EventTypeWorkflowExecutionTimedOut:
+		return v.WorkflowExecutionTimedOutEventAttributes != nil
+	case EventTypeDecisionTaskScheduled:
+		return v.DecisionTaskScheduledEventAttributes != nil
+	case EventTypeDecisionTaskStarted:
+		return v.DecisionTaskStartedEventAttributes != nil
+	case EventTypeDecisionTaskCompleted:
+		return v.DecisionTaskCompletedEventAttributes != nil
+	case EventTypeDecisionTaskTimedOut:
+		return v.DecisionTaskTimedOutEventAttributes != nil
+	case EventTypeDecisionTaskFailed:
+		return v.DecisionTaskFailedEventAttributes != nil
+	case EventTypeActivityTaskScheduled:
+		return v.ActivityTaskScheduledEventAttributes != nil
+	case EventTypeActivityTaskStarted:
+		return v.ActivityTaskStartedEventAttributes != nil
+	case EventTypeActivityTaskCompleted:
+		return v.ActivityTaskCompletedEventAttributes != nil
+	case EventTypeActivityTaskFailed:
+		return v.ActivityTaskFailedEventAttributes != nil
+	case EventTypeActivityTaskTimedOut:
+		return v.ActivityTaskTimedOutEventAttributes != nil
+	case EventTypeActivityTaskCancelRequested:
+		return v.ActivityTaskCancelRequestedEventAttributes != nil
+	case EventTypeRequestCancelActivityTaskFailed:
+		return v.RequestCancelActivityTaskFailedEventAttributes != nil
+	case EventTypeActivityTaskCanceled:
+		return v.ActivityTaskCanceledEventAttributes != nil
+	case EventTypeTimerStarted:
+		return v.TimerStartedEventAttributes != nil
+	case EventTypeTimerFired:
+		return v.TimerFiredEventAttributes != nil
+	case EventTypeCancelTimerFailed:
+		return v.CancelTimerFailedEventAttributes != nil
+	case EventTypeTimerCanceled:
+		return v.TimerCanceledEventAttributes != nil
+	case EventTypeWorkflowExecutionCancelRequested:
+		return v.WorkflowExecutionCancelRequestedEventAttributes != nil
+	case EventTypeWorkflowExecutionCanceled:
+		return v.WorkflowExecutionCanceledEventAttributes != nil
+	case EventTypeRequestCancelExternalWorkflowExecutionInitiated:
+		return v.RequestCancelExternalWorkflowExecutionInitiatedEventAttributes != nil
+	case EventTypeRequestCancelExternalWorkflowExecutionFailed:
+		return v.RequestCancelExternalWorkflowExecutionFailedEventAttributes != nil
+	case EventTypeExternalWorkflowExecutionCancelRequested:
+		return v.ExternalWorkflowExecutionCancelRequestedEventAttributes != nil
+	case EventTypeMarkerRecorded:
+		return v.MarkerRecordedEventAttributes != nil
+	case EventTypeWorkflowExecutionSignaled:
+		return v.WorkflowExecutionSignaledEventAttributes != nil
+	case EventTypeWorkflowExecutionTerminated:
+		return v.WorkflowExecutionTerminatedEventAttributes != nil
+	case EventTypeWorkflowExecutionContinuedAsNew:
+		return v.WorkflowExecutionContinuedAsNewEventAttributes != nil
+	case EventTypeStartChildWorkflowExecutionInitiated:
+		return v.StartChildWorkflowExecutionInitiatedEventAttributes != nil
+	case EventTypeStartChildWorkflowExecutionFailed:
+		return v.StartChildWorkflowExecutionFailedEventAttributes != nil
+	case EventTypeChildWorkflowExecutionStarted:
+		return v.ChildWorkflowExecutionStartedEventAttributes != nil
+	case EventTypeChildWorkflowExecutionCompleted:
+		return v.ChildWorkflowExecutionCompletedEventAttributes != nil
+	case EventTypeChildWorkflowExecutionFailed:
+		return v.ChildWorkflowExecutionFailedEventAttributes != nil
+	case EventTypeChildWorkflowExecutionCanceled:
+		return v.ChildWorkflowExecutionCanceledEventAttributes != nil
+	case EventTypeChildWorkflowExecutionTimedOut:
+		return v.ChildWorkflowExecutionTimedOutEventAttributes != nil
+	case EventTypeChildWorkflowExecutionTerminated:
+		return v.ChildWorkflowExecutionTerminatedEventAttributes != nil
+	case EventTypeSignalExternalWorkflowExecutionInitiated:
+		return v.SignalExternalWorkflowExecutionInitiatedEventAttributes != nil
+	case EventTypeSignalExternalWorkflowExecutionFailed:
+		return v.SignalExternalWorkflowExecutionFailedEventAttributes != nil
+	case EventTypeExternalWorkflowExecutionSignaled:
+		return v.ExternalWorkflowExecutionSignaledEventAttributes != nil
+	case EventTypeUpsertWorkflowSearchAttributes:
+		return v.UpsertWorkflowSearchAttributesEventAttributes != nil
+	case EventTypeSemaphoreAcquireInitiated:
+		return v.SemaphoreAcquireInitiatedEventAttributes != nil
+	case EventTypeSemaphoreAcquired:
+		return v.SemaphoreAcquiredEventAttributes != nil
+	case EventTypeSemaphoreReleased:
+		return v.SemaphoreReleasedEventAttributes != nil
+	case EventTypeSemaphoreAcquireFailed:
+		return v.SemaphoreAcquireFailedEventAttributes != nil
+	case EventTypeSemaphoreTokenLost:
+		return v.SemaphoreTokenLostEventAttributes != nil
+	default:
+		return false
+	}
+}
+
 // GetWorkflowExecutionStartedEventAttributes is an internal getter (TBD...)
 func (v *HistoryEvent) GetWorkflowExecutionStartedEventAttributes() (o *WorkflowExecutionStartedEventAttributes) {
 	if v != nil && v.WorkflowExecutionStartedEventAttributes != nil {
