@@ -1629,6 +1629,12 @@ func TestHistoryBranchRangeConversion(t *testing.T) {
 
 func TestHistoryEventConversion(t *testing.T) {
 	testCases := []*types.HistoryEvent{
+		{
+			EventType: types.EventTypeWorkflowExecutionSignaled.Ptr(),
+			WorkflowExecutionSignaledEventAttributes: &types.WorkflowExecutionSignaledEventAttributes{
+				Origin: &types.HistoryEventReference{RunID: "source-run", EventID: 9, Version: 2},
+			},
+		},
 		nil,
 		{},
 		{

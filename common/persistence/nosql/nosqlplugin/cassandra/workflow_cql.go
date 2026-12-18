@@ -338,7 +338,7 @@ const (
 	templateGetWorkflowExecutionQuery = `SELECT execution, replication_state, activity_map, timer_map, ` +
 		`child_executions_map, request_cancel_map, signal_map, semaphore_map, signal_requested, buffered_events_list, ` +
 		`buffered_replication_tasks_map, version_histories, version_histories_encoding, checksum, ` +
-		`next_event_id ` +
+		`next_event_id, applied_signals_origins ` +
 		`FROM executions ` +
 		`WHERE shard_id = ? ` +
 		`and type = ? ` +
@@ -373,7 +373,7 @@ const (
 		`and visibility_ts = ? ` +
 		`and task_id = ?`
 
-	templateListWorkflowExecutionQuery = `SELECT run_id, execution, version_histories, version_histories_encoding ` +
+	templateListWorkflowExecutionQuery = `SELECT run_id, execution, version_histories, version_histories_encoding, applied_signals_origins ` +
 		`FROM executions ` +
 		`WHERE shard_id = ? ` +
 		`and type = ?`

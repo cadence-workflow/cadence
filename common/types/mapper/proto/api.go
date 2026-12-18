@@ -5612,11 +5612,34 @@ func ToWorkflowExecutionInfo(t *apiv1.WorkflowExecutionInfo) *types.WorkflowExec
 	}
 }
 
+func FromHistoryEventReference(t *types.HistoryEventReference) *apiv1.HistoryEventReference {
+	if t == nil {
+		return nil
+	}
+	return &apiv1.HistoryEventReference{
+		RunId:   t.RunID,
+		EventId: t.EventID,
+		Version: t.Version,
+	}
+}
+
+func ToHistoryEventReference(t *apiv1.HistoryEventReference) *types.HistoryEventReference {
+	if t == nil {
+		return nil
+	}
+	return &types.HistoryEventReference{
+		RunID:   t.RunId,
+		EventID: t.EventId,
+		Version: t.Version,
+	}
+}
+
 func FromWorkflowExecutionSignaledEventAttributes(t *types.WorkflowExecutionSignaledEventAttributes) *apiv1.WorkflowExecutionSignaledEventAttributes {
 	if t == nil {
 		return nil
 	}
 	return &apiv1.WorkflowExecutionSignaledEventAttributes{
+		Origin:     FromHistoryEventReference(t.Origin),
 		SignalName: t.SignalName,
 		Input:      FromPayload(t.Input),
 		Identity:   t.Identity,
@@ -5629,6 +5652,7 @@ func ToWorkflowExecutionSignaledEventAttributes(t *apiv1.WorkflowExecutionSignal
 		return nil
 	}
 	return &types.WorkflowExecutionSignaledEventAttributes{
+		Origin:     ToHistoryEventReference(t.Origin),
 		SignalName: t.SignalName,
 		Input:      ToPayload(t.Input),
 		Identity:   t.Identity,

@@ -1,0 +1,20 @@
+system.writeVisibilityStoreName:
+  - value: "db"
+system.readVisibilityStoreName:
+  - value: "db"
+frontend.failoverCoolDown:
+  - value: 5s
+system.enableDomainNotActiveAutoForwarding:
+  - value: false
+# signal-stale-branch maps to shard 2 with the simulator's four history shards.
+history.ReplicationTaskProcessorStartWait:
+  - value: 18s
+    constraints:
+      shardID: 2
+  - value: 10ms
+history.ReplicationTaskProcessorStartWaitJitterCoefficient:
+  - value: 0
+    constraints:
+      shardID: 2
+history.enableReappliedSignalOrigin:
+  - value: true

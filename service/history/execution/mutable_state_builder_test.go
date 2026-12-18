@@ -24,6 +24,7 @@ import (
 	"context"
 	"errors"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 
@@ -569,6 +570,198 @@ func (s *mutableStateSuite) TestEventReapplied() {
 	s.msBuilder.UpdateDuplicatedResource(dedupResource)
 	isReapplied = s.msBuilder.IsResourceDuplicated(dedupResource)
 	s.True(isReapplied)
+}
+
+func TestReappliedSignalOriginSurvivesLoadAndReplay(t *testing.T) {
+	scope := tally.NewTestScope("test", nil)
+	metricsClient := metrics.NewClient(scope, metrics.History, metrics.MigrationConfig{})
+	ctrl := gomock.NewController(t)
+	cfg := config.NewForTest()
+	cfg.EnableReappliedSignalOrigin = dynamicproperties.GetBoolPropertyFn(true)
+	testShard := shard.NewTestContext(t, ctrl, &persistence.ShardInfo{ShardID: 0, RangeID: 1}, cfg)
+	domain := constants.TestLocalDomainEntry
+	newState := func() *mutableStateBuilder {
+		state := newMutableStateBuilder(testShard, log.NewNoop(), domain, domain.GetFailoverVersion())
+		state.metricsClient = metricsClient
+		return state
+	}
+	source := &types.HistoryEvent{
+		ID: 9, Version: 2,
+		EventType: types.EventTypeWorkflowExecutionSignaled.Ptr(),
+		WorkflowExecutionSignaledEventAttributes: &types.WorkflowExecutionSignaledEventAttributes{
+			SignalName: "ready", Identity: "sender", Input: []byte("data"), RequestID: "original-request",
+		},
+	}
+	const sourceRunID = "source-run"
+	originalKey := definition.NewEventReappliedID(sourceRunID, source.ID, source.Version)
+	state := newState()
+	reapplied, err := state.AddReappliedWorkflowExecutionSignaled(source, sourceRunID)
+	require.NoError(t, err)
+	attrs := reapplied.GetWorkflowExecutionSignaledEventAttributes()
+	require.Equal(t, &types.HistoryEventReference{RunID: sourceRunID, EventID: source.ID, Version: source.Version}, attrs.Origin)
+	require.Empty(t, attrs.RequestID)
+	require.Nil(t, source.GetWorkflowExecutionSignaledEventAttributes().Origin)
+	require.True(t, state.IsResourceDuplicated(originalKey))
+	require.NoError(t, state.FlushBufferedEvents())
+	_, err = state.prepareEventsAndReplicationTasks(TransactionPolicyActive)
+	require.NoError(t, err)
+
+	reloaded := newState()
+	reloaded.Load(context.Background(), state.CopyToPersistence())
+	require.True(t, reloaded.IsResourceDuplicated(originalKey))
+
+	rebuilt := newState()
+	require.NoError(t, rebuilt.ReplicateWorkflowExecutionSignaled(reapplied))
+	require.True(t, rebuilt.IsResourceDuplicated(originalKey))
+	require.Equal(t, originalKey, SignalReapplyDedupID(reapplied, "intermediate-run"))
+	_, err = rebuilt.prepareEventsAndReplicationTasks(TransactionPolicyPassive)
+	require.NoError(t, err)
+	counter := scope.Snapshot().Counters()["test.applied_signal_origin_recorded_count+operation=EventReapplication"]
+	require.NotNil(t, counter)
+	require.EqualValues(t, 1, counter.Value())
+
+	reset := newState()
+	copied, err := reset.AddReappliedWorkflowExecutionSignaled(reapplied, "intermediate-run")
+	require.NoError(t, err)
+	require.Equal(t, attrs.Origin, copied.GetWorkflowExecutionSignaledEventAttributes().Origin)
+	require.True(t, reset.IsResourceDuplicated(originalKey))
+}
+
+func TestReappliedSignalOriginRollout(t *testing.T) {
+	cfg := config.NewForTest()
+	require.False(t, cfg.EnableReappliedSignalOrigin())
+	ctrl := gomock.NewController(t)
+	testShard := shard.NewTestContext(t, ctrl, &persistence.ShardInfo{ShardID: 0, RangeID: 1}, cfg)
+	domain := constants.TestLocalDomainEntry
+	state := newMutableStateBuilder(testShard, log.NewNoop(), domain, domain.GetFailoverVersion())
+	source := &types.HistoryEvent{
+		ID: 9, Version: 2,
+		EventType:                                types.EventTypeWorkflowExecutionSignaled.Ptr(),
+		WorkflowExecutionSignaledEventAttributes: &types.WorkflowExecutionSignaledEventAttributes{SignalName: "ready"},
+	}
+	const sourceRunID = "source-run"
+	key := SignalReapplyDedupID(source, sourceRunID)
+	serializer := persistence.NewPayloadSerializer()
+
+	// The initial rollout uses the legacy wire shape and keeps in-memory deduplication.
+	reapplied, err := state.AddReappliedWorkflowExecutionSignaled(source, sourceRunID)
+	require.NoError(t, err)
+	require.NoError(t, state.FlushBufferedEvents())
+	blob, err := serializer.SerializeBatchEvents([]*types.HistoryEvent{reapplied}, commonconstants.EncodingTypeThriftRW)
+	require.NoError(t, err)
+	decoded, err := serializer.DeserializeBatchEvents(blob)
+	require.NoError(t, err)
+	require.Nil(t, decoded[0].GetWorkflowExecutionSignaledEventAttributes().GetOrigin())
+	require.True(t, state.IsResourceDuplicated(key))
+	require.Empty(t, state.GetExecutionInfo().AppliedSignalOrigins)
+
+	reloaded := newMutableStateBuilder(testShard, log.NewNoop(), domain, domain.GetFailoverVersion())
+	reloaded.Load(t.Context(), state.CopyToPersistence())
+	require.False(t, reloaded.IsResourceDuplicated(key))
+
+	// Once the fleet is upgraded, enabling the flag writes an origin that replay can restore.
+	cfg.EnableReappliedSignalOrigin = dynamicproperties.GetBoolPropertyFn(true)
+	reapplied, err = reloaded.AddReappliedWorkflowExecutionSignaled(source, sourceRunID)
+	require.NoError(t, err)
+	require.NoError(t, reloaded.FlushBufferedEvents())
+	blob, err = serializer.SerializeBatchEvents([]*types.HistoryEvent{reapplied}, commonconstants.EncodingTypeThriftRW)
+	require.NoError(t, err)
+	decoded, err = serializer.DeserializeBatchEvents(blob)
+	require.NoError(t, err)
+	require.Equal(t, &types.HistoryEventReference{RunID: sourceRunID, EventID: source.ID, Version: source.Version},
+		decoded[0].GetWorkflowExecutionSignaledEventAttributes().GetOrigin())
+
+	// Reading origin-bearing history remains supported when new origin writes are disabled.
+	cfg.EnableReappliedSignalOrigin = dynamicproperties.GetBoolPropertyFn(false)
+	standby := newMutableStateBuilder(testShard, log.NewNoop(), domain, domain.GetFailoverVersion())
+	require.NoError(t, standby.ReplicateWorkflowExecutionSignaled(decoded[0]))
+	require.True(t, standby.IsResourceDuplicated(key))
+	require.Equal(t, []types.HistoryEventReference{*reapplied.GetWorkflowExecutionSignaledEventAttributes().GetOrigin()}, standby.GetExecutionInfo().AppliedSignalOrigins)
+}
+
+func TestBufferedReappliedSignalDeduplication(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		terminate bool
+	}{
+		{name: "committed on flush"},
+		{name: "discarded at decision attempt limit", terminate: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.NewForTest()
+			cfg.EnableReappliedSignalOrigin = dynamicproperties.GetBoolPropertyFn(true)
+			ctrl := gomock.NewController(t)
+			testShard := shard.NewTestContext(t, ctrl, &persistence.ShardInfo{ShardID: 0, RangeID: 1}, cfg)
+			domain := constants.TestLocalDomainEntry
+			if tc.terminate {
+				testShard.GetEventsCache().(*events.MockCache).EXPECT().
+					PutEvent(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any())
+				testShard.Resource.DomainCache.EXPECT().GetDomainByID(gomock.Any()).Return(domain, nil).AnyTimes()
+			}
+			scope := tally.NewTestScope("test", nil)
+			metricsClient := metrics.NewClient(scope, metrics.History, metrics.MigrationConfig{})
+			newState := func() *mutableStateBuilder {
+				state := newMutableStateBuilder(testShard, log.NewNoop(), domain, domain.GetFailoverVersion())
+				state.metricsClient = metricsClient
+				return state
+			}
+			const counterKey = "test.applied_signal_origin_recorded_count+operation=EventReapplication"
+			state := newState()
+			state.executionInfo.State = persistence.WorkflowStateRunning
+			state.executionInfo.NextEventID = 9
+			state.executionInfo.LastProcessedEvent = 4
+			state.executionInfo.DecisionScheduleID = 6
+			state.executionInfo.DecisionStartedID = 7
+			source := &types.HistoryEvent{
+				ID: 9, Version: 2,
+				EventType:                                types.EventTypeWorkflowExecutionSignaled.Ptr(),
+				WorkflowExecutionSignaledEventAttributes: &types.WorkflowExecutionSignaledEventAttributes{SignalName: "ready"},
+			}
+			const sourceRunID = "source-run"
+			key := SignalReapplyDedupID(source, sourceRunID)
+			buffered, err := state.AddReappliedWorkflowExecutionSignaled(source, sourceRunID)
+			require.NoError(t, err)
+			require.Equal(t, commonconstants.BufferedEventID, buffered.ID)
+			require.True(t, state.IsResourceDuplicated(key))
+			require.Empty(t, state.GetExecutionInfo().AppliedSignalOrigins)
+
+			// Close the first transaction while the decision is still running, then reload its buffer.
+			require.NoError(t, state.FlushBufferedEvents())
+			_, err = state.prepareEventsAndReplicationTasks(TransactionPolicyActive)
+			require.NoError(t, err)
+			require.NotContains(t, scope.Snapshot().Counters(), counterKey)
+			require.NoError(t, state.cleanupTransaction())
+			reloaded := newState()
+			reloaded.Load(t.Context(), state.CopyToPersistence())
+			require.True(t, reloaded.IsResourceDuplicated(key))
+
+			_, err = reloaded.AddDecisionTaskTimedOutEvent(6, 7)
+			require.NoError(t, err)
+			if tc.terminate {
+				_, err := reloaded.AddWorkflowExecutionTerminatedEvent(
+					reloaded.GetNextEventID(), common.FailureReasonDecisionAttemptsExceedsLimit, nil, IdentityHistoryService)
+				require.NoError(t, err)
+			}
+			require.NoError(t, reloaded.FlushBufferedEvents())
+			require.Equal(t, !tc.terminate, slices.ContainsFunc(reloaded.hBuilder.history, func(event *types.HistoryEvent) bool {
+				return event.GetEventType() == types.EventTypeWorkflowExecutionSignaled
+			}))
+
+			_, err = reloaded.prepareEventsAndReplicationTasks(TransactionPolicyActive)
+			require.NoError(t, err)
+			counter := scope.Snapshot().Counters()[counterKey]
+			if tc.terminate {
+				require.Nil(t, counter)
+			} else {
+				require.NotNil(t, counter)
+				require.EqualValues(t, 1, counter.Value())
+			}
+
+			afterFlush := newState()
+			afterFlush.Load(t.Context(), reloaded.CopyToPersistence())
+			require.Equal(t, !tc.terminate, afterFlush.IsResourceDuplicated(key))
+		})
+	}
 }
 
 func (s *mutableStateSuite) TestTransientDecisionTaskSchedule_CurrentVersionChanged() {
@@ -2930,7 +3123,7 @@ func createMSB(t *testing.T) mutableStateBuilder {
 		stateInDB:             int(1),
 		nextEventIDInDB:       int64(3),
 		domainEntry:           sampleDomain,
-		appliedEvents:         map[string]struct{}{},
+		appliedEvents:         map[string]bool{},
 		insertTransferTasks: []persistence.Task{
 			&persistence.DecisionTask{
 				TargetDomainID: "decsion task",

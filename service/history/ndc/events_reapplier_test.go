@@ -87,21 +87,14 @@ func (s *eventReapplicationSuite) TestReapplyEvents_AppliedEvent() {
 			RequestID:  "b90794a5-e9f4-4f41-9ebf-38aeedefd4ef",
 		},
 	}
-	attr := event.WorkflowExecutionSignaledEventAttributes
 
 	msBuilderCurrent := execution.NewMockMutableState(s.controller)
 	msBuilderCurrent.EXPECT().IsWorkflowExecutionRunning().Return(true)
 	msBuilderCurrent.EXPECT().GetLastWriteVersion().Return(int64(1), nil).AnyTimes()
 	msBuilderCurrent.EXPECT().GetExecutionInfo().Return(workflowExecution).AnyTimes()
-	msBuilderCurrent.EXPECT().AddWorkflowExecutionSignaled(
-		attr.GetSignalName(),
-		attr.GetInput(),
-		attr.GetIdentity(),
-		"",
-	).Return(event, nil).Times(1)
+	msBuilderCurrent.EXPECT().AddReappliedWorkflowExecutionSignaled(event, runID).Return(event, nil).Times(1)
 	dedupResource := definition.NewEventReappliedID(runID, event.ID, event.Version)
 	msBuilderCurrent.EXPECT().IsResourceDuplicated(dedupResource).Return(false).Times(1)
-	msBuilderCurrent.EXPECT().UpdateDuplicatedResource(dedupResource).Times(1)
 	events := []*types.HistoryEvent{
 		{EventType: types.EventTypeWorkflowExecutionStarted.Ptr()},
 		event,
@@ -160,23 +153,16 @@ func (s *eventReapplicationSuite) TestReapplyEvents_PartialAppliedEvent() {
 			RequestID:  "2d2cae90-1ae4-4bcb-99a8-30b1cce64e3e",
 		},
 	}
-	attr1 := event1.WorkflowExecutionSignaledEventAttributes
 
 	msBuilderCurrent := execution.NewMockMutableState(s.controller)
 	msBuilderCurrent.EXPECT().IsWorkflowExecutionRunning().Return(true)
 	msBuilderCurrent.EXPECT().GetLastWriteVersion().Return(int64(1), nil).AnyTimes()
 	msBuilderCurrent.EXPECT().GetExecutionInfo().Return(workflowExecution).AnyTimes()
-	msBuilderCurrent.EXPECT().AddWorkflowExecutionSignaled(
-		attr1.GetSignalName(),
-		attr1.GetInput(),
-		attr1.GetIdentity(),
-		"",
-	).Return(event1, nil).Times(1)
+	msBuilderCurrent.EXPECT().AddReappliedWorkflowExecutionSignaled(event1, runID).Return(event1, nil).Times(1)
 	dedupResource1 := definition.NewEventReappliedID(runID, event1.ID, event1.Version)
 	msBuilderCurrent.EXPECT().IsResourceDuplicated(dedupResource1).Return(false).Times(1)
 	dedupResource2 := definition.NewEventReappliedID(runID, event2.ID, event2.Version)
 	msBuilderCurrent.EXPECT().IsResourceDuplicated(dedupResource2).Return(true).Times(1)
-	msBuilderCurrent.EXPECT().UpdateDuplicatedResource(dedupResource1).Times(1)
 	events := []*types.HistoryEvent{
 		{EventType: types.EventTypeWorkflowExecutionStarted.Ptr()},
 		event1,
@@ -202,18 +188,12 @@ func (s *eventReapplicationSuite) TestReapplyEvents_Error() {
 			RequestID:  "1ece6551-27ac-4a9f-a086-5a780dea10f7",
 		},
 	}
-	attr := event.WorkflowExecutionSignaledEventAttributes
 
 	msBuilderCurrent := execution.NewMockMutableState(s.controller)
 	msBuilderCurrent.EXPECT().IsWorkflowExecutionRunning().Return(true)
 	msBuilderCurrent.EXPECT().GetLastWriteVersion().Return(int64(1), nil).AnyTimes()
 	msBuilderCurrent.EXPECT().GetExecutionInfo().Return(workflowExecution).AnyTimes()
-	msBuilderCurrent.EXPECT().AddWorkflowExecutionSignaled(
-		attr.GetSignalName(),
-		attr.GetInput(),
-		attr.GetIdentity(),
-		"",
-	).Return(nil, fmt.Errorf("test")).Times(1)
+	msBuilderCurrent.EXPECT().AddReappliedWorkflowExecutionSignaled(event, runID).Return(nil, fmt.Errorf("test")).Times(1)
 	dedupResource := definition.NewEventReappliedID(runID, event.ID, event.Version)
 	msBuilderCurrent.EXPECT().IsResourceDuplicated(dedupResource).Return(false).Times(1)
 	events := []*types.HistoryEvent{

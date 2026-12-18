@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	"github.com/uber/cadence/common/constants"
@@ -786,6 +787,40 @@ func TestLockAndCheckNextEventID(t *testing.T) {
 	}
 }
 
+func TestAppliedSignalOriginsRoundTrip(t *testing.T) {
+	parser, err := serialization.NewParser(persistence.NewDefaultDynamicConfiguration())
+	require.NoError(t, err)
+	store := &sqlExecutionStore{sqlStore: sqlStore{parser: parser}}
+	for _, tc := range []struct {
+		name    string
+		origins []types.HistoryEventReference
+	}{
+		{name: "existing execution"},
+		{name: "reapplied signal", origins: []types.HistoryEventReference{{RunID: "source-run", EventID: 9, Version: 2}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			executionInfo := &persistence.InternalWorkflowExecutionInfo{
+				DomainID:             "94e17915-a52a-4cd5-bd5d-2d46a8f0c63a",
+				WorkflowID:           "workflow-id",
+				RunID:                "e4a1c34f-c721-4c6b-8c5e-f0075b08bad3",
+				AppliedSignalOrigins: tc.origins,
+			}
+			row, err := buildExecutionRow(executionInfo, nil, nil, 1, 1, 0, parser)
+			require.NoError(t, err)
+			loaded, err := store.populateWorkflowMutableState(*row)
+			require.NoError(t, err)
+			require.Equal(t, tc.origins, loaded.ExecutionInfo.AppliedSignalOrigins)
+
+			unchangedCount := 0
+			executionInfo.AppliedSignalOriginsAdded = &unchangedCount
+			unchanged, err := buildExecutionRow(executionInfo, nil, nil, 1, 1, 0, parser)
+			require.NoError(t, err)
+			require.Nil(t, unchanged.AppliedSignalOrigins)
+			require.Nil(t, unchanged.AppliedSignalOriginsEncoding)
+		})
+	}
+}
+
 func TestCreateExecution(t *testing.T) {
 	shardID := 1
 	testCases := []struct {
@@ -970,7 +1005,7 @@ func TestUpdateExecution(t *testing.T) {
 
 			tc.mockSetup(mockTx, mockParser)
 
-			err := updateExecution(context.Background(), mockTx, tc.workflow.ExecutionInfo, tc.workflow.VersionHistories, tc.workflow.ChecksumData, tc.workflow.StartVersion, tc.workflow.LastWriteVersion, shardID, mockParser)
+			err := updateExecution(context.Background(), mockTx, tc.workflow.ExecutionInfo, tc.workflow.VersionHistories, tc.workflow.ChecksumData, tc.workflow.StartVersion, tc.workflow.LastWriteVersion, shardID, mockParser, false)
 			if tc.wantErr {
 				assert.Error(t, err, "Expected an error for test case")
 			} else {

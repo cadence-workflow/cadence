@@ -507,6 +507,7 @@ func (s *workflowResetterSuite) TestReapplyContinueAsNewWorkflowEvents() {
 		currentRunID,
 		currentNextEventID,
 		currentBranchToken,
+		resetSignalSource{},
 	)
 	s.NoError(err)
 }
@@ -625,6 +626,7 @@ func (s *workflowResetterSuite) TestReapplyContinueAsNewWorkflowEvents_CurrentRu
 		currentRunID,
 		currentNextEventID,
 		currentBranchToken,
+		resetSignalSource{},
 	)
 	s.NoError(err)
 }
@@ -682,9 +684,11 @@ func (s *workflowResetterSuite) TestReapplyWorkflowEvents() {
 	nextRunID, err := s.workflowResetter.reapplyWorkflowEvents(
 		context.Background(),
 		mutableState,
+		s.baseRunID,
 		firstEventID,
 		nextEventID,
 		branchToken,
+		resetSignalSource{},
 	)
 	s.NoError(err)
 	s.Equal(newRunID, nextRunID)
@@ -784,20 +788,24 @@ func (s *workflowResetterSuite) TestReapplyEvents() {
 
 	mutableState := execution.NewMockMutableState(s.controller)
 
-	for _, event := range events {
-		if event.GetEventType() == types.EventTypeWorkflowExecutionSignaled {
-			attr := event.GetWorkflowExecutionSignaledEventAttributes()
-			mutableState.EXPECT().AddWorkflowExecutionSignaled(
-				attr.GetSignalName(),
-				attr.GetInput(),
-				attr.GetIdentity(),
-				"",
-			).Return(&types.HistoryEvent{}, nil).Times(1)
-		}
+	sourceRunID := s.baseRunID
+	// The third event is a copy of an already reapplied signal.
+	event3.WorkflowExecutionSignaledEventAttributes.Origin = &types.HistoryEventReference{
+		RunID: uuid.New(), EventID: 7, Version: 2,
 	}
+	mutableState.EXPECT().IsResourceDuplicated(definition.NewEventReappliedID(sourceRunID, event1.ID, event1.Version)).Return(false)
+	mutableState.EXPECT().AddReappliedWorkflowExecutionSignaled(event1, sourceRunID).Return(&types.HistoryEvent{}, nil)
+	origin := event3.WorkflowExecutionSignaledEventAttributes.Origin
+	mutableState.EXPECT().IsResourceDuplicated(definition.NewEventReappliedID(origin.RunID, origin.EventID, origin.Version)).Return(true)
 
-	err := s.workflowResetter.reapplyEvents(mutableState, events)
+	err := s.workflowResetter.reapplyEvents(mutableState, events, sourceRunID, true)
 	s.NoError(err)
+
+	plain := event1.GetWorkflowExecutionSignaledEventAttributes()
+	mutableState.EXPECT().AddWorkflowExecutionSignaled(plain.SignalName, plain.Input, plain.Identity, "").Return(&types.HistoryEvent{}, nil)
+	mutableState.EXPECT().IsResourceDuplicated(definition.NewEventReappliedID(origin.RunID, origin.EventID, origin.Version)).Return(false)
+	mutableState.EXPECT().AddReappliedWorkflowExecutionSignaled(event3, sourceRunID).Return(&types.HistoryEvent{}, nil)
+	s.NoError(s.workflowResetter.reapplyEvents(mutableState, events, sourceRunID, false))
 }
 
 func (s *workflowResetterSuite) TestPagination() {
@@ -909,6 +917,33 @@ func TestClearSemaphoreTokens(t *testing.T) {
 
 			err := (&workflowResetterImpl{}).clearSemaphoreTokens(mutableState)
 			assert.Equal(t, tc.wantErr, err)
+		})
+	}
+}
+
+func TestResetCopyNeedsOrigin(t *testing.T) {
+	east := &types.ActiveClusterSelectionPolicy{ClusterAttribute: &types.ClusterAttribute{Scope: "region", Name: "east"}}
+	west := &types.ActiveClusterSelectionPolicy{ClusterAttribute: &types.ClusterAttribute{Scope: "region", Name: "west"}}
+	first := time.Unix(10, 0)
+	second := time.Unix(20, 0)
+	for _, tc := range []struct {
+		name              string
+		local, terminated bool
+		source, reset     execution.WorkflowVectorClock
+		want              bool
+	}{
+		{name: "same version on current branch", source: execution.WorkflowVectorClock{LastWriteVersion: 4}, reset: execution.WorkflowVectorClock{LastWriteVersion: 4}},
+		{name: "closed source from before failover", source: execution.WorkflowVectorClock{LastWriteVersion: 2}, reset: execution.WorkflowVectorClock{LastWriteVersion: 4}, want: true},
+		{name: "source terminated by reset", terminated: true, source: execution.WorkflowVectorClock{LastWriteVersion: 2}, reset: execution.WorkflowVectorClock{LastWriteVersion: 4}},
+		{name: "local domain", local: true, source: execution.WorkflowVectorClock{LastWriteVersion: 2}, reset: execution.WorkflowVectorClock{LastWriteVersion: 4}},
+		{name: "different policies ignore higher source version", source: execution.WorkflowVectorClock{ActiveClusterSelectionPolicy: east, LastWriteVersion: 20, StartTimestamp: first}, reset: execution.WorkflowVectorClock{ActiveClusterSelectionPolicy: west, LastWriteVersion: 4, StartTimestamp: second}, want: true},
+		{name: "different policies ignore lower source version", source: execution.WorkflowVectorClock{ActiveClusterSelectionPolicy: east, LastWriteVersion: 2, StartTimestamp: second}, reset: execution.WorkflowVectorClock{ActiveClusterSelectionPolicy: west, LastWriteVersion: 4, StartTimestamp: first}},
+		{name: "different policies break ties by run ID", source: execution.WorkflowVectorClock{ActiveClusterSelectionPolicy: east, RunID: "a", StartTimestamp: first}, reset: execution.WorkflowVectorClock{ActiveClusterSelectionPolicy: west, RunID: "b", StartTimestamp: first}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resetCopyNeedsOrigin(!tc.local, tc.terminated, tc.source, tc.reset); got != tc.want {
+				t.Fatalf("resetCopyNeedsOrigin() = %t, want %t", got, tc.want)
+			}
 		})
 	}
 }

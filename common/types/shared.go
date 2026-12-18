@@ -9468,12 +9468,20 @@ func (v *WorkflowExecutionInfo) GetScheduledExecutionTime() (o int64) {
 	return
 }
 
+// HistoryEventReference identifies an event in a workflow run.
+type HistoryEventReference struct {
+	RunID   string `json:"runId,omitempty"`
+	EventID int64  `json:"eventId,omitempty"`
+	Version int64  `json:"version,omitempty"`
+}
+
 // WorkflowExecutionSignaledEventAttributes is an internal type (TBD...)
 type WorkflowExecutionSignaledEventAttributes struct {
-	SignalName string `json:"signalName,omitempty"`
-	Input      []byte `json:"input,omitempty"`
-	Identity   string `json:"identity,omitempty"`
-	RequestID  string `json:"requestId,omitempty"`
+	SignalName string                 `json:"signalName,omitempty"`
+	Input      []byte                 `json:"input,omitempty"`
+	Identity   string                 `json:"identity,omitempty"`
+	RequestID  string                 `json:"requestId,omitempty"`
+	Origin     *HistoryEventReference `json:"origin,omitempty"`
 }
 
 // GetSignalName is an internal getter (TBD...)
@@ -9506,6 +9514,14 @@ func (v *WorkflowExecutionSignaledEventAttributes) GetRequestID() (o string) {
 		return v.RequestID
 	}
 	return
+}
+
+// GetOrigin returns the original event when the signal has been reapplied.
+func (v *WorkflowExecutionSignaledEventAttributes) GetOrigin() *HistoryEventReference {
+	if v == nil {
+		return nil
+	}
+	return v.Origin
 }
 
 // Size returns the approximate memory used in bytes

@@ -38,6 +38,7 @@ import (
 	"github.com/uber/cadence/common/clock"
 	"github.com/uber/cadence/common/cluster"
 	"github.com/uber/cadence/common/constants"
+	"github.com/uber/cadence/common/definition"
 	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
 	"github.com/uber/cadence/common/log"
 	"github.com/uber/cadence/common/log/tag"
@@ -3036,13 +3037,29 @@ func TestReapplyEvents(t *testing.T) {
 					RunID:      "test-run-id",
 					Events: []*types.HistoryEvent{
 						{
+							ID: 9, Version: 2,
 							EventType: types.EventTypeWorkflowExecutionSignaled.Ptr(),
+						},
+					},
+				},
+				{
+					DomainID:   "test-domain-id",
+					WorkflowID: "test-workflow-id",
+					RunID:      "continued-run-id",
+					Events: []*types.HistoryEvent{
+						{
+							ID: 9, Version: 2,
+							EventType:                                types.EventTypeWorkflowExecutionSignaled.Ptr(),
+							WorkflowExecutionSignaledEventAttributes: &types.WorkflowExecutionSignaledEventAttributes{SignalName: "ready"},
 						},
 					},
 				},
 			},
 			mockSetup: func(mockShard *shard.MockContext, mockDomainCache *cache.MockDomainCache, mockResource *resource.Test, mockEngine *engine.MockEngine, mockActiveClusterManager *activecluster.MockManager) {
 				mockShard.EXPECT().GetDomainCache().Return(mockDomainCache)
+				cfg := config.NewForTest()
+				cfg.EnableReappliedSignalOrigin = dynamicproperties.GetBoolPropertyFn(true)
+				mockShard.EXPECT().GetConfig().Return(cfg)
 				mockDomainCache.EXPECT().GetDomainByID("test-domain-id").Return(
 					cache.NewGlobalDomainCacheEntryForTest(nil, nil, &persistence.DomainReplicationConfig{
 						ActiveClusterName: cluster.TestCurrentClusterName,
@@ -3069,9 +3086,22 @@ func TestReapplyEvents(t *testing.T) {
 				mockShard.EXPECT().GetEngine().Return(mockEngine)
 				mockEngine.EXPECT().ReapplyEvents(gomock.Any(), "test-domain-id", "test-workflow-id", "test-run-id", []*types.HistoryEvent{
 					{
+						ID: 9, Version: 2,
 						EventType: types.EventTypeWorkflowExecutionSignaled.Ptr(),
 					},
-				}).Return(nil)
+					{
+						ID: 9, Version: 2,
+						EventType: types.EventTypeWorkflowExecutionSignaled.Ptr(),
+						WorkflowExecutionSignaledEventAttributes: &types.WorkflowExecutionSignaledEventAttributes{
+							SignalName: "ready",
+							Origin:     &types.HistoryEventReference{RunID: "continued-run-id", EventID: 9, Version: 2},
+						},
+					},
+				}).DoAndReturn(func(_ context.Context, _, _, runID string, events []*types.HistoryEvent) error {
+					assert.Equal(t, definition.NewEventReappliedID("test-run-id", 9, 2), SignalReapplyDedupID(events[0], runID))
+					assert.Equal(t, definition.NewEventReappliedID("continued-run-id", 9, 2), SignalReapplyDedupID(events[1], runID))
+					return nil
+				})
 			},
 		},
 		{

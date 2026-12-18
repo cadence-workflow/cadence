@@ -25,7 +25,6 @@ package ndc
 import (
 	ctx "context"
 
-	"github.com/uber/cadence/common/definition"
 	"github.com/uber/cadence/common/log"
 	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/types"
@@ -72,40 +71,22 @@ func (r *eventsReapplierImpl) ReapplyEvents(
 
 	var reappliedEvents []*types.HistoryEvent
 	for _, event := range historyEvents {
-		switch event.GetEventType() {
-		case types.EventTypeWorkflowExecutionSignaled:
-			dedupResource := definition.NewEventReappliedID(runID, event.ID, event.Version)
-			if msBuilder.IsResourceDuplicated(dedupResource) {
-				// skip already applied event
-				continue
+		if event.GetEventType() != types.EventTypeWorkflowExecutionSignaled {
+			continue
+		}
+		if msBuilder.IsResourceDuplicated(execution.SignalReapplyDedupID(event, runID)) {
+			r.metricsClient.IncCounter(metrics.HistoryReapplyEventsScope, metrics.SignalReapplyDuplicateSkippedCount)
+			continue
+		}
+		if len(reappliedEvents) == 0 && !msBuilder.IsWorkflowExecutionRunning() {
+			return nil, &types.InternalServiceError{
+				Message: "unable to reapply events to closed workflow.",
 			}
-			reappliedEvents = append(reappliedEvents, event)
 		}
-	}
-
-	if len(reappliedEvents) == 0 {
-		return nil, nil
-	}
-
-	// sanity check workflow still running
-	if !msBuilder.IsWorkflowExecutionRunning() {
-		return nil, &types.InternalServiceError{
-			Message: "unable to reapply events to closed workflow.",
-		}
-	}
-
-	for _, event := range reappliedEvents {
-		signal := event.GetWorkflowExecutionSignaledEventAttributes()
-		if _, err := msBuilder.AddWorkflowExecutionSignaled(
-			signal.GetSignalName(),
-			signal.GetInput(),
-			signal.GetIdentity(),
-			"", // Do not set requestID for requests reapplied, because they have already been applied previously
-		); err != nil {
+		if _, err := msBuilder.AddReappliedWorkflowExecutionSignaled(event, runID); err != nil {
 			return nil, err
 		}
-		deDupResource := definition.NewEventReappliedID(runID, event.ID, event.Version)
-		msBuilder.UpdateDuplicatedResource(deDupResource)
+		reappliedEvents = append(reappliedEvents, event)
 	}
 	return reappliedEvents, nil
 }

@@ -23,6 +23,7 @@ package persistence
 
 import (
 	"context"
+	"fmt"
 	"math/rand"
 	"time"
 
@@ -205,6 +206,7 @@ func (m *executionManagerImpl) DeserializeExecutionInfo(
 		LastUpdatedTimestamp:               info.LastUpdatedTimestamp,
 		CreateRequestID:                    info.CreateRequestID,
 		SignalCount:                        info.SignalCount,
+		AppliedSignalOrigins:               info.AppliedSignalOrigins,
 		DecisionVersion:                    info.DecisionVersion,
 		DecisionScheduleID:                 info.DecisionScheduleID,
 		DecisionStartedID:                  info.DecisionStartedID,
@@ -556,6 +558,7 @@ func (m *executionManagerImpl) SerializeExecutionInfo(
 		LastUpdatedTimestamp:               info.LastUpdatedTimestamp,
 		CreateRequestID:                    info.CreateRequestID,
 		SignalCount:                        info.SignalCount,
+		AppliedSignalOrigins:               info.AppliedSignalOrigins,
 		DecisionVersion:                    info.DecisionVersion,
 		DecisionScheduleID:                 info.DecisionScheduleID,
 		DecisionStartedID:                  info.DecisionStartedID,
@@ -732,6 +735,11 @@ func (m *executionManagerImpl) SerializeWorkflowMutation(
 	encoding constants.EncodingType,
 ) (*InternalWorkflowMutation, error) {
 
+	if added := input.AppliedSignalOriginsAdded; added != nil &&
+		(*added < 0 || *added > len(input.ExecutionInfo.AppliedSignalOrigins)) {
+		return nil, fmt.Errorf("invalid number of new applied signal origins: %d", *added)
+	}
+
 	serializedExecutionInfo, err := m.SerializeExecutionInfo(
 		input.ExecutionInfo,
 		input.ExecutionStats,
@@ -807,6 +815,8 @@ func (m *executionManagerImpl) SerializeWorkflowMutation(
 	if err != nil {
 		return nil, err
 	}
+
+	serializedExecutionInfo.AppliedSignalOriginsAdded = input.AppliedSignalOriginsAdded
 
 	return &InternalWorkflowMutation{
 		ExecutionInfo:    serializedExecutionInfo,

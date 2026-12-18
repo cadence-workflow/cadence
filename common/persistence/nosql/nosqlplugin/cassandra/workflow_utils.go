@@ -31,11 +31,13 @@ import (
 	gogocql "github.com/gocql/gocql"
 
 	"github.com/uber/cadence/common"
+	"github.com/uber/cadence/common/codec"
 	"github.com/uber/cadence/common/constants"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/persistence/nosql/nosqlplugin"
 	"github.com/uber/cadence/common/persistence/nosql/nosqlplugin/cassandra/gocql"
 	"github.com/uber/cadence/common/types"
+	"github.com/uber/cadence/common/types/mapper/thrift"
 )
 
 func executeCreateWorkflowBatchTransaction(
@@ -1687,7 +1689,16 @@ func updateWorkflowExecution(
 		rowTypeExecutionTaskID,
 		execution.PreviousNextEventIDCondition)
 
-	return nil
+	origins := execution.AppliedSignalOrigins
+	if execution.AppliedSignalOriginsAdded != nil {
+		origins = origins[len(origins)-*execution.AppliedSignalOriginsAdded:]
+	}
+	if execution.MapsWriteMode == nosqlplugin.WorkflowExecutionMapsWriteModeReset {
+		// A conflict can replace the history of the same run. Drop origins
+		// from the discarded branch along with the rest of its mutable state.
+		return writeAppliedSignalOrigins(batch, shardID, domainID, workflowID, execution.RunID, origins, true)
+	}
+	return writeAppliedSignalOrigins(batch, shardID, domainID, workflowID, execution.RunID, origins, false)
 }
 
 func createWorkflowExecution(
@@ -1788,6 +1799,35 @@ func createWorkflowExecution(
 		execution.State,
 		timeStamp,
 	)
+	return writeAppliedSignalOrigins(batch, shardID, domainID, workflowID, execution.RunID, execution.AppliedSignalOrigins, false)
+}
+
+// The append shares the conditional execution batch. Omitting it for an empty
+// set avoids tombstones, and retrying a set union cannot duplicate an origin.
+func writeAppliedSignalOrigins(batch gocql.Batch, shardID int, domainID, workflowID, runID string, origins []types.HistoryEventReference, replace bool) error {
+	if len(origins) == 0 && !replace {
+		return nil
+	}
+	encoder := codec.NewThriftRWEncoder()
+	var values [][]byte
+	if len(origins) > 0 {
+		values = make([][]byte, 0, len(origins))
+	}
+	for _, origin := range origins {
+		value, err := encoder.Encode(thrift.FromHistoryEventReference(&origin))
+		if err != nil {
+			return fmt.Errorf("encode applied signal origin: %w", err)
+		}
+		values = append(values, value)
+	}
+	assignment := "applied_signals_origins + ?"
+	if replace {
+		assignment = "?"
+	}
+	batch.Query(`UPDATE executions SET applied_signals_origins = `+assignment+`
+		WHERE shard_id = ? AND type = ? AND domain_id = ? AND workflow_id = ? AND run_id = ?
+		AND visibility_ts = ? AND task_id = ?`, values, shardID, rowTypeExecution, domainID,
+		workflowID, runID, defaultVisibilityTimestamp, rowTypeExecutionTaskID)
 	return nil
 }
 

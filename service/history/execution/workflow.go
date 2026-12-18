@@ -136,10 +136,7 @@ func (r *workflowImpl) HappensAfter(
 		return false, err
 	}
 
-	return workflowHappensAfter(
-		thisVectorClock,
-		thatVectorClock,
-	), nil
+	return thisVectorClock.HappensAfter(thatVectorClock), nil
 }
 
 func (r *workflowImpl) Revive() error {
@@ -342,6 +339,12 @@ func (r *workflowImpl) zombiefyWorkflow() error {
 //   - The event with the larger start timestamp is considered newer.
 //   - Clock skew between clusters is expected to be small, making this a reasonable rule.
 //   - In case of a tie on start time, the RunID is used as a final tiebreaker.
+//
+// HappensAfter compares run order using the same rule as NDC conflict resolution.
+func (r WorkflowVectorClock) HappensAfter(other WorkflowVectorClock) bool {
+	return workflowHappensAfter(r, other)
+}
+
 func workflowHappensAfter(
 	thisVectorClock WorkflowVectorClock,
 	thatVectorClock WorkflowVectorClock,

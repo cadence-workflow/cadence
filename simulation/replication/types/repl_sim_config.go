@@ -49,10 +49,14 @@ const (
 	ReplicationSimulationOperationChangeActiveClusters        ReplicationSimulationOperation = "change_active_clusters"
 	ReplicationSimulationOperationValidate                    ReplicationSimulationOperation = "validate"
 	ReplicationSimulationOperationQueryWorkflow               ReplicationSimulationOperation = "query_workflow"
+	ReplicationSimulationOperationSignalWorkflow              ReplicationSimulationOperation = "signal_workflow"
 	ReplicationSimulationOperationSignalWithStartWorkflow     ReplicationSimulationOperation = "signal_with_start_workflow"
+	ReplicationSimulationOperationReapplyEvents               ReplicationSimulationOperation = "reapply_events"
+	ReplicationSimulationOperationCloseShard                  ReplicationSimulationOperation = "close_shard"
 	ReplicationSimulationOperationValidateWorkflowReplication ReplicationSimulationOperation = "validate_workflow_replication"
 	ReplicationSimulationOperationValidatePendingActivity     ReplicationSimulationOperation = "validate_pending_activity"
 	ReplicationSimulationOperationWaitForHistoryEvent         ReplicationSimulationOperation = "wait_for_history_event"
+	ReplicationSimulationOperationAssertHistoryEventCount     ReplicationSimulationOperation = "assert_history_event_count"
 )
 
 type ReplicationSimulationConfig struct {
@@ -115,10 +119,13 @@ type Operation struct {
 
 	EventID int64 `yaml:"eventID"`
 
-	// EventType, EventCount and Timeout are used by wait_for_history_event
+	// EventType, EventCount and Timeout are used by the history count operations.
 	EventType  string        `yaml:"eventType"`
 	EventCount int           `yaml:"eventCount"`
 	Timeout    time.Duration `yaml:"timeout"`
+
+	// SignalOriginRunIDKey requires the counted signals to carry an origin from this run.
+	SignalOriginRunIDKey string `yaml:"signalOriginRunIDKey"`
 
 	Domain           string `yaml:"domain"`
 	NewActiveCluster string `yaml:"newActiveCluster"`
@@ -129,11 +136,15 @@ type Operation struct {
 
 	// RunIDKey specifies a key to store/retrieve RunID for this operation
 	RunIDKey string `yaml:"runIDKey"`
+	// SaveRunIDKey saves the run observed by validate for subsequent operations.
+	SaveRunIDKey string `yaml:"saveRunIDKey"`
 
 	Want Validation `yaml:"want"`
 }
 
 type Validation struct {
+	CurrentRunIDKey             string `yaml:"currentRunIDKey"`
+	DifferentRunIDKey           string `yaml:"differentRunIDKey"`
 	Status                      string `yaml:"status"`
 	StartedByWorkersInCluster   string `yaml:"startedByWorkersInCluster"`
 	CompletedByWorkersInCluster string `yaml:"completedByWorkersInCluster"`
@@ -185,6 +196,14 @@ func (s *ReplicationSimulationConfig) MustGetFrontendClient(t *testing.T, cluste
 	require.True(t, ok, "Cluster %s not found in the config", clusterName)
 	require.NotNil(t, cluster.FrontendClient, "Cluster %s frontend client not initialized", clusterName)
 	return cluster.FrontendClient
+}
+
+func (s *ReplicationSimulationConfig) MustGetAdminClient(t *testing.T, clusterName string) admin.Client {
+	t.Helper()
+	cluster, ok := s.Clusters[clusterName]
+	require.True(t, ok, "Cluster %s not found in the config", clusterName)
+	require.NotNil(t, cluster.AdminClient, "Cluster %s admin client not initialized", clusterName)
+	return cluster.AdminClient
 }
 
 func (s *ReplicationSimulationConfig) MustInitClientsFor(t *testing.T, clusterName string) {
