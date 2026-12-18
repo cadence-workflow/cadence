@@ -315,6 +315,34 @@ func newAdminShardManagementCommands() []*cli.Command {
 			),
 			Action: AdminTimers,
 		},
+		{
+			Name:  "scanTasksBelowAck",
+			Usage: "scan transfer or timer tasks below the ack level of a shard",
+			Flags: append(getDBFlags(),
+				&cli.IntFlag{
+					Name:  FlagShardID,
+					Usage: "shardID",
+				},
+				&cli.IntFlag{
+					Name:  FlagTaskType,
+					Usage: "task type: 2 (transfer task) or 3 (timer task)",
+				},
+				&cli.Int64Flag{
+					Name:  FlagTaskID,
+					Usage: "scan transfer tasks below this ack level (defaults to the ack level of the shard)",
+				},
+				&cli.Int64Flag{
+					Name:  FlagTaskVisibilityTimestamp,
+					Usage: "scan timer tasks below this ack level, in UnixNano (defaults to the ack level of the shard)",
+				},
+				&cli.IntFlag{
+					Name:  FlagPageSize,
+					Usage: "page size used to query db executions table",
+					Value: 1000,
+				},
+			),
+			Action: AdminScanTasksBelowAck,
+		},
 	}
 }
 
