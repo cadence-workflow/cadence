@@ -487,6 +487,116 @@ func TestEvictItemsPastTimeToLive_ActivelyEvict(t *testing.T) {
 	assert.Equal(t, 0, cache.Size())
 }
 
+func TestActiveEvictionAfterAccess(t *testing.T) {
+	for _, access := range []string{"Get", "PutIfNotExist", "Put"} {
+		t.Run(access, func(t *testing.T) {
+			ts := clock.NewMockedTimeSourceAt(time.Unix(0, 0))
+			cache := New(&Options{MaxCount: 2, TTL: 3 * time.Second, ActivelyEvict: true, TimeSource: ts})
+			cache.Put("old", 1)
+			ts.Advance(time.Second)
+			cache.Put("new", 2)
+
+			// All three operations promote the older entry, but only Put resets its TTL.
+			switch access {
+			case "Get":
+				require.Equal(t, 1, cache.Get("old"))
+			case "PutIfNotExist":
+				value, err := cache.PutIfNotExist("old", 3)
+				require.NoError(t, err)
+				require.Equal(t, 1, value)
+			case "Put":
+				require.Equal(t, 1, cache.Put("old", 3))
+			}
+
+			ts.Advance(3 * time.Second)
+			if access == "Put" {
+				require.Equal(t, 2, cache.Size())
+				assert.Equal(t, 3, cache.Get("old"))
+			} else {
+				require.Equal(t, 1, cache.Size())
+			}
+			assert.Equal(t, 2, cache.Get("new"))
+			ts.Advance(time.Nanosecond)
+			assert.Zero(t, cache.Size())
+		})
+	}
+}
+
+func TestActiveEvictionAfterReplacement(t *testing.T) {
+	ts := clock.NewMockedTimeSourceAt(time.Unix(0, 0))
+	cache := New(&Options{MaxCount: 2, TTL: 3 * time.Second, ActivelyEvict: true, TimeSource: ts})
+	cache.Put("a", 1)
+	ts.Advance(time.Second)
+	cache.Put("b", 2)
+	ts.Advance(time.Second)
+	cache.Put("a", 3)
+	ts.Advance(3 * time.Second)
+	require.Equal(t, 1, cache.Size())
+	assert.Equal(t, 3, cache.Get("a"))
+
+	cache.Delete("a")
+	cache.Put("a", 4)
+	cache.Put("b", 5)
+	cache.Get("a")
+	cache.Put("c", 6)
+	assert.Nil(t, cache.Get("b"))
+	assert.Equal(t, 4, cache.Get("a"))
+	ts.Advance(4 * time.Second)
+	assert.Zero(t, cache.Size())
+}
+
+func TestActiveEvictionSkipsPinnedEntries(t *testing.T) {
+	ts := clock.NewMockedTimeSourceAt(time.Unix(0, 0))
+	cache := New(&Options{MaxCount: 2, TTL: time.Second, ActivelyEvict: true, Pin: true, TimeSource: ts})
+	_, err := cache.PutIfNotExist("pinned", 1)
+	require.NoError(t, err)
+	_, err = cache.PutIfNotExist("released", 2)
+	require.NoError(t, err)
+	cache.Release("released")
+
+	ts.Advance(2 * time.Second)
+	require.Equal(t, 1, cache.Size())
+	cache.Release("pinned")
+	assert.Zero(t, cache.Size())
+}
+
+func TestActiveEvictionDetachesExpiredPinnedEntries(t *testing.T) {
+	ts := clock.NewMockedTimeSourceAt(time.Unix(0, 0))
+	cache := New(&Options{MaxCount: 3, TTL: time.Second, ActivelyEvict: true, Pin: true, TimeSource: ts}).(*lru)
+	_, err := cache.PutIfNotExist("pinned", 1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, cache.Get("pinned")) // second reference
+
+	ts.Advance(2 * time.Second)
+	require.Equal(t, 1, cache.Size())
+	assert.Zero(t, cache.byExpiry.Len(), "expired pinned entry should leave the expiry list")
+
+	_, err = cache.PutIfNotExist("live", 2)
+	require.NoError(t, err)
+	cache.Release("live")
+	assert.Equal(t, 1, cache.byExpiry.Len())
+
+	cache.Release("pinned")
+	require.Equal(t, 2, cache.Size(), "entry is still referenced once")
+	cache.Release("pinned")
+	assert.Equal(t, 1, cache.Size())
+	assert.Nil(t, cache.Get("pinned"))
+	assert.Equal(t, 2, cache.Get("live"))
+}
+
+func TestActiveEvictionDeletesDetachedPinnedEntry(t *testing.T) {
+	ts := clock.NewMockedTimeSourceAt(time.Unix(0, 0))
+	cache := New(&Options{MaxCount: 2, TTL: time.Second, ActivelyEvict: true, Pin: true, TimeSource: ts}).(*lru)
+	_, err := cache.PutIfNotExist("pinned", 1)
+	require.NoError(t, err)
+
+	ts.Advance(2 * time.Second)
+	require.Equal(t, 1, cache.Size())
+	cache.Delete("pinned")
+	assert.Zero(t, cache.Size())
+	assert.Zero(t, cache.byExpiry.Len())
+}
+
 func TestLRU_PutInternal_EvictUnpinnedInMiddle(t *testing.T) {
 	cache, ok := New(&Options{
 		MaxCount: 5,
