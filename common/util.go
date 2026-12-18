@@ -549,8 +549,15 @@ func CreateHistoryStartWorkflowRequest(
 			// add the delayStartSeconds to that backoff.
 			firstDecisionTaskBackoffSeconds += delayStartSeconds
 		} else if jitterStartSeconds > 0 {
-			// Add a random jitter to start time, if requested.
-			firstDecisionTaskBackoffSeconds += rand.Int31n(jitterStartSeconds + 1)
+			// Add a random jitter to start time, if requested. Compute in
+			// int64: jitterStartSeconds can be math.MaxInt32, where adding 1
+			// in int32 would overflow to a negative value and panic, and the
+			// delay plus jitter can also exceed int32.
+			total := int64(firstDecisionTaskBackoffSeconds) + rand.Int63n(int64(jitterStartSeconds)+1)
+			if total > math.MaxInt32 {
+				total = math.MaxInt32
+			}
+			firstDecisionTaskBackoffSeconds = int32(total)
 		}
 	}
 

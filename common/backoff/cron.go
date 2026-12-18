@@ -96,7 +96,9 @@ func GetBackoffForNextSchedule(
 
 	var jitter time.Duration
 	if jitterStartSeconds > 0 {
-		jitter = time.Duration(rand.Int31n(jitterStartSeconds+1)) * time.Second
+		// Compute in int64: jitterStartSeconds can be math.MaxInt32, where
+		// adding 1 in int32 would overflow to a negative value and panic.
+		jitter = time.Duration(rand.Int63n(int64(jitterStartSeconds)+1)) * time.Second
 	}
 
 	return roundedInterval + jitter, nil
@@ -119,5 +121,11 @@ func GetBackoffForNextScheduleInSeconds(
 	if err != nil {
 		return 0, err
 	}
-	return int32(math.Ceil(backoffDuration.Seconds())), nil
+	seconds := math.Ceil(backoffDuration.Seconds())
+	if seconds > math.MaxInt32 {
+		// A maximum jitter can push the total past int32; cap instead of
+		// wrapping around to a negative backoff.
+		return math.MaxInt32, nil
+	}
+	return int32(seconds), nil
 }
