@@ -57,10 +57,24 @@ type fakeSession struct {
 	mapExecuteBatchCASErr     error
 	executeBatchErr           error
 	query                     gocql.Query
+	// mapExecuteBatchCASResults, when non-empty, scripts one result per MapExecuteBatchCAS call (in order)
+	// and takes precedence over the single-result fields above.
+	mapExecuteBatchCASResults []fakeBatchCASResult
 
 	// outputs
 	batches []*fakeBatch
 	queries []string
+
+	mapExecuteBatchCASCalls int
+}
+
+// fakeBatchCASResult is one scripted MapExecuteBatchCAS result. The first row is written to the
+// caller's previous map and the remaining rows are served through the returned iterator, like gocql does.
+type fakeBatchCASResult struct {
+	applied bool
+	rows    []map[string]any
+	err     error
+	iter    *fakeIter // set by the fake; lets tests check that the iterator was closed
 }
 
 func (s *fakeSession) Query(queryTmpl string, args ...interface{}) gocql.Query {
@@ -79,6 +93,26 @@ func (s *fakeSession) ExecuteBatch(gocql.Batch) error {
 }
 
 func (s *fakeSession) MapExecuteBatchCAS(batch gocql.Batch, prev map[string]interface{}) (bool, gocql.Iter, error) {
+	s.mapExecuteBatchCASCalls++
+	if len(s.mapExecuteBatchCASResults) > 0 {
+		idx := s.mapExecuteBatchCASCalls - 1
+		if idx >= len(s.mapExecuteBatchCASResults) {
+			panic(fmt.Sprintf("unexpected MapExecuteBatchCAS call %d, only %d scripted", s.mapExecuteBatchCASCalls, len(s.mapExecuteBatchCASResults)))
+		}
+		res := &s.mapExecuteBatchCASResults[idx]
+		iter := &fakeIter{}
+		for i, row := range res.rows {
+			if i == 0 {
+				for k, v := range row {
+					prev[k] = v
+				}
+				continue
+			}
+			iter.mapScanInputs = append(iter.mapScanInputs, row)
+		}
+		res.iter = iter
+		return res.applied, iter, res.err
+	}
 	for k, v := range s.mapExecuteBatchCASPrev {
 		prev[k] = v
 	}
