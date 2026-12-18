@@ -1094,6 +1094,30 @@ func TestNewPinotVisibilityStore(t *testing.T) {
 	})
 }
 
+func TestPinotQueryEmptyAfterFiltering(t *testing.T) {
+	store := &pinotVisibilityStore{
+		pinotQueryValidator: pnt.NewPinotQueryValidator(
+			dynamicproperties.GetMapPropertyFn(validSearchAttr),
+			dynamicproperties.GetMapPropertyFn(nil),
+		),
+	}
+	for _, query := range []string{"`", "`Attr.`", "`Attr.``Attr.`", "` `"} {
+		t.Run(query, func(t *testing.T) {
+			list, err := store.getListWorkflowExecutionsByQueryQuery(testTableName, &p.ListWorkflowExecutionsByQueryRequest{
+				DomainUUID: testDomainID, Query: query, PageSize: testPageSize,
+			})
+			assert.ErrorAs(t, err, new(*types.BadRequestError))
+			assert.Empty(t, list)
+
+			count, err := store.getCountWorkflowExecutionsQuery(testTableName, &p.CountWorkflowExecutionsRequest{
+				DomainUUID: testDomainID, Query: query,
+			})
+			assert.ErrorAs(t, err, new(*types.BadRequestError))
+			assert.Empty(t, count)
+		})
+	}
+}
+
 func TestGetCountWorkflowExecutionsQuery(t *testing.T) {
 	emptyQueryRequest := &p.CountWorkflowExecutionsRequest{
 		DomainUUID: testDomainID,
@@ -1810,6 +1834,7 @@ func TestParseLastElement(t *testing.T) {
 		expectedElement string
 		expectedOrderBy string
 	}{
+		"empty": {},
 		"Case1: only contains order by": {
 			input:           "Order by TestInt DESC",
 			expectedElement: "",
