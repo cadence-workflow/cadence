@@ -50,6 +50,7 @@ type (
 		CreateShard(ctx context.Context, request *InternalCreateShardRequest) error
 		GetShard(ctx context.Context, request *InternalGetShardRequest) (*InternalGetShardResponse, error)
 		UpdateShard(ctx context.Context, request *InternalUpdateShardRequest) error
+		AcquireShard(ctx context.Context, request *InternalAcquireShardRequest) (*InternalAcquireShardResponse, error)
 	}
 
 	// TaskStore is a lower level of TaskManager
@@ -1239,6 +1240,17 @@ type (
 
 	// InternalGetShardResponse is the response to GetShard
 	InternalGetShardResponse struct {
+		ShardInfo *InternalShardInfo
+	}
+
+	// InternalAcquireShardRequest is used to take ownership of a shard
+	InternalAcquireShardRequest struct {
+		ShardID         int
+		PreviousRangeID int64
+	}
+
+	// InternalAcquireShardResponse is the response to AcquireShard
+	InternalAcquireShardResponse struct {
 		ShardInfo *InternalShardInfo
 	}
 

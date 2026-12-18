@@ -643,3 +643,174 @@ func TestReadLockShard(t *testing.T) {
 		})
 	}
 }
+
+func TestAcquireShard(t *testing.T) {
+	storedRow := func() *sqlplugin.ShardsRow {
+		return &sqlplugin.ShardsRow{
+			ShardID:      2,
+			RangeID:      4,
+			Data:         []byte(`shard`),
+			DataEncoding: "shard",
+		}
+	}
+	// the row written back keeps data and data_encoding, and only changes the range ID
+	fencedRow := func() *sqlplugin.ShardsRow {
+		row := storedRow()
+		row.RangeID = 5
+		return row
+	}
+	decodedShardInfo := &serialization.ShardInfo{
+		Owner:                   "owner",
+		StolenSinceRenew:        1,
+		UpdatedAt:               time.Unix(100, 10),
+		TransferAckLevel:        1002,
+		TimerAckLevel:           time.Unix(2, 1),
+		ClusterTransferAckLevel: map[string]int64{"active": 1002},
+		ClusterTimerAckLevel:    map[string]time.Time{"active": time.Unix(2, 1)},
+		ClusterReplicationLevel: map[string]int64{},
+		ReplicationDlqAckLevel:  map[string]int64{},
+	}
+
+	testCases := []struct {
+		name      string
+		mockSetup func(*sqlplugin.MockDB, *sqlplugin.MockTx, *serialization.MockParser)
+		want      *persistence.InternalAcquireShardResponse
+		assertErr func(*testing.T, error)
+	}{
+		{
+			name: "Success case",
+			mockSetup: func(mockDB *sqlplugin.MockDB, mockTx *sqlplugin.MockTx, mockParser *serialization.MockParser) {
+				mockDB.EXPECT().GetTotalNumDBShards().Return(1)
+				mockDB.EXPECT().BeginTx(gomock.Any(), 0).Return(mockTx, nil)
+				gomock.InOrder(
+					mockTx.EXPECT().WriteLockShards(gomock.Any(), &sqlplugin.ShardsFilter{ShardID: 2}).Return(4, nil),
+					mockTx.EXPECT().SelectFromShards(gomock.Any(), &sqlplugin.ShardsFilter{ShardID: 2}).Return(storedRow(), nil),
+					mockTx.EXPECT().UpdateShards(gomock.Any(), fencedRow()).Return(&sqlResult{rowsAffected: 1}, nil),
+					mockParser.EXPECT().ShardInfoFromBlob([]byte(`shard`), "shard").Return(decodedShardInfo, nil),
+					mockTx.EXPECT().Commit().Return(nil),
+				)
+			},
+			want: &persistence.InternalAcquireShardResponse{
+				ShardInfo: &persistence.InternalShardInfo{
+					ShardID:                 2,
+					RangeID:                 5,
+					Owner:                   "owner",
+					StolenSinceRenew:        1,
+					UpdatedAt:               time.Unix(100, 10),
+					TransferAckLevel:        1002,
+					TimerAckLevel:           time.Unix(2, 1),
+					ClusterTransferAckLevel: map[string]int64{"active": 1002},
+					ClusterTimerAckLevel:    map[string]time.Time{"active": time.Unix(2, 1)},
+					ClusterReplicationLevel: map[string]int64{},
+					ReplicationDLQAckLevel:  map[string]int64{},
+				},
+			},
+		},
+		{
+			name: "Error case - range ID mismatch",
+			mockSetup: func(mockDB *sqlplugin.MockDB, mockTx *sqlplugin.MockTx, mockParser *serialization.MockParser) {
+				mockDB.EXPECT().GetTotalNumDBShards().Return(1)
+				mockDB.EXPECT().BeginTx(gomock.Any(), 0).Return(mockTx, nil)
+				mockTx.EXPECT().WriteLockShards(gomock.Any(), &sqlplugin.ShardsFilter{ShardID: 2}).Return(6, nil)
+				mockTx.EXPECT().Rollback().Return(nil)
+			},
+			assertErr: func(t *testing.T, err error) {
+				var ownershipLost *persistence.ShardOwnershipLostError
+				assert.ErrorAs(t, err, &ownershipLost)
+			},
+		},
+		{
+			name: "Error case - failed to select",
+			mockSetup: func(mockDB *sqlplugin.MockDB, mockTx *sqlplugin.MockTx, mockParser *serialization.MockParser) {
+				mockDB.EXPECT().GetTotalNumDBShards().Return(1)
+				mockDB.EXPECT().BeginTx(gomock.Any(), 0).Return(mockTx, nil)
+				mockTx.EXPECT().WriteLockShards(gomock.Any(), gomock.Any()).Return(4, nil)
+				mockTx.EXPECT().SelectFromShards(gomock.Any(), gomock.Any()).Return(nil, errors.New("some error"))
+				mockTx.EXPECT().Rollback().Return(nil)
+				mockDB.EXPECT().IsNotFoundError(gomock.Any()).Return(false).AnyTimes()
+				mockDB.EXPECT().IsTimeoutError(gomock.Any()).Return(false).AnyTimes()
+				mockDB.EXPECT().IsThrottlingError(gomock.Any()).Return(false).AnyTimes()
+			},
+			assertErr: func(t *testing.T, err error) {
+				assert.ErrorContains(t, err, "some error")
+			},
+		},
+		{
+			name: "Error case - failed to update",
+			mockSetup: func(mockDB *sqlplugin.MockDB, mockTx *sqlplugin.MockTx, mockParser *serialization.MockParser) {
+				mockDB.EXPECT().GetTotalNumDBShards().Return(1)
+				mockDB.EXPECT().BeginTx(gomock.Any(), 0).Return(mockTx, nil)
+				mockTx.EXPECT().WriteLockShards(gomock.Any(), gomock.Any()).Return(4, nil)
+				mockTx.EXPECT().SelectFromShards(gomock.Any(), gomock.Any()).Return(storedRow(), nil)
+				mockTx.EXPECT().UpdateShards(gomock.Any(), gomock.Any()).Return(nil, errors.New("some error"))
+				mockTx.EXPECT().Rollback().Return(nil)
+				mockDB.EXPECT().IsNotFoundError(gomock.Any()).Return(false).AnyTimes()
+				mockDB.EXPECT().IsTimeoutError(gomock.Any()).Return(false).AnyTimes()
+				mockDB.EXPECT().IsThrottlingError(gomock.Any()).Return(false).AnyTimes()
+			},
+			assertErr: func(t *testing.T, err error) {
+				assert.ErrorContains(t, err, "some error")
+			},
+		},
+		{
+			name: "Error case - no row updated",
+			mockSetup: func(mockDB *sqlplugin.MockDB, mockTx *sqlplugin.MockTx, mockParser *serialization.MockParser) {
+				mockDB.EXPECT().GetTotalNumDBShards().Return(1)
+				mockDB.EXPECT().BeginTx(gomock.Any(), 0).Return(mockTx, nil)
+				mockTx.EXPECT().WriteLockShards(gomock.Any(), gomock.Any()).Return(4, nil)
+				mockTx.EXPECT().SelectFromShards(gomock.Any(), gomock.Any()).Return(storedRow(), nil)
+				mockTx.EXPECT().UpdateShards(gomock.Any(), gomock.Any()).Return(&sqlResult{rowsAffected: 0}, nil)
+				mockTx.EXPECT().Rollback().Return(nil)
+				mockDB.EXPECT().IsNotFoundError(gomock.Any()).Return(false).AnyTimes()
+				mockDB.EXPECT().IsTimeoutError(gomock.Any()).Return(false).AnyTimes()
+				mockDB.EXPECT().IsThrottlingError(gomock.Any()).Return(false).AnyTimes()
+			},
+			assertErr: func(t *testing.T, err error) {
+				assert.ErrorContains(t, err, "rowsAffected returned 0 shards instead of one")
+			},
+		},
+		{
+			name: "Error case - failed to decode, transaction is rolled back",
+			mockSetup: func(mockDB *sqlplugin.MockDB, mockTx *sqlplugin.MockTx, mockParser *serialization.MockParser) {
+				mockDB.EXPECT().GetTotalNumDBShards().Return(1)
+				mockDB.EXPECT().BeginTx(gomock.Any(), 0).Return(mockTx, nil)
+				mockTx.EXPECT().WriteLockShards(gomock.Any(), gomock.Any()).Return(4, nil)
+				mockTx.EXPECT().SelectFromShards(gomock.Any(), gomock.Any()).Return(storedRow(), nil)
+				mockTx.EXPECT().UpdateShards(gomock.Any(), gomock.Any()).Return(&sqlResult{rowsAffected: 1}, nil)
+				mockParser.EXPECT().ShardInfoFromBlob(gomock.Any(), gomock.Any()).Return(nil, errors.New("decode error"))
+				mockTx.EXPECT().Rollback().Return(nil)
+				mockDB.EXPECT().IsNotFoundError(gomock.Any()).Return(false).AnyTimes()
+				mockDB.EXPECT().IsTimeoutError(gomock.Any()).Return(false).AnyTimes()
+				mockDB.EXPECT().IsThrottlingError(gomock.Any()).Return(false).AnyTimes()
+			},
+			assertErr: func(t *testing.T, err error) {
+				assert.ErrorContains(t, err, "decode error")
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockDB := sqlplugin.NewMockDB(ctrl)
+			mockTx := sqlplugin.NewMockTx(ctrl)
+			mockParser := serialization.NewMockParser(ctrl)
+			store, err := NewShardPersistence(mockDB, "active", nil, mockParser)
+			require.NoError(t, err, "Failed to create sql shard store")
+
+			tc.mockSetup(mockDB, mockTx, mockParser)
+			resp, err := store.AcquireShard(context.Background(), &persistence.InternalAcquireShardRequest{
+				ShardID:         2,
+				PreviousRangeID: 4,
+			})
+			if tc.assertErr != nil {
+				assert.Error(t, err)
+				tc.assertErr(t, err)
+				assert.Nil(t, resp)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tc.want, resp)
+		})
+	}
+}

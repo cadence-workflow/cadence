@@ -187,6 +187,8 @@ const (
 	PersistenceGetShardScope
 	// PersistenceUpdateShardScope tracks UpdateShard calls made by service to persistence layer
 	PersistenceUpdateShardScope
+	// PersistenceAcquireShardScope tracks AcquireShard calls made by service to persistence layer
+	PersistenceAcquireShardScope
 	// PersistenceCreateWorkflowExecutionScope tracks CreateWorkflowExecution calls made by service to persistence layer
 	PersistenceCreateWorkflowExecutionScope
 	// PersistenceGetWorkflowExecutionScope tracks GetWorkflowExecution calls made by service to persistence layer
@@ -1693,6 +1695,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		PersistenceCreateShardScope:                              {operation: "CreateShard"},
 		PersistenceGetShardScope:                                 {operation: "GetShard"},
 		PersistenceUpdateShardScope:                              {operation: "UpdateShard"},
+		PersistenceAcquireShardScope:                             {operation: "AcquireShard"},
 		PersistenceCreateWorkflowExecutionScope:                  {operation: "CreateWorkflowExecution"},
 		PersistenceGetWorkflowExecutionScope:                     {operation: "GetWorkflowExecution"},
 		PersistenceUpdateWorkflowExecutionScope:                  {operation: "UpdateWorkflowExecution"},

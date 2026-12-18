@@ -824,6 +824,21 @@ type (
 		PreviousRangeID int64
 	}
 
+	// AcquireShardRequest is used to take ownership of a shard
+	AcquireShardRequest struct {
+		ShardID int
+		// PreviousRangeID is the range ID the caller read from the shard row.
+		// The shard is acquired with range ID PreviousRangeID+1.
+		PreviousRangeID int64
+	}
+
+	// AcquireShardResponse is the response to AcquireShard
+	AcquireShardResponse struct {
+		// ShardInfo is the shard row read after the range ID was fenced.
+		// ShardInfo.RangeID is PreviousRangeID+1.
+		ShardInfo *ShardInfo
+	}
+
 	// CreateWorkflowExecutionRequest is used to write a new workflow execution
 	CreateWorkflowExecutionRequest struct {
 		ShardID ShardID
@@ -2021,6 +2036,13 @@ type (
 		CreateShard(ctx context.Context, request *CreateShardRequest) error
 		GetShard(ctx context.Context, request *GetShardRequest) (*GetShardResponse, error)
 		UpdateShard(ctx context.Context, request *UpdateShardRequest) error
+		// AcquireShard changes only the range ID of the shard from PreviousRangeID to PreviousRangeID+1,
+		// and then returns the shard info read after that change. Every write conditioned on
+		// PreviousRangeID fails after the range ID changes, so the returned shard info contains the last
+		// state persisted by the previous owner, and that state can no longer change.
+		// It returns ShardOwnershipLostError if the range ID is not PreviousRangeID, or if another host
+		// acquires the shard before the shard info is read.
+		AcquireShard(ctx context.Context, request *AcquireShardRequest) (*AcquireShardResponse, error)
 	}
 
 	// ExecutionManager is used to manage workflow executions
