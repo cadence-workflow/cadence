@@ -777,7 +777,31 @@ func TestValidateRetryPolicy_Error(t *testing.T) {
 				InitialIntervalInSeconds: 1,
 				BackoffCoefficient:       0,
 			},
-			wantErr: &types.BadRequestError{Message: "BackoffCoefficient cannot be less than 1 on retry policy."},
+			wantErr: &types.BadRequestError{Message: "BackoffCoefficient must be a finite number greater than or equal to 1 on retry policy."},
+		},
+		"BackoffCoefficient is NaN": {
+			policy: &types.RetryPolicy{
+				InitialIntervalInSeconds: 1,
+				BackoffCoefficient:       math.NaN(),
+				MaximumAttempts:          1,
+			},
+			wantErr: &types.BadRequestError{Message: "BackoffCoefficient must be a finite number greater than or equal to 1 on retry policy."},
+		},
+		"BackoffCoefficient is positive infinity": {
+			policy: &types.RetryPolicy{
+				InitialIntervalInSeconds: 1,
+				BackoffCoefficient:       math.Inf(1),
+				MaximumAttempts:          1,
+			},
+			wantErr: &types.BadRequestError{Message: "BackoffCoefficient must be a finite number greater than or equal to 1 on retry policy."},
+		},
+		"BackoffCoefficient is negative infinity": {
+			policy: &types.RetryPolicy{
+				InitialIntervalInSeconds: 1,
+				BackoffCoefficient:       math.Inf(-1),
+				MaximumAttempts:          1,
+			},
+			wantErr: &types.BadRequestError{Message: "BackoffCoefficient must be a finite number greater than or equal to 1 on retry policy."},
 		},
 		"MaximumIntervalInSeconds equals -1": {
 			policy: &types.RetryPolicy{

@@ -2473,8 +2473,8 @@ func Test_StartWorkflowHelper_RetryErrorMapping(t *testing.T) {
 		},
 		{
 			append(requiredArguments, clitest.IntArgument(FlagRetryAttempts, 1), clitest.IntArgument(FlagRetryBackoff, -1)),
-			"BackoffCoefficient cannot be less than 1 on retry policy.",
-			"retry_backoff cannot be less than 1 on retry policy.",
+			"BackoffCoefficient must be a finite number greater than or equal to 1 on retry policy.",
+			"retry_backoff must be a finite number greater than or equal to 1 on retry policy.",
 		},
 		{
 			append(requiredArguments, clitest.IntArgument(FlagRetryAttempts, 1), clitest.IntArgument(FlagRetryMaxInterval, -1)),
