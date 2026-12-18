@@ -75,6 +75,7 @@ type (
 		MinShard                  *int
 		MaxShard                  *int
 		ShardQueryPaginationToken ShardQueryPaginationToken
+		ScannerWorkflowRunID      string `json:",omitempty"`
 	}
 
 	// CorruptedKeysEntry is a pair of shardID and corrupted keys

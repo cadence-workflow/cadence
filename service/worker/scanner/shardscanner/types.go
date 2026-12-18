@@ -345,6 +345,9 @@ func GetCorruptedKeys(
 		}
 
 		fixerCorruptedKeysActivityParams.StartingShardID = corruptedKeysResult.ShardQueryPaginationToken.NextShardID
+		if corruptedKeysResult.ScannerWorkflowRunID != "" {
+			fixerCorruptedKeysActivityParams.ScannerWorkflowRunID = corruptedKeysResult.ScannerWorkflowRunID
+		}
 		if len(corruptedKeysResult.CorruptedKeys) == 0 {
 			continue
 		}

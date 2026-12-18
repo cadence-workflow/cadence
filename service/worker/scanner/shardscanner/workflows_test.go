@@ -435,6 +435,40 @@ func (s *workflowsSuite) TestGetCorruptedKeys_Success() {
 	}, result)
 }
 
+func (s *workflowsSuite) TestGetCorruptedKeys_PinsScannerRunAfterFirstPage() {
+	s.env.OnActivity(ActivityFixerCorruptedKeys, mock.Anything, FixerCorruptedKeysActivityParams{
+		ScannerWorkflowWorkflowID: "test_wid",
+	}).Return(&FixerCorruptedKeysActivityResult{
+		CorruptedKeys: []CorruptedKeysEntry{{ShardID: 1}},
+		MinShard:      common.IntPtr(1),
+		MaxShard:      common.IntPtr(1),
+		ShardQueryPaginationToken: ShardQueryPaginationToken{
+			NextShardID: common.IntPtr(2),
+		},
+		ScannerWorkflowRunID: "resolved_rid",
+	}, nil)
+	s.env.OnActivity(ActivityFixerCorruptedKeys, mock.Anything, FixerCorruptedKeysActivityParams{
+		ScannerWorkflowWorkflowID: "test_wid",
+		ScannerWorkflowRunID:      "resolved_rid",
+		StartingShardID:           common.IntPtr(2),
+	}).Return(&FixerCorruptedKeysActivityResult{
+		CorruptedKeys: []CorruptedKeysEntry{{ShardID: 2}},
+		MinShard:      common.IntPtr(2),
+		MaxShard:      common.IntPtr(2),
+		ShardQueryPaginationToken: ShardQueryPaginationToken{
+			IsDone: true,
+		},
+		ScannerWorkflowRunID: "resolved_rid",
+	}, nil)
+
+	s.env.ExecuteWorkflow(GetCorruptedKeys, FixerWorkflowParams{ScannerWorkflowWorkflowID: "test_wid"})
+	s.True(s.env.IsWorkflowCompleted())
+	s.NoError(s.env.GetWorkflowError())
+	var result *FixerCorruptedKeysActivityResult
+	s.NoError(s.env.GetWorkflowResult(&result))
+	s.Equal([]CorruptedKeysEntry{{ShardID: 1}, {ShardID: 2}}, result.CorruptedKeys)
+}
+
 func (s *workflowsSuite) TestGetCorruptedKeys_Error() {
 	s.env.OnActivity(ActivityFixerCorruptedKeys, mock.Anything, FixerCorruptedKeysActivityParams{
 		ScannerWorkflowWorkflowID: "test_wid",
