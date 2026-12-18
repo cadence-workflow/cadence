@@ -84,7 +84,9 @@ func (e *historyEngineImpl) startImport(
 		return nil, errImportWorkflowIDTooLong
 	}
 
-	// The new run has no active cluster selection policy, so it uses the active cluster of the domain.
+	// TODO: support an active cluster selection policy for the imported run. It needs a new field in
+	// ImportWorkflowStartParameters, because the source policy can refer to a cluster attribute that the
+	// target domain does not have. Until then, the run uses the active cluster of the domain.
 	activeClusterInfo, err := e.activeClusterManager.GetActiveClusterInfoByClusterAttribute(ctx, domainID, nil)
 	if err != nil {
 		return nil, err
@@ -192,14 +194,7 @@ func (e *historyEngineImpl) startImportOnCurrentRun(
 		return e.replaceCurrentRun(ctx, importStart, currentWorkflow)
 	}
 
-	if parameters.WorkflowIDReusePolicy == nil {
-		return nil, getWorkflowAlreadyStartedError(
-			"Workflow execution already exists. WorkflowId: %v, RunId: %v.",
-			executionInfo.CreateRequestID,
-			executionInfo.WorkflowID,
-			executionInfo.RunID,
-		)
-	}
+	// without a reuse policy, the import uses AllowDuplicateFailedOnly, the same as start
 	if err := e.applyWorkflowIDReusePolicyHelper(
 		executionInfo.CreateRequestID,
 		executionInfo.RunID,
@@ -284,6 +279,8 @@ func (e *historyEngineImpl) replaceCurrentRun(
 
 // createImportRun creates the new run from the first batch. With a previous run, the previous run is closed
 // and the new run replaces it as the current run.
+// TODO: share the create mode and the close, persist and create steps with startWorkflowHelper. Start keeps
+// its error handling after the shared steps.
 func (e *historyEngineImpl) createImportRun(
 	ctx context.Context,
 	importStart *importStart,

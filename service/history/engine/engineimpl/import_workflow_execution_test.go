@@ -174,7 +174,29 @@ func TestImportWorkflowExecution_FirstPage(t *testing.T) {
 			wantNextID: 3,
 			wantWrite:  "CreateWorkflowExecution",
 		},
-		"error: current run that is running and no reuse policy": {
+		"success: default allow duplicate failed only policy replaces the failed current run": {
+			parameters: testImportStartParameters(),
+			batches:    [][]*types.HistoryEvent{testImportFirstBatch()},
+			setupMocks: func(t *testing.T, eft *testdata.EngineForTest) {
+				current := testImportExecution(persistence.WorkflowStateCompleted, false, 3)
+				current.State.ExecutionInfo.CloseStatus = persistence.WorkflowCloseStatusFailed
+				testImportCurrentRun(eft, current, nil)
+				testImportCreateRun(eft, persistence.CreateWorkflowModeWorkflowIDReuse)
+			},
+			wantNextID: 3,
+			wantWrite:  "CreateWorkflowExecution",
+		},
+		"error: default allow duplicate failed only policy rejects the completed current run": {
+			parameters: testImportStartParameters(),
+			batches:    [][]*types.HistoryEvent{testImportFirstBatch()},
+			setupMocks: func(t *testing.T, eft *testdata.EngineForTest) {
+				current := testImportExecution(persistence.WorkflowStateCompleted, false, 3)
+				current.State.ExecutionInfo.CloseStatus = persistence.WorkflowCloseStatusCompleted
+				testImportCurrentRun(eft, current, nil)
+			},
+			wantErrType: &types.WorkflowExecutionAlreadyStartedError{},
+		},
+		"error: default allow duplicate failed only policy rejects the running current run": {
 			parameters: testImportStartParameters(),
 			batches:    [][]*types.HistoryEvent{testImportFirstBatch()},
 			setupMocks: func(t *testing.T, eft *testdata.EngineForTest) {
@@ -187,7 +209,7 @@ func TestImportWorkflowExecution_FirstPage(t *testing.T) {
 			},
 			wantErrType: &types.WorkflowExecutionAlreadyStartedError{},
 		},
-		"error: force restart with no reuse policy does not replace the running current run": {
+		"error: force restart with the default allow duplicate failed only policy does not replace the running current run": {
 			parameters: func() *types.ImportWorkflowStartParameters {
 				p := testImportStartParameters()
 				p.ForceRestart = true
