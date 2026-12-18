@@ -414,6 +414,42 @@ func TestCreateHistoryStartWorkflowRequest_ExpirationTimeWithoutCron(t *testing.
 	require.True(t, delta < 62*time.Second)
 }
 
+func TestCreateHistoryStartWorkflowRequest_MaxJitterStartSeconds(t *testing.T) {
+	for name, request := range map[string]*types.StartWorkflowExecutionRequest{
+		"jitter only": {
+			JitterStartSeconds: Int32Ptr(math.MaxInt32),
+		},
+		"delay plus jitter": {
+			DelayStartSeconds:  Int32Ptr(math.MaxInt32),
+			JitterStartSeconds: Int32Ptr(math.MaxInt32),
+		},
+		"cron with jitter": {
+			CronSchedule:       "* * * * *",
+			JitterStartSeconds: Int32Ptr(math.MaxInt32),
+		},
+		"cron with delay and jitter": {
+			CronSchedule:       "* * * * *",
+			DelayStartSeconds:  Int32Ptr(math.MaxInt32),
+			JitterStartSeconds: Int32Ptr(math.MaxInt32),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// math.MaxInt32 used to overflow to a negative value when adding
+			// 1 in int32, which panicked in the random call.
+			startRequest, err := CreateHistoryStartWorkflowRequest(uuid.New(), request, time.Now(), nil)
+			require.NoError(t, err)
+			require.NotNil(t, startRequest)
+			backoff := startRequest.GetFirstDecisionTaskBackoffSeconds()
+			require.GreaterOrEqual(t, backoff, int32(0))
+			if name == "delay plus jitter" || name == "cron with delay and jitter" {
+				// The maximum delay alone reaches the cap, and the jitter
+				// or cron backoff on top must not wrap it negative.
+				require.Equal(t, int32(math.MaxInt32), backoff)
+			}
+		})
+	}
+}
+
 func TestConvertIndexedValueTypeToInternalType(t *testing.T) {
 	values := []types.IndexedValueType{types.IndexedValueTypeString, types.IndexedValueTypeKeyword, types.IndexedValueTypeInt, types.IndexedValueTypeDouble, types.IndexedValueTypeBool, types.IndexedValueTypeDatetime}
 	for _, expected := range values {
