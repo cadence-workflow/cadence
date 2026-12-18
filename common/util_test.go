@@ -427,6 +427,11 @@ func TestCreateHistoryStartWorkflowRequest_MaxJitterStartSeconds(t *testing.T) {
 			CronSchedule:       "* * * * *",
 			JitterStartSeconds: Int32Ptr(math.MaxInt32),
 		},
+		"cron with delay and jitter": {
+			CronSchedule:       "* * * * *",
+			DelayStartSeconds:  Int32Ptr(math.MaxInt32),
+			JitterStartSeconds: Int32Ptr(math.MaxInt32),
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			// math.MaxInt32 used to overflow to a negative value when adding
@@ -436,7 +441,11 @@ func TestCreateHistoryStartWorkflowRequest_MaxJitterStartSeconds(t *testing.T) {
 			require.NotNil(t, startRequest)
 			backoff := startRequest.GetFirstDecisionTaskBackoffSeconds()
 			require.GreaterOrEqual(t, backoff, int32(0))
-			require.LessOrEqual(t, backoff, int32(math.MaxInt32))
+			if name == "delay plus jitter" || name == "cron with delay and jitter" {
+				// The maximum delay alone reaches the cap, and the jitter
+				// or cron backoff on top must not wrap it negative.
+				require.Equal(t, int32(math.MaxInt32), backoff)
+			}
 		})
 	}
 }
