@@ -16,6 +16,7 @@ import (
 	"github.com/uber/cadence/common/membership"
 	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/service"
+	"github.com/uber/cadence/common/shardmanager"
 )
 
 func TestTaskListRouter_FromTaskList(t *testing.T) {
@@ -108,21 +109,21 @@ func TestTaskListRouter_FromTaskList_RecordsRoutingPath(t *testing.T) {
 			name:                "shard distributor",
 			percentageOnboarded: 100,
 			withSpectator:       true,
-			expectedPath:        routingPathShardDistributor,
+			expectedPath:        shardmanager.RoutingPathShardDistributor,
 			wantAddress:         "127.0.0.1:7933",
 		},
 		{
 			name:                "excluded task list",
 			percentageOnboarded: 0,
 			withSpectator:       true,
-			expectedPath:        routingPathHashRing,
+			expectedPath:        shardmanager.RoutingPathHashRing,
 			wantAddress:         "hash-ring-addr",
 		},
 		{
 			name:                "missing spectator",
 			percentageOnboarded: 100,
 			withSpectator:       false,
-			expectedPath:        routingPathHashRing,
+			expectedPath:        shardmanager.RoutingPathHashRing,
 			wantAddress:         "hash-ring-addr",
 		},
 	}
