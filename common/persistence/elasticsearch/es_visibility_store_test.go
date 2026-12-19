@@ -41,6 +41,7 @@ import (
 	es "github.com/uber/cadence/common/elasticsearch"
 	esMocks "github.com/uber/cadence/common/elasticsearch/mocks"
 	"github.com/uber/cadence/common/elasticsearch/query"
+	"github.com/uber/cadence/common/elasticsearch/validator"
 	"github.com/uber/cadence/common/log/testlogger"
 	"github.com/uber/cadence/common/mocks"
 	p "github.com/uber/cadence/common/persistence"
@@ -824,6 +825,75 @@ func (s *ESVisibilitySuite) TestListWorkflowExecutions() {
 	_, ok = err.(*types.BadRequestError)
 	s.True(ok)
 	s.True(strings.Contains(err.Error(), "Error when parse query"))
+}
+
+func TestVisibilityLikePatterns(t *testing.T) {
+	qv := validator.NewQueryValidator(
+		dynamicproperties.GetMapPropertyFn(map[string]interface{}{"WorkflowID": 1, "CustomKeywordField": 1}),
+		dynamicproperties.GetBoolPropertyFn(true),
+	)
+	for _, tt := range []struct {
+		name  string
+		query string
+		field string
+		want  string
+	}{
+		{"custom attribute", "CustomKeywordField like '%foo%'", "Attr.CustomKeywordField", "*foo*"},
+		{"implicit prefix", "WorkflowID like 'foo'", "WorkflowID", "foo*"},
+		{"prefix with underscore", "WorkflowID like 'foo_1'", "WorkflowID", "foo?1*"},
+		{"explicit prefix", "WorkflowID like 'foo%'", "WorkflowID", "foo*"},
+		{"suffix", "WorkflowID like '%foo'", "WorkflowID", "*foo"},
+		{"single character", "WorkflowID like '%fo_'", "WorkflowID", "*fo?"},
+		{"quote", `WorkflowID like 'a"b'`, "WorkflowID", `a"b*`},
+		{"apostrophe", `CustomKeywordField like '%it''s%'`, "Attr.CustomKeywordField", "*it's*"},
+		{"control character", `WorkflowID like 'a\0b'`, "WorkflowID", "a\x00b*"},
+		{"literal asterisk", "WorkflowID like 'a*b'", "WorkflowID", `a\*b*`},
+		{"literal question mark", "WorkflowID like '%a?b%'", "WorkflowID", `*a\?b*`},
+		{"literal backslash", `WorkflowID like 'a\\b%'`, "WorkflowID", `a\\b*`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			query, err := qv.ValidateQuery(tt.query)
+			require.NoError(t, err)
+			dsl, err := getESQueryDSLForCount(&p.CountWorkflowExecutionsRequest{DomainUUID: testDomainID, Query: query})
+			require.NoError(t, err)
+			require.True(t, json.Valid([]byte(dsl)), dsl)
+			root, err := fastjson.Parse(dsl)
+			require.NoError(t, err)
+			must := root.GetArray("query", "bool", "must")
+			require.Len(t, must, 2)
+			require.Equal(t, testDomainID, string(must[0].GetStringBytes("match_phrase", "DomainID", "query")))
+			wildcard := must[1].Get("bool", "must", "0", "wildcard", tt.field)
+			require.NotNil(t, wildcard, dsl)
+			require.Equal(t, tt.want, string(wildcard.GetStringBytes("value")))
+			require.True(t, wildcard.GetBool("case_insensitive"))
+		})
+	}
+}
+
+func TestVisibilityLikeRawQuote(t *testing.T) {
+	dsl, err := getESQueryDSLForCount(&p.CountWorkflowExecutionsRequest{
+		DomainUUID: testDomainID,
+		Query:      `WorkflowID LIKE 'a"b'`,
+	})
+	require.NoError(t, err)
+	require.True(t, json.Valid([]byte(dsl)), dsl)
+	require.Contains(t, dsl, `"value":"a\"b*"`)
+}
+
+func TestVisibilityLikeNestedCustomAttribute(t *testing.T) {
+	sql := getSQLFromListRequest(&p.ListWorkflowExecutionsByQueryRequest{
+		Query:    "(`Attr.CustomKeywordField` LIKE '%foo' OR WorkflowID LIKE 'bar') AND RunID = 'rid'",
+		PageSize: 10,
+	})
+	dsl, err := getCustomizedDSLFromSQL(sql, testDomainID)
+	require.NoError(t, err)
+	must := dsl.GetArray("query", "bool", "must", "1", "bool", "must")
+	require.Len(t, must, 2)
+	should := must[0].GetArray("bool", "should")
+	require.Len(t, should, 2)
+	require.Equal(t, "*foo", string(should[0].GetStringBytes("wildcard", "Attr.CustomKeywordField", "value")))
+	require.Equal(t, "bar*", string(should[1].GetStringBytes("wildcard", "WorkflowID", "value")))
+	require.Equal(t, "rid", string(must[1].GetStringBytes("match_phrase", "RunID", "query")))
 }
 
 func (s *ESVisibilitySuite) TestListWorkflowExecutionsWithLike() {
