@@ -94,6 +94,10 @@ func newAdminWorkflowCommands() []*cli.Command {
 			Usage:   "Refreshes all the tasks of a workflow",
 			Flags: []cli.Flag{
 				&cli.StringFlag{
+					Name:  FlagDomainID,
+					Usage: "Domain UUID (alternative to --domain)",
+				},
+				&cli.StringFlag{
 					Name:    FlagWorkflowID,
 					Aliases: []string{"w", "wid"},
 					Usage:   "WorkflowID",
