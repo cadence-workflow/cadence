@@ -135,6 +135,14 @@ function check_test_failure()
     exit 1
   fi
 
+  # In shadow mode a task the cache missed still runs from the DB, so only this log line shows the miss.
+  shadowMissed=$(grep -a 'mismatch between db and cache states.*"missed":' test.log 2>/dev/null | head -3 || true)
+  if [ -n "$shadowMissed" ]; then
+    echo "FAIL: the cached queue reader missed tasks that are in the DB:" | tee -a "$testSummaryFile"
+    echo "$shadowMissed" | tee -a "$testSummaryFile"
+    exit 1
+  fi
+
   if [ -n "$missing" ] && [ -s "$eventLogsFile" ]; then
     # scheduledTime in events is always UTC (Go serializes with .UTC()).
     # EventTime is time.Now() from Docker, which is also UTC.
