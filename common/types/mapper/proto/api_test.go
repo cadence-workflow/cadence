@@ -3243,6 +3243,18 @@ func TestExportWorkflowExecutionResponseFuzz(t *testing.T) {
 	)
 }
 
+func TestWorkflowExportData(t *testing.T) {
+	for _, item := range []*types.WorkflowExportData{nil, {}, &testdata.WorkflowExportData} {
+		assert.Equal(t, item, ToWorkflowExportData(FromWorkflowExportData(item)))
+	}
+}
+
+func TestWorkflowExportDataFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromWorkflowExportData, ToWorkflowExportData,
+		testutils.WithCustomFuncs(testutils.EncodingTypeFuzzer),
+	)
+}
+
 func TestImportWorkflowStartParameters(t *testing.T) {
 	for _, item := range []*types.ImportWorkflowStartParameters{nil, {}, &testdata.ImportWorkflowStartParameters} {
 		assert.Equal(t, item, ToImportWorkflowStartParameters(FromImportWorkflowStartParameters(item)))
