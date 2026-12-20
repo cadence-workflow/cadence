@@ -100,7 +100,7 @@ func (e *mutableStateBuilder) addWorkflowExecutionStartedEventForContinueAsNew(
 	req.Attempt = 0
 	if attributes.RetryPolicy != nil && attributes.RetryPolicy.GetExpirationIntervalInSeconds() > 0 {
 		// expirationTime calculates from first decision task schedule to the end of the workflow
-		expirationInSeconds := attributes.RetryPolicy.GetExpirationIntervalInSeconds() + req.GetFirstDecisionTaskBackoffSeconds()
+		expirationInSeconds := int64(attributes.RetryPolicy.GetExpirationIntervalInSeconds()) + int64(req.GetFirstDecisionTaskBackoffSeconds())
 		expirationTime := e.timeSource.Now().Add(time.Second * time.Duration(expirationInSeconds))
 		req.ExpirationTimestamp = common.Int64Ptr(expirationTime.UnixNano())
 	}

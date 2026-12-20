@@ -96,7 +96,7 @@ func GetBackoffForNextSchedule(
 
 	var jitter time.Duration
 	if jitterStartSeconds > 0 {
-		jitter = time.Duration(rand.Int31n(jitterStartSeconds+1)) * time.Second
+		jitter = time.Duration(rand.Int63n(int64(jitterStartSeconds)+1)) * time.Second
 	}
 
 	return roundedInterval + jitter, nil
@@ -118,6 +118,9 @@ func GetBackoffForNextScheduleInSeconds(
 	backoffDuration, err := GetBackoffForNextSchedule(sched, startTime, closeTime, jitterStartSeconds, overlapPolicy)
 	if err != nil {
 		return 0, err
+	}
+	if backoffDuration < 0 || backoffDuration > math.MaxInt32*time.Second {
+		return 0, &types.BadRequestError{Message: "Cron backoff exceeds the supported range"}
 	}
 	return int32(math.Ceil(backoffDuration.Seconds())), nil
 }
