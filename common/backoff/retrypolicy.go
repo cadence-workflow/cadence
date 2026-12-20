@@ -202,10 +202,14 @@ func (p *ExponentialRetryPolicy) Expiration() time.Duration {
 }
 
 // ComputeNextDelay returns the next delay interval.
+// Every phase sees the total elapsed time, so each phase's expiration interval is measured from the first attempt.
+// A non-final phase can end before it uses its maximum attempts, for example when its expiration interval passes.
+// The next phase then starts at its own first attempt instead of a negative attempt number.
 func (tp MultiPhasesRetryPolicy) ComputeNextDelay(elapsedTime time.Duration, numAttempts int) time.Duration {
 	previousStageRetryCount := 0
 	for _, policy := range tp.policies {
-		nextInterval := policy.ComputeNextDelay(elapsedTime, numAttempts-previousStageRetryCount)
+		stageAttempts := max(0, numAttempts-previousStageRetryCount)
+		nextInterval := policy.ComputeNextDelay(elapsedTime, stageAttempts)
 		if nextInterval != done {
 			return nextInterval
 		}

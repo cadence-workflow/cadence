@@ -259,3 +259,103 @@ func getNextBackoffRange(duration time.Duration) (time.Duration, time.Duration) 
 	rangeMin := time.Duration(0.8 * float64(duration))
 	return rangeMin, duration
 }
+
+func TestMultiPhasesRetryPolicyPhaseTransition(t *testing.T) {
+	// Same shape as the replication task retry policy: a fast first phase limited by attempts
+	// that keeps the default one minute expiration, and a slow second phase.
+	newPolicy := func() *MultiPhasesRetryPolicy {
+		first := NewExponentialRetryPolicy(50 * time.Millisecond)
+		first.SetMaximumAttempts(10)
+		second := NewExponentialRetryPolicy(5 * time.Second)
+		second.SetMaximumInterval(30 * time.Second)
+		second.SetExpirationInterval(5 * time.Minute)
+		return NewMultiPhasesRetryPolicy(first, second)
+	}
+
+	tests := []struct {
+		name        string
+		elapsedTime time.Duration
+		numAttempts int
+		want        time.Duration
+	}{
+		{
+			name:        "first phase in progress",
+			elapsedTime: time.Second,
+			numAttempts: 3,
+			want:        400 * time.Millisecond,
+		},
+		{
+			name:        "first phase ends by attempts",
+			elapsedTime: 30 * time.Second,
+			numAttempts: 10,
+			want:        5 * time.Second,
+		},
+		{
+			name:        "second phase backs off after first phase ends by attempts",
+			elapsedTime: 40 * time.Second,
+			numAttempts: 12,
+			want:        20 * time.Second,
+		},
+		{
+			name:        "second phase is capped by its maximum interval",
+			elapsedTime: 90 * time.Second,
+			numAttempts: 13,
+			want:        30 * time.Second,
+		},
+		{
+			name:        "first phase ends by time on its first attempt",
+			elapsedTime: 61 * time.Second,
+			numAttempts: 0,
+			want:        5 * time.Second,
+		},
+		{
+			name:        "first phase ends by time before its maximum attempts",
+			elapsedTime: 61 * time.Second,
+			numAttempts: 5,
+			want:        5 * time.Second,
+		},
+		{
+			name:        "first phase ends by time one attempt before its maximum attempts",
+			elapsedTime: 61 * time.Second,
+			numAttempts: 9,
+			want:        5 * time.Second,
+		},
+		{
+			name:        "second phase backs off after first phase ends by time",
+			elapsedTime: 70 * time.Second,
+			numAttempts: 11,
+			want:        10 * time.Second,
+		},
+		{
+			name:        "second phase expiration is measured from the first attempt",
+			elapsedTime: 4*time.Minute + 50*time.Second,
+			numAttempts: 13,
+			want:        10 * time.Second,
+		},
+		{
+			name:        "final phase expired after first phase ends by time",
+			elapsedTime: 5*time.Minute + time.Second,
+			numAttempts: 5,
+			want:        done,
+		},
+		{
+			name:        "final phase expired after first phase ends by attempts",
+			elapsedTime: 5*time.Minute + time.Second,
+			numAttempts: 15,
+			want:        done,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := newPolicy().ComputeNextDelay(tt.elapsedTime, tt.numAttempts)
+			if tt.want == done {
+				require.Equal(t, done, got)
+				return
+			}
+			low, high := getNextBackoffRange(tt.want)
+			require.GreaterOrEqual(t, got, low)
+			require.Less(t, got, high)
+		})
+	}
+}
