@@ -113,7 +113,11 @@ func (s *controllerSuite) TestAcquireShardSuccess() {
 			myShards = append(myShards, shardID)
 			s.mockHistoryEngine.EXPECT().Start().Return().Times(1)
 			s.mockMembershipResolver.EXPECT().Lookup(service.History, string(rune(shardID))).Return(s.hostInfo, nil).Times(2)
-			s.mockEngineFactory.EXPECT().CreateEngine(gomock.Any()).Return(s.mockHistoryEngine).Times(1)
+			s.mockEngineFactory.EXPECT().CreateEngine(gomock.Any()).DoAndReturn(func(shardContext Context) engine.Engine {
+				// the range renew on acquire writes the loaded shard info back under the new range
+				s.Equal(currentClusterTimerAck, shardContext.GetPersistedTimerAckLevel())
+				return s.mockHistoryEngine
+			}).Times(1)
 			s.mockShardManager.On("GetShard", mock.Anything, &persistence.GetShardRequest{ShardID: shardID}).Return(
 				&persistence.GetShardResponse{
 					ShardInfo: &persistence.ShardInfo{
