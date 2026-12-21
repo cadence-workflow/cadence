@@ -3477,8 +3477,9 @@ func (s *ExecutionManagerSuite) TestTimerTasksFromMinimumKey() {
 		{EventID: updatedInfo.NextEventID, Version: constants.EmptyVersion},
 	}))
 
-	// far below the timers other tests create at the current time, so the delete can't touch them
-	base := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	// before 1754-08-30, which the int64 overflow of UnixNano turned the zero time into, and far below
+	// the timers other tests create at the current time, so the delete can't touch them
+	base := time.Date(1700, 1, 1, 0, 0, 0, 0, time.UTC)
 	var tasks []p.Task
 	for i := 0; i < 3; i++ {
 		tasks = append(tasks, &p.UserTimerTask{
