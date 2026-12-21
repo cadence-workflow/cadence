@@ -263,7 +263,12 @@ func TestEmitWorkflowCompletionStats(t *testing.T) {
 			scope := tally.NewTestScope("test", map[string]string{})
 			event := &types.HistoryEvent{EventType: types.EventTypeWorkflowExecutionFailed.Ptr()}
 
-			emitWorkflowCompletionStats(metrics.NewClient(scope, metrics.History, metrics.MigrationConfig{}), log.NewNoop(), "test-domain", "test-workflow-type", "test-workflow-id", "test-run-id", "test-tasklist", isActive, event)
+			mockShard := shard.NewMockContext(gomock.NewController(t))
+			mockShard.EXPECT().GetMetricsClient().Return(metrics.NewClient(scope, metrics.History, metrics.MigrationConfig{})).AnyTimes()
+			// go through NewContext so the test covers the real emit wiring
+			c := NewContext("test-domain-id", types.WorkflowExecution{}, mockShard, nil, log.NewNoop()).(*contextImpl)
+
+			c.emitWorkflowCompletionStatsFn("test-domain", "test-workflow-type", "test-workflow-id", "test-run-id", "test-tasklist", isActive, event)
 
 			counters := scope.Snapshot().Counters()
 			require.Len(t, counters, 1)
