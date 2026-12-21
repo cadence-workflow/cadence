@@ -1418,6 +1418,7 @@ func TestUpdateWorkflowExecutionWithNew(t *testing.T) {
 		mockEmitWorkflowHistoryStatsFn            func(string, int, int)
 		mockEmitLargeWorkflowShardIDStatsFn       func(int64, int64, int64, int64)
 		mockEmitWorkflowCompletionStatsFn         func(string, string, string, string, string, bool, *types.HistoryEvent)
+		wantCompletionStatsEmitted                bool
 		mockMergeContinueAsNewReplicationTasksFn  func(persistence.UpdateWorkflowMode, *persistence.WorkflowMutation, *persistence.WorkflowSnapshot) error
 		mockUpdateWorkflowExecutionEventReapplyFn func(persistence.UpdateWorkflowMode, []*persistence.WorkflowEvents, []*persistence.WorkflowEvents) error
 		wantErr                                   bool
@@ -1801,6 +1802,7 @@ func TestUpdateWorkflowExecutionWithNew(t *testing.T) {
 			mockEmitWorkflowCompletionStatsFn: func(_, _, _, _, _ string, isActive bool, _ *types.HistoryEvent) {
 				assert.False(t, isActive)
 			},
+			wantCompletionStatsEmitted: true,
 		},
 		{
 			name: "success",
@@ -2076,6 +2078,7 @@ func TestUpdateWorkflowExecutionWithNew(t *testing.T) {
 			}
 			// the events reapplication reads the import flag: the workflow is not an import in progress
 			mockMutableState.EXPECT().GetExecutionInfo().Return(&persistence.WorkflowExecutionInfo{}).AnyTimes()
+			completionStatsEmitted := false
 			ctx := &contextImpl{
 				logger:                                testlogger.New(t),
 				shard:                                 mockShard,
@@ -2092,9 +2095,15 @@ func TestUpdateWorkflowExecutionWithNew(t *testing.T) {
 				mergeContinueAsNewReplicationTasksFn:  tc.mockMergeContinueAsNewReplicationTasksFn,
 				updateWorkflowExecutionEventReapplyFn: tc.mockUpdateWorkflowExecutionEventReapplyFn,
 				emitLargeWorkflowShardIDStatsFn:       tc.mockEmitLargeWorkflowShardIDStatsFn,
-				emitWorkflowCompletionStatsFn:         tc.mockEmitWorkflowCompletionStatsFn,
+				emitWorkflowCompletionStatsFn: func(a, b, c, d, e string, isActive bool, ev *types.HistoryEvent) {
+					completionStatsEmitted = true
+					tc.mockEmitWorkflowCompletionStatsFn(a, b, c, d, e, isActive, ev)
+				},
 			}
 			err := ctx.UpdateWorkflowExecutionWithNew(context.Background(), time.Unix(0, 0), tc.updateMode, tc.newContext, mockNewMutableState, tc.currentWorkflowTransactionPolicy, tc.newWorkflowTransactionPolicy, tc.workflowRequestMode)
+			if tc.wantCompletionStatsEmitted {
+				assert.True(t, completionStatsEmitted)
+			}
 			if tc.wantErr {
 				assert.Error(t, err)
 				if tc.assertErr != nil {
