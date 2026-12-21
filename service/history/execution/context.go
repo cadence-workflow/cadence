@@ -513,7 +513,8 @@ func (c *contextImpl) ConflictResolveWorkflowExecution(
 		}
 	}()
 
-	resetWorkflow, resetWorkflowEventsSeq, err := resetMutableState.CloseTransactionAsSnapshot(now, TransactionPolicyPassive)
+	resetWorkflowPolicy := TransactionPolicyPassive
+	resetWorkflow, resetWorkflowEventsSeq, err := resetMutableState.CloseTransactionAsSnapshot(now, resetWorkflowPolicy)
 	if err != nil {
 		return err
 	}
@@ -659,8 +660,8 @@ func (c *contextImpl) ConflictResolveWorkflowExecution(
 		if event, err := resetMutableState.GetCompletionEvent(ctx); err == nil {
 			workflowType := resetWorkflow.ExecutionInfo.WorkflowTypeName
 			taskList := resetWorkflow.ExecutionInfo.TaskList
-			// the reset workflow is always closed with TransactionPolicyPassive above
-			c.emitWorkflowCompletionStatsFn(domain, workflowType, c.workflowExecution.GetWorkflowID(), c.workflowExecution.GetRunID(), taskList, false, event)
+			isActive := resetWorkflowPolicy == TransactionPolicyActive
+			c.emitWorkflowCompletionStatsFn(domain, workflowType, c.workflowExecution.GetWorkflowID(), c.workflowExecution.GetRunID(), taskList, isActive, event)
 		}
 	}
 	return nil
