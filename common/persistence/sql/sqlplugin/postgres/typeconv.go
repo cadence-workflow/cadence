@@ -44,9 +44,8 @@ type (
 func (c *converter) ToPostgresDateTime(t time.Time) time.Time {
 	zn, _ := t.Zone()
 	if zn != localZone {
-		nano := t.UnixNano()
-		t := time.Unix(0, nano)
-		return t
+		// same as time.Unix(0, t.UnixNano()), but also defined for the zero time of persistence.MinimumHistoryTaskKey
+		return t.Local()
 	}
 	return t
 }

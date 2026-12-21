@@ -619,8 +619,9 @@ func (db *CDB) RangeDeleteVisibilityTasks(ctx context.Context, shardID int, incl
 
 func (db *CDB) SelectTimerTasksOrderByVisibilityTime(ctx context.Context, shardID, pageSize int, pageToken []byte, inclusiveMinTime, exclusiveMaxTime time.Time) ([]*nosqlplugin.HistoryMigrationTask, []byte, error) {
 	// Reading timer tasks need to be quorum level consistent, otherwise we could loose task
-	minTimestamp := persistence.UnixNanoToDBTimestamp(inclusiveMinTime.UnixNano())
-	maxTimestamp := persistence.UnixNanoToDBTimestamp(exclusiveMaxTime.UnixNano())
+	// UnixMilli, unlike UnixNano, is defined for the zero time of persistence.MinimumHistoryTaskKey
+	minTimestamp := inclusiveMinTime.UnixMilli()
+	maxTimestamp := exclusiveMaxTime.UnixMilli()
 	query := db.session.Query(templateGetTimerTasksQuery,
 		shardID,
 		rowTypeTimerTask,
@@ -691,8 +692,9 @@ func (db *CDB) DeleteTimerTask(ctx context.Context, shardID int, keys []persiste
 }
 
 func (db *CDB) RangeDeleteTimerTasks(ctx context.Context, shardID int, inclusiveMinTime, exclusiveMaxTime time.Time) error {
-	start := persistence.UnixNanoToDBTimestamp(inclusiveMinTime.UnixNano())
-	end := persistence.UnixNanoToDBTimestamp(exclusiveMaxTime.UnixNano())
+	// UnixMilli, unlike UnixNano, is defined for the zero time of persistence.MinimumHistoryTaskKey
+	start := inclusiveMinTime.UnixMilli()
+	end := exclusiveMaxTime.UnixMilli()
 	query := db.session.Query(templateRangeCompleteTimerTaskQuery,
 		shardID,
 		rowTypeTimerTask,

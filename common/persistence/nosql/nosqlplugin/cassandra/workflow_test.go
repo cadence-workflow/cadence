@@ -1937,6 +1937,35 @@ func TestRangeDeleteTimerTasks(t *testing.T) {
 	}
 }
 
+func TestTimerTaskRangeQueriesTranslateTheZeroTime(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	query := gocql.NewMockQuery(ctrl)
+	query.EXPECT().PageSize(gomock.Any()).Return(query).AnyTimes()
+	query.EXPECT().PageState(gomock.Any()).Return(query).AnyTimes()
+	query.EXPECT().WithContext(gomock.Any()).Return(query).AnyTimes()
+	query.EXPECT().Iter().Return(&fakeIter{})
+	query.EXPECT().Exec().Return(nil)
+	session := &fakeSession{query: query}
+	db := NewCassandraDBFromSession(nil, session, testlogger.New(t), nil, DbWithClient(gocql.NewMockClient(ctrl)))
+
+	if _, _, err := db.SelectTimerTasksOrderByVisibilityTime(context.Background(), 1, 10, nil, persistence.MinimumHistoryTaskKey.GetScheduledTime(), time.Unix(1, 0)); err != nil {
+		t.Fatalf("SelectTimerTasksOrderByVisibilityTime() error: %v", err)
+	}
+	if err := db.RangeDeleteTimerTasks(context.Background(), 1, persistence.MinimumHistoryTaskKey.GetScheduledTime(), time.Unix(1, 0)); err != nil {
+		t.Fatalf("RangeDeleteTimerTasks() error: %v", err)
+	}
+
+	// milliseconds from the Unix epoch to 0001-01-01, not the int64 overflow of UnixNano
+	if len(session.queries) != 2 {
+		t.Fatalf("got %d queries, want 2", len(session.queries))
+	}
+	for _, q := range session.queries {
+		if !strings.Contains(q, "visibility_ts >= -62135596800000 and visibility_ts < 1000") {
+			t.Errorf("query does not translate the zero time: %s", q)
+		}
+	}
+}
+
 func TestSelectReplicationTasksOrderByTaskID(t *testing.T) {
 	tests := []struct {
 		name               string

@@ -3455,6 +3455,68 @@ func (s *ExecutionManagerSuite) TestTimerTasksRangeComplete() {
 	s.Empty(timerTasks2, "expected empty task list.")
 }
 
+// TestTimerTasksFromMinimumKey checks that every store reads and range-deletes timer tasks from
+// MinimumHistoryTaskKey, the zero time, which the history timer queue uses as its delete lower bound.
+func (s *ExecutionManagerSuite) TestTimerTasksFromMinimumKey() {
+	ctx, cancel := context.WithTimeout(context.Background(), testContextTimeout)
+	defer cancel()
+
+	domainID := "3c1c0e6a-6c3f-4a1e-9c39-9d2f1a0e7c55"
+	workflowExecution := types.WorkflowExecution{
+		WorkflowID: "timer-tasks-from-minimum-key-test",
+		RunID:      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+	}
+	_, err := s.CreateWorkflowExecution(ctx, domainID, workflowExecution, "taskList", "wType", 20, 13, nil, 3, 0, 2, nil, nil)
+	s.NoError(err)
+	state, err := s.GetWorkflowExecutionInfo(ctx, domainID, workflowExecution)
+	s.NoError(err)
+	updatedInfo := copyWorkflowExecutionInfo(state.ExecutionInfo)
+	updatedInfo.NextEventID = int64(5)
+	updatedInfo.LastProcessedEvent = int64(2)
+	versionHistories := p.NewVersionHistories(p.NewVersionHistory([]byte{}, []*p.VersionHistoryItem{
+		{EventID: updatedInfo.NextEventID, Version: constants.EmptyVersion},
+	}))
+
+	// far below the timers other tests create at the current time, so the delete can't touch them
+	base := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	var tasks []p.Task
+	for i := 0; i < 3; i++ {
+		tasks = append(tasks, &p.UserTimerTask{
+			WorkflowIdentifier: p.WorkflowIdentifier{DomainID: domainID, WorkflowID: workflowExecution.WorkflowID, RunID: workflowExecution.RunID},
+			TaskData:           p.TaskData{VisibilityTimestamp: base.Add(time.Duration(i) * time.Second), TaskID: int64(i + 1)},
+			EventID:            int64(i + 1),
+		})
+	}
+	err = s.UpdateWorkflowExecution(ctx, updatedInfo, copyExecutionStats(state.ExecutionStats), versionHistories, []int64{int64(4)}, nil, int64(3), tasks, nil, nil, nil, nil)
+	s.NoError(err)
+
+	timerTaskIDsFromMinimumKey := func() []int64 {
+		resp, err := s.ExecutionManager.GetHistoryTasks(ctx, &p.GetHistoryTasksRequest{
+			ShardID:             common.IntPtr(s.ShardInfo.ShardID),
+			TaskCategory:        p.HistoryTaskCategoryTimer,
+			InclusiveMinTaskKey: p.MinimumHistoryTaskKey,
+			ExclusiveMaxTaskKey: p.NewHistoryTaskKey(base.Add(time.Hour), 0),
+			PageSize:            100,
+		})
+		s.NoError(err)
+		var ids []int64
+		for _, task := range resp.Tasks {
+			if task.GetWorkflowID() == workflowExecution.WorkflowID {
+				ids = append(ids, task.GetTaskID())
+			}
+		}
+		return ids
+	}
+	s.Equal([]int64{1, 2, 3}, timerTaskIDsFromMinimumKey())
+
+	s.NoError(s.RangeCompleteTimerTask(ctx, p.MinimumHistoryTaskKey.GetScheduledTime(), base.Add(2*time.Second)))
+	s.Equal([]int64{3}, timerTaskIDsFromMinimumKey())
+
+	// other tests count every timer task in the shard
+	s.NoError(s.RangeCompleteTimerTask(ctx, p.MinimumHistoryTaskKey.GetScheduledTime(), base.Add(time.Hour)))
+	s.Empty(timerTaskIDsFromMinimumKey())
+}
+
 // TestWorkflowMutableStateActivities test
 func (s *ExecutionManagerSuite) TestWorkflowMutableStateActivities() {
 	ctx, cancel := context.WithTimeout(context.Background(), testContextTimeout)
