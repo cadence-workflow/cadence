@@ -1765,6 +1765,46 @@ func TestUpdateWorkflowExecutionWithNew(t *testing.T) {
 			},
 		},
 		{
+			name:                             "active update of a closed workflow emits completion stats with is_active_cluster true",
+			updateMode:                       persistence.UpdateWorkflowModeUpdateCurrent,
+			currentWorkflowTransactionPolicy: TransactionPolicyActive,
+			workflowRequestMode:              persistence.CreateWorkflowRequestModeNew,
+			mockSetup: func(mockShard *shard.MockContext, mockDomainCache *cache.MockDomainCache, mockMutableState *MockMutableState, mockNewMutableState *MockMutableState, mockEngine *engine.MockEngine) {
+				mockMutableState.EXPECT().CloseTransactionAsMutation(gomock.Any(), TransactionPolicyActive).Return(&persistence.WorkflowMutation{
+					ExecutionInfo: &persistence.WorkflowExecutionInfo{State: persistence.WorkflowStateCompleted},
+				}, nil, nil)
+				mockShard.EXPECT().GetDomainCache().Return(mockDomainCache)
+				mockDomainCache.EXPECT().GetDomainName(gomock.Any()).Return("test-domain", nil)
+				mockMutableState.EXPECT().GetNextEventID().Return(int64(10)).AnyTimes()
+				mockMutableState.EXPECT().SetHistorySize(gomock.Any())
+				mockMutableState.EXPECT().GetWorkflowStateCloseStatus().Return(persistence.WorkflowStateCompleted, persistence.WorkflowCloseStatusFailed)
+				mockShard.EXPECT().GetEngine().Return(mockEngine)
+				mockEngine.EXPECT().NotifyNewHistoryEvent(gomock.Any())
+				mockMutableState.EXPECT().GetLastFirstEventID().Return(int64(1))
+				mockMutableState.EXPECT().GetPreviousStartedEventID().Return(int64(5))
+				mockMutableState.EXPECT().GetVersionHistories().Return(nil)
+				mockMutableState.EXPECT().GetCompletionEvent(gomock.Any()).Return(&types.HistoryEvent{ID: 9}, nil)
+			},
+			mockMergeContinueAsNewReplicationTasksFn: func(persistence.UpdateWorkflowMode, *persistence.WorkflowMutation, *persistence.WorkflowSnapshot) error {
+				return nil
+			},
+			mockUpdateWorkflowExecutionEventReapplyFn: func(persistence.UpdateWorkflowMode, []*persistence.WorkflowEvents, []*persistence.WorkflowEvents) error {
+				return nil
+			},
+			mockUpdateWorkflowExecutionFn: func(context.Context, *persistence.UpdateWorkflowExecutionRequest) (*persistence.UpdateWorkflowExecutionResponse, error) {
+				return &persistence.UpdateWorkflowExecutionResponse{}, nil
+			},
+			mockNotifyTasksFromWorkflowMutationFn: func(*persistence.WorkflowMutation, events.PersistedBlobs, bool) {},
+			mockNotifyTasksFromWorkflowSnapshotFn: func(*persistence.WorkflowSnapshot, events.PersistedBlobs, bool) {},
+			mockEmitWorkflowHistoryStatsFn:        func(string, int, int) {},
+			mockEmitSessionUpdateStatsFn:          func(string, *persistence.MutableStateUpdateSessionStats) {},
+			mockEmitLargeWorkflowShardIDStatsFn:   func(int64, int64, int64, int64) {},
+			mockEmitWorkflowCompletionStatsFn: func(_, _, _, _, _ string, isActive bool, _ *types.HistoryEvent) {
+				assert.True(t, isActive)
+			},
+			wantCompletionStatsEmitted: true,
+		},
+		{
 			name:                             "passive update of a closed workflow emits completion stats with is_active_cluster false",
 			updateMode:                       persistence.UpdateWorkflowModeUpdateCurrent,
 			currentWorkflowTransactionPolicy: TransactionPolicyPassive,
