@@ -516,3 +516,30 @@ func workflowIdentifier(workflowExecution types.WorkflowExecution) persistence.W
 		RunID:      workflowExecution.GetRunID(),
 	}
 }
+
+// TestVisibilityTaskExecutor_DeleteWorkflowVisibilityOfDeletedDomain verifies that a delete task
+// whose domain no longer exists is completed instead of retried, so it can't hold back the ack level.
+func TestVisibilityTaskExecutor_DeleteWorkflowVisibilityOfDeletedDomain(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	env := newVisibilityTaskExecutorTestEnv(t, ctrl)
+	deletedDomainID := "5c2d8e3f-7a1b-4c9d-8e2f-1a3b5c7d9e0f"
+	env.shard.Resource.DomainCache.EXPECT().GetDomainName(deletedDomainID).
+		Return("", &types.EntityNotExistsError{Message: "domain does not exist"}).AnyTimes()
+	// no DeleteWorkflowExecution expectation: the visibility manager must not be called
+	info := &persistence.DeleteWorkflowVisibilityTask{
+		WorkflowIdentifier: persistence.WorkflowIdentifier{
+			DomainID:   deletedDomainID,
+			WorkflowID: constants.TestWorkflowID,
+			RunID:      constants.TestRunID,
+		},
+		TaskData: persistence.TaskData{TaskID: 59},
+	}
+	task := NewHistoryTaskV2(env.shard, info, QueueTypeVisibility, env.shard.GetLogger(), env.executor, nil, nil, nil)
+
+	err := task.Execute()
+
+	var notExistsErr *types.EntityNotExistsError
+	require.ErrorAs(t, err, &notExistsErr)
+	assert.NoError(t, task.HandleErr(err), "the task framework must treat a deleted domain as done")
+	assert.Zero(t, task.GetAttempt())
+}
