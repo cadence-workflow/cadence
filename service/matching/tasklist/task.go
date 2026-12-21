@@ -21,6 +21,8 @@
 package tasklist
 
 import (
+	"time"
+
 	"github.com/uber/cadence/common/isolationgroup"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/types"
@@ -53,9 +55,10 @@ type (
 		started          *startedTaskInfo // non-nil for a task received from a parent partition which is already started
 		domainName       string
 		source           types.TaskSource
-		forwardedFrom    string     // name of the child partition this task is forwarded from (empty if not forwarded)
-		isolationGroup   string     // isolation group of this task (empty if it can be polled by workers from any isolation group)
-		ResponseC        chan error // non-nil only where there is a caller waiting for response (sync-match)
+		forwardedFrom    string        // name of the child partition this task is forwarded from (empty if not forwarded)
+		isolationGroup   string        // isolation group of this task (empty if it can be polled by workers from any isolation group)
+		dispatchTimeout  time.Duration // async match budget after rate limiting; zero uses only the caller's context
+		ResponseC        chan error    // non-nil only where there is a caller waiting for response (sync-match)
 		BacklogCountHint int64
 		AutoConfigHint   *types.AutoConfigHint // worker auto-scaler hint, which includes enable auto config flag and poller wait time on the matching engine
 	}

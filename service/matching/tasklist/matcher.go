@@ -327,6 +327,14 @@ func (tm *taskMatcherImpl) MustOffer(ctx context.Context, task *InternalTask) er
 		return fmt.Errorf("rate limit error dispatching: %w", err)
 	}
 
+	// Waiting for a token can take longer than the entire async match budget.
+	// Start that budget only once we can actually dispatch the task.
+	if task.dispatchTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, task.dispatchTimeout)
+		defer cancel()
+	}
+
 	startT := time.Now()
 	// attempt a match with local poller first. When that
 	// doesn't succeed, try both local match and remote match
