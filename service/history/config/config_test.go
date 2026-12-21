@@ -125,6 +125,7 @@ func TestNewConfig(t *testing.T) {
 		"QueueProcessorEnablePersistQueueStates":                 {dynamicproperties.QueueProcessorEnablePersistQueueStates, true},
 		"TimerTaskBatchSize":                                     {dynamicproperties.TimerTaskBatchSize, 39},
 		"TimerTaskDeleteBatchSize":                               {dynamicproperties.TimerTaskDeleteBatchSize, 40},
+		"TimerTaskMaxDeleteQueriesPerUpdate":                     {dynamicproperties.TimerTaskMaxDeleteQueriesPerUpdate, 41},
 		"TimerProcessorGetFailureRetryCount":                     {dynamicproperties.TimerProcessorGetFailureRetryCount, 41},
 		"TimerProcessorCompleteTimerFailureRetryCount":           {dynamicproperties.TimerProcessorCompleteTimerFailureRetryCount, 42},
 		"TimerProcessorUpdateAckInterval":                        {dynamicproperties.TimerProcessorUpdateAckInterval, time.Second},

@@ -1098,6 +1098,12 @@ const (
 	// Default value: 4000
 	// Allowed filters: N/A
 	TimerTaskDeleteBatchSize
+	// TimerTaskMaxDeleteQueriesPerUpdate is the max number of queries the timer queue makes to delete timer tasks in one queue state update
+	// KeyName: history.timerTaskMaxDeleteQueriesPerUpdate
+	// Value type: Int
+	// Default value: 5
+	// Allowed filters: N/A
+	TimerTaskMaxDeleteQueriesPerUpdate
 	// TimerProcessorGetFailureRetryCount is retry count for timer processor get failure operation
 	// KeyName: history.timerProcessorGetFailureRetryCount
 	// Value type: Int
@@ -4445,6 +4451,11 @@ var IntKeys = map[IntKey]DynamicInt{
 		KeyName:      "history.timerTaskDeleteBatchSize",
 		Description:  "TimerTaskDeleteBatchSize is batch size for timer processor to delete timer tasks",
 		DefaultValue: 4000,
+	},
+	TimerTaskMaxDeleteQueriesPerUpdate: {
+		KeyName:      "history.timerTaskMaxDeleteQueriesPerUpdate",
+		Description:  "TimerTaskMaxDeleteQueriesPerUpdate is the max number of queries the timer queue makes to delete timer tasks in one queue state update. Tasks left are deleted in the next update",
+		DefaultValue: 5,
 	},
 	TimerProcessorGetFailureRetryCount: {
 		KeyName:      "history.timerProcessorGetFailureRetryCount",

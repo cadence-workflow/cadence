@@ -24,6 +24,7 @@ package queuev2
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"github.com/uber/cadence/common"
@@ -52,6 +53,7 @@ type (
 	Options struct {
 		PageSize                             dynamicproperties.IntPropertyFn
 		DeleteBatchSize                      dynamicproperties.IntPropertyFn
+		MaxDeleteQueriesPerUpdate            dynamicproperties.IntPropertyFn // set only for the timer queue
 		MaxPollRPS                           dynamicproperties.IntPropertyFn
 		MaxPollInterval                      dynamicproperties.DurationPropertyFn
 		MaxPollIntervalJitterCoefficient     dynamicproperties.FloatPropertyFn
@@ -299,33 +301,12 @@ func (q *queueBase) updateQueueState(ctx context.Context) {
 
 	q.logger.Debug("complete history tasks", tag.Dynamic("oldExclusiveAckLevel", q.exclusiveAckLevel), tag.Dynamic("newExclusiveAckLevel", newExclusiveAckLevel))
 	if newExclusiveAckLevel.Compare(q.exclusiveAckLevel) > 0 {
-		q.metricsScope.IncCounter(metrics.TaskBatchCompleteCounter)
-		inclusiveMinTaskKey := q.exclusiveAckLevel
-		exclusiveMaxTaskKey := newExclusiveAckLevel
-		if q.category.Type() == persistence.HistoryTaskCategoryTypeScheduled {
-			inclusiveMinTaskKey = persistence.NewHistoryTaskKey(inclusiveMinTaskKey.GetScheduledTime(), 0)
-			exclusiveMaxTaskKey = persistence.NewHistoryTaskKey(exclusiveMaxTaskKey.GetScheduledTime(), 0)
-		}
-		for {
-			pageSize := q.options.DeleteBatchSize()
-			resp, err := q.shard.GetExecutionManager().RangeCompleteHistoryTask(ctx, &persistence.RangeCompleteHistoryTaskRequest{
-				TaskCategory:        q.category,
-				InclusiveMinTaskKey: inclusiveMinTaskKey,
-				ExclusiveMaxTaskKey: exclusiveMaxTaskKey,
-				PageSize:            pageSize,
-				ShardID:             common.Ptr(q.shard.GetShardID()),
-			})
-			if err != nil {
-				q.logger.Error("Failed to range complete history tasks", tag.Error(err))
-				q.updateQueueStateTimer.Reset(backoff.JitDuration(
-					q.options.UpdateAckInterval(),
-					q.options.UpdateAckIntervalJitterCoefficient(),
-				))
-				return
-			}
-			if !persistence.HasMoreRowsToDelete(resp.TasksCompleted, pageSize) {
-				break
-			}
+		if _, err := q.rangeCompleteHistoryTasks(ctx, q.exclusiveAckLevel, newExclusiveAckLevel, math.MaxInt); err != nil {
+			q.updateQueueStateTimer.Reset(backoff.JitDuration(
+				q.options.UpdateAckInterval(),
+				q.options.UpdateAckIntervalJitterCoefficient(),
+			))
+			return
 		}
 		q.exclusiveAckLevel = newExclusiveAckLevel
 	}
@@ -343,6 +324,40 @@ func (q *queueBase) updateQueueState(ctx context.Context) {
 		q.options.UpdateAckInterval(),
 		q.options.UpdateAckIntervalJitterCoefficient(),
 	))
+}
+
+// rangeCompleteHistoryTasks deletes the tasks in the range with at most maxQueries queries (at least one).
+// It returns true if tasks may be left in the range.
+func (q *queueBase) rangeCompleteHistoryTasks(ctx context.Context, inclusiveMinTaskKey, exclusiveMaxTaskKey persistence.HistoryTaskKey, maxQueries int) (bool, error) {
+	q.metricsScope.IncCounter(metrics.TaskBatchCompleteCounter)
+	if q.category.Type() == persistence.HistoryTaskCategoryTypeScheduled {
+		inclusiveMinTaskKey = persistence.NewHistoryTaskKey(inclusiveMinTaskKey.GetScheduledTime(), 0)
+		exclusiveMaxTaskKey = persistence.NewHistoryTaskKey(exclusiveMaxTaskKey.GetScheduledTime(), 0)
+	}
+	for i := 1; ; i++ {
+		pageSize := q.options.DeleteBatchSize()
+		resp, err := q.shard.GetExecutionManager().RangeCompleteHistoryTask(ctx, &persistence.RangeCompleteHistoryTaskRequest{
+			TaskCategory:        q.category,
+			InclusiveMinTaskKey: inclusiveMinTaskKey,
+			ExclusiveMaxTaskKey: exclusiveMaxTaskKey,
+			PageSize:            pageSize,
+			ShardID:             common.Ptr(q.shard.GetShardID()),
+		})
+		if err != nil {
+			q.logger.Error("Failed to range complete history tasks", tag.Error(err))
+			return false, err
+		}
+		if !persistence.HasMoreRowsToDelete(resp.TasksCompleted, pageSize) {
+			return false, nil
+		}
+		if i >= maxQueries {
+			q.logger.Warn("History tasks are left after the max number of delete queries",
+				tag.Dynamic("inclusiveMinTaskKey", inclusiveMinTaskKey),
+				tag.Dynamic("exclusiveMaxTaskKey", exclusiveMaxTaskKey),
+			)
+			return true, nil
+		}
+	}
 }
 
 func (q *queueBase) handleAlert(ctx context.Context, alert *Alert) {

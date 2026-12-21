@@ -408,6 +408,73 @@ func TestQueueBase_UpdateQueueState(t *testing.T) {
 	}
 }
 
+func TestQueueBase_RangeCompleteHistoryTasks(t *testing.T) {
+	tests := map[string]struct {
+		maxQueries    int
+		fullPages     int // deletes that remove a whole page
+		deleteErr     error
+		wantTasksLeft bool
+		wantErr       error
+	}{
+		"stops when a page is not full": {
+			maxQueries: 3,
+			fullPages:  2,
+		},
+		"stops after the max number of queries when tasks are left": {
+			maxQueries:    3,
+			fullPages:     3,
+			wantTasksLeft: true,
+		},
+		"makes one query when the max is not positive": {
+			maxQueries:    0,
+			fullPages:     1,
+			wantTasksLeft: true,
+		},
+		"returns the delete error": {
+			maxQueries: 3,
+			deleteErr:  assert.AnError,
+			wantErr:    assert.AnError,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockShard := shard.NewMockContext(ctrl)
+			mockExecutionManager := persistence.NewMockExecutionManager(ctrl)
+			mockShard.EXPECT().GetShardID().Return(0).AnyTimes()
+			mockShard.EXPECT().GetExecutionManager().Return(mockExecutionManager).AnyTimes()
+
+			request := &persistence.RangeCompleteHistoryTaskRequest{
+				TaskCategory:        persistence.HistoryTaskCategoryTransfer,
+				InclusiveMinTaskKey: persistence.NewImmediateTaskKey(100),
+				ExclusiveMaxTaskKey: persistence.NewImmediateTaskKey(200),
+				PageSize:            100,
+				ShardID:             common.Ptr(0),
+			}
+			mockExecutionManager.EXPECT().RangeCompleteHistoryTask(gomock.Any(), request).
+				Return(&persistence.RangeCompleteHistoryTaskResponse{TasksCompleted: 100}, nil).Times(tc.fullPages)
+			if !tc.wantTasksLeft {
+				mockExecutionManager.EXPECT().RangeCompleteHistoryTask(gomock.Any(), request).
+					Return(&persistence.RangeCompleteHistoryTaskResponse{TasksCompleted: 10}, tc.deleteErr)
+			}
+
+			queueBase := &queueBase{
+				shard:        mockShard,
+				metricsScope: metrics.NoopScope,
+				logger:       testlogger.New(t),
+				category:     persistence.HistoryTaskCategoryTransfer,
+				options:      &Options{DeleteBatchSize: dynamicproperties.GetIntPropertyFn(100)},
+			}
+
+			tasksLeft, err := queueBase.rangeCompleteHistoryTasks(context.Background(), persistence.NewImmediateTaskKey(100), persistence.NewImmediateTaskKey(200), tc.maxQueries)
+
+			assert.Equal(t, tc.wantTasksLeft, tasksLeft)
+			assert.Equal(t, tc.wantErr, err)
+		})
+	}
+}
+
 func TestQueueBase_HandleAlert(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
