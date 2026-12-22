@@ -437,7 +437,7 @@ func (s *contextTestSuite) TestRenewRangeLockedRetriesExceeded() {
 	someError := errors.New("some error")
 	s.mockShardManager.On("UpdateShard", mock.Anything, mock.Anything).Return(someError)
 
-	err := s.context.renewRangeLocked(false)
+	err := s.context.renewRangeLocked()
 	s.Error(err)
 }
 
@@ -1677,7 +1677,7 @@ func TestGetQueueState_Visibility(t *testing.T) {
 func TestShardInfoWritesRecordPersistedTimerAckLevel(t *testing.T) {
 	writtenTimerAckLevel := time.Unix(200, 0)
 	previousTimerAckLevel := time.Unix(100, 0)
-	renew := func(s *contextImpl) error { return s.renewRangeLocked(false) }
+	renew := func(s *contextImpl) error { return s.renewRangeLocked() }
 	persist := func(s *contextImpl) error { return s.persistShardInfoLocked(false) }
 
 	tests := map[string]struct {
@@ -1806,7 +1806,7 @@ func TestShardClosedGuard(t *testing.T) {
 		{
 			name: "renewRangeLocked",
 			call: func() error {
-				return shardContext.renewRangeLocked(false)
+				return shardContext.renewRangeLocked()
 			},
 		},
 		{
