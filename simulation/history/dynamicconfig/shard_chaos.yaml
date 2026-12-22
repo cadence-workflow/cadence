@@ -1,0 +1,47 @@
+# Shared by the shard_chaos_low, shard_chaos_medium and shard_chaos_high scenarios.
+# The first six keys are the same as in default.yaml. Other keys that differ from the server defaults say why.
+system.workflowDeletionJitterRange:
+- value: 0
+  constraints: {}
+history.queueMaxPendingTaskCount:
+- value: 10000
+  constraints: {}
+history.timerTaskBatchSize:
+- value: 100
+  constraints: {}
+history.timerProcessorMaxPollRPS:
+- value: 20
+  constraints: {}
+history.transferTaskBatchSize:
+- value: 100
+  constraints: {}
+history.transferProcessorMaxPollRPS:
+- value: 20
+  constraints: {}
+history.enableTimerQueueV2:
+- value: true
+  constraints: {}
+history.enableTransferQueueV2:
+- value: true
+  constraints: {}
+# Enabled mode serves timer reads from the cache. Shadow mode reads from the DB, so it would hide cache bugs.
+history.timerProcessorCachedQueueReaderMode:
+- value: "enabled"
+  constraints: {}
+# Update ack levels and delete finished tasks every 5s instead of every 30s, so a stale shard owner deletes sooner.
+history.timerProcessorUpdateAckInterval:
+- value: 5s
+  constraints: {}
+history.timerProcessorUpdateAckIntervalJitterCoefficient:
+- value: 0
+  constraints: {}
+history.transferProcessorUpdateAckInterval:
+- value: 5s
+  constraints: {}
+history.transferProcessorUpdateAckIntervalJitterCoefficient:
+- value: 0
+  constraints: {}
+# Persist shard info every 3s instead of every 5m, so the previous owner often saves while a new owner acquires the shard.
+history.shardUpdateMinInterval:
+- value: 3s
+  constraints: {}

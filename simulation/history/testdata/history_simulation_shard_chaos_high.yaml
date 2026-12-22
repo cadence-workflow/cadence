@@ -1,0 +1,43 @@
+# Stops (half of them as crash loops) and starts history hosts every 5s (±50%) for 10 minutes, so shards move between hosts while workflows run.
+# A stop or start takes seconds, so late actions run back to back and the chaos lasts longer than 10 minutes.
+# Targets many overlapping moves, and a host that owned shards for a moment and lives on as a stale owner (#8889).
+# Then every host runs again for 7 minutes, and run.sh checks that every task due before the last 2 minutes ran.
+enablearchival: false
+clusterno: 0
+messagingclientconfig:
+  usemock: true
+historyconfig:
+  # the persistence test base creates shard 10 itself, so stay at 10 shards or fewer
+  numhistoryshards: 8
+  numhistoryhosts: 3
+  simulationconfig:
+    # workflows start during the whole chaos phase
+    numworkflows: 1200
+    sleepbetweenworkflowstarts: 500ms
+    # Short workflows, so they often complete just before a shard moves. Then the host that took a stopped host's
+    # shards for a moment has only their decision timeouts left. These are no-ops, so it makes no write and lives
+    # on as a stale owner, and they keep its queue moving. Low and medium run long workflows.
+    numworkflowsleeps: 2
+    # longer than any slowdown from the chaos, so a timed out workflow means a lost task
+    workflowtimeout: 5m
+    # the quiet period after the chaos
+    sleepafterallworkflows: 7m
+    timeout: 25m
+    chaos:
+      seed: 1
+      duration: 10m
+      actioninterval: 5s
+      actionjitter: 0.5
+      minhostsup: 2
+      # half of the stops are crash loops: the host starts again within ~1s and stops 3s later, see bounceUpTime
+      bounceratio: 0.5
+matchingconfig:
+  nummatchinghosts: 1
+workerconfig:
+  enableasyncwfconsumer: false
+  enablearchiver: false
+  enablereplicator: false
+  enableindexer: false
+dynamicclientconfig:
+  filepath: "dynamicconfig/shard_chaos.yaml"
+  pollInterval: "10s"

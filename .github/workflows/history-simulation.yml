@@ -15,6 +15,21 @@ jobs:
         scenario:
           - default
           - queuev2_split
+        include:
+          # Shard chaos scenarios run for about 25 minutes. A failure doesn't fail the workflow, and there is no
+          # second attempt: host stops and starts are not exactly the same each run, so a retry could hide a lost task.
+          - scenario: shard_chaos_low
+            timeout: 35
+            attempts: 1
+            experimental: true
+          - scenario: shard_chaos_medium
+            timeout: 35
+            attempts: 1
+            experimental: true
+          - scenario: shard_chaos_high
+            timeout: 35
+            attempts: 1
+            experimental: true
     continue-on-error: ${{ matrix.experimental == true }}
 
     steps:
@@ -31,8 +46,8 @@ jobs:
       - name: Run simulation
         uses: nick-fields/retry@v3
         with:
-          max_attempts: 2
-          timeout_minutes: 20
+          max_attempts: ${{ matrix.attempts || 2 }}
+          timeout_minutes: ${{ matrix.timeout || 20 }}
           command: |
             ./simulation/history/run.sh --scenario ${{ matrix.scenario }}
 

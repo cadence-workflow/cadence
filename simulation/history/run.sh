@@ -123,29 +123,71 @@ echo "Building test image"
 DOCKERFILE_SUFFIX=$dockerFileSuffix docker compose -f docker/github_actions/docker-compose-local-history-simulation.yml \
   build history-simulator
 
+# print_lost_task_timeline prints who created a lost task, and the ownership events of its shard
+# from a minute before the task was created until a minute after it was due.
+function print_lost_task_timeline()
+{
+  jq -rn --argjson shard "$1" --arg category "$2" --argjson taskID "$3" '
+    def secs: .[0:19] + "Z" | fromdateiso8601;
+    def key: if .scheduledTime | startswith("0001") then "task \(.taskID)" else .scheduledTime[11:23] end;
+    [inputs | select(
+      (.EventName | IN("History Host Stopping", "History Host Started"))
+      or (.ShardID == $shard and (
+        (.EventName == "Create History Task" and .Payload.task_category == $category and .Payload.task_key.taskID == $taskID)
+        or (.EventName | IN("Shard Acquired", "Shard Closed"))
+        or (.EventName == "Range Complete History Task" and .Payload.task_category == $category))))
+    ] as $events
+    | ($events | map(select(.EventName == "Create History Task")) | first) as $created
+    | (($created.EventTime | secs) - 60) as $from
+    | ([$created.EventTime, $created.Payload.task_key.scheduledTime] | max | secs + 60) as $to
+    | "  created by \($created.Host) on range \($created.Payload.range_id), workflow \($created.WorkflowID)",
+      ($events[] | select((.EventTime | secs) >= $from and (.EventTime | secs) <= $to)
+        | "    \(.EventTime[11:23]) \(.EventName) \(.Host)"
+          + (if .Payload.range_id then " range=\(.Payload.range_id)" else "" end)
+          + (if .EventName == "Range Complete History Task"
+             then " deleted [\(.Payload.inclusive_min_task_key | key), \(.Payload.exclusive_max_task_key | key))"
+             else "" end))
+  ' "$eventLogsFile"
+}
+
 function check_test_failure()
 {
-  faillog=$(grep 'FAIL: TestHistorySimulationSuite' -B 10 test.log 2>/dev/null || true)
+  local status=$?
+  # Lost tasks come first: when tasks are lost, the test usually fails too, and the lost tasks are the cause.
+  if [ -n "$missingDue" ]; then
+    echo "LOST TASKS: $(echo "$missingDue" | wc -l) tasks were due before $cutoff but never ran." | tee -a "$testSummaryFile"
+    if [ -n "$chaosSeed" ]; then
+      echo "Chaos seed: $chaosSeed. Run again with HISTORY_SIMULATION_CHAOS_SEED=$chaosSeed for the same host stops and starts." | tee -a "$testSummaryFile"
+    fi
+    echo "Timelines of the first 10 (times are UTC):" | tee -a "$testSummaryFile"
+    echo "$missingDue" | head -n 10 | while IFS='|' read -r shard category type taskID _ due; do
+      echo "Shard $shard, $category task $taskID, type $type, due $due"
+      print_lost_task_timeline "$shard" "$category" "$taskID"
+    done | tee -a "$testSummaryFile"
+    exit 1
+  fi
+
+  notCompleted=$(grep -a 'did not complete' test.log 2>/dev/null || true)
+  if [ -n "$notCompleted" ]; then
+    echo "WORKFLOWS NOT COMPLETED, but no task is missing from the events:"
+    echo "$notCompleted"
+    echo "Check test.log file for more details"
+    exit 1
+  fi
+
+  faillog=$(grep -E '^(--- )?FAIL' -B 10 test.log 2>/dev/null || true)
   timeoutlog=$(grep 'test timed out' test.log 2>/dev/null || true)
   if [ -n "$faillog" ] || [ -n "$timeoutlog" ]; then
-    echo 'Test failed!!!'
+    echo 'TEST FAILED, no lost tasks found:'
     echo "Fail log: $faillog"
     echo "Timeout log: $timeoutlog"
     echo "Check test.log file for more details"
     exit 1
   fi
 
-  if [ -n "$missing" ] && [ -s "$eventLogsFile" ]; then
-    # scheduledTime in events is always UTC (Go serializes with .UTC()).
-    # EventTime is time.Now() from Docker, which is also UTC.
-    # RFC3339 UTC strings are lexicographically ordered, so string comparison is safe.
-    testEndTime=$(jq -r '.EventTime' "$eventLogsFile" | sort | tail -1)
-    missingDue=$(echo "$missing" | awk -F'|' -v end="$testEndTime" 'NF >= 5 && $5 != "" && $5 <= end')
-    if [ -n "$missingDue" ]; then
-      echo "FAIL: tasks due before test end ($testEndTime) were not executed:" | tee -a "$testSummaryFile"
-      echo "$missingDue" | tee -a "$testSummaryFile"
-      exit 1
-    fi
+  if [ "$status" -ne 0 ]; then
+    echo "TEST FAILED: run.sh exited with status $status before the checks, see the output above."
+    exit "$status"
   fi
 
   echo "Passed"
@@ -156,7 +198,7 @@ trap check_test_failure EXIT
 echo "Running the test $testCase"
 DOCKERFILE_SUFFIX=$dockerFileSuffix docker compose \
   -f docker/github_actions/docker-compose-local-history-simulation.yml \
-  run -e HISTORY_SIMULATION_CONFIG=$testCfg --rm --remove-orphans --service-ports --use-aliases \
+  run -e HISTORY_SIMULATION_CONFIG=$testCfg -e HISTORY_SIMULATION_CHAOS_SEED --rm --remove-orphans --service-ports --use-aliases \
   history-simulator \
   | grep -a --line-buffered "History New Event" \
   | sed "s/History New Event: //" \
@@ -195,9 +237,10 @@ format_counts() {
 format_counts "Create History Task" "Tasks created" | tee -a "$testSummaryFile"
 format_counts "Execute History Task" "Tasks executed" | tee -a "$testSummaryFile"
 
+# The last field is when the task is due: a timer at its scheduled time, any other task when it is created.
 create_tasks=$(jq -r '
   select(.EventName == "Create History Task") |
-    "\(.ShardID)|\(.Payload.task_category)|\(.Payload.task_type)|\(.Payload.task_key.taskID)|\(.Payload.task_key.scheduledTime)"' "$eventLogsFile"
+    "\(.ShardID)|\(.Payload.task_category)|\(.Payload.task_type)|\(.Payload.task_key.taskID)|\(.Payload.task_key.scheduledTime)|\(if .Payload.task_category == "timer" then .Payload.task_key.scheduledTime else .EventTime end)"' "$eventLogsFile"
 )
 
 execute_tasks=$(jq -r '
@@ -206,9 +249,28 @@ execute_tasks=$(jq -r '
 )
 
 missing=$(comm -23 \
-  <(echo "$create_tasks" | sort) \
+  <(echo "$create_tasks" | cut -d '|' -f 1-5 | sort) \
   <(echo "$execute_tasks" | sort)
 )
+
+chaosSeed=$(jq -r 'select(.EventName == "Chaos Started") | .Payload.seed' "$eventLogsFile" | head -n 1)
+
+# A task counts as lost if it never ran and was due before the last event. After chaos the cutoff is 2 minutes
+# earlier, because a shard that moved in the last seconds may still be loading, and its due tasks are still in flight.
+# scheduledTime and EventTime are UTC RFC3339 strings, so string comparison orders them.
+margin=0
+if [ -n "$chaosSeed" ]; then
+  margin=120
+fi
+missingDue=""
+if [ -s "$eventLogsFile" ]; then
+  testEndTime=$(jq -r '.EventTime' "$eventLogsFile" | sort | tail -1)
+  cutoff=$(jq -rn --arg last "$testEndTime" --argjson margin "$margin" '$last[0:19] + "Z" | fromdateiso8601 - $margin | todateiso8601')
+  # Each line is a missing task with its due time appended.
+  missingDue=$(awk -F'|' -v cutoff="$cutoff" '
+    NR == FNR { due[$1 FS $2 FS $3 FS $4 FS $5] = $6; next }
+    due[$0] != "" && due[$0] <= cutoff { print $0 FS due[$0] }' <(echo "$create_tasks") <(echo "$missing"))
+fi
 
 echo "Tasks that were created but not executed:" | tee -a "$testSummaryFile"
 # Group and print nicely

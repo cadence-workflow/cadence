@@ -16,9 +16,13 @@ import (
 	"go.uber.org/cadence/worker"
 	"go.uber.org/yarpc"
 	"go.uber.org/yarpc/transport/grpc"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 
 	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
+	"github.com/uber/cadence/common/log"
 	"github.com/uber/cadence/common/log/tag"
+	"github.com/uber/cadence/common/log/testlogger"
 	"github.com/uber/cadence/common/persistence"
 	pt "github.com/uber/cadence/common/persistence/persistence-tests"
 	"github.com/uber/cadence/common/service"
@@ -133,6 +137,17 @@ func (s *HistorySimulationSuite) buildServiceClient() workflowserviceclient.Inte
 	)
 }
 
+// HandleStats turns off the IntegrationBase test time limits for every simulation scenario, because a simulation
+// runs for minutes by design.
+func (s *HistorySimulationSuite) HandleStats(string, *suite.SuiteInformation) {}
+
+// SetupLogger logs at info level in every simulation scenario, because at debug level a shard chaos scenario
+// writes about 4 GB of logs. The simulation events don't go through the logger, so run.sh still gets all of them.
+func (s *HistorySimulationSuite) SetupLogger() {
+	z := testlogger.NewZap(s.T()).WithOptions(zap.IncreaseLevel(zapcore.InfoLevel))
+	s.Logger = log.NewLogger(z, log.WithSampleFunc(func(int) bool { return true }))
+}
+
 func (s *HistorySimulationSuite) SetupTest() {
 	s.Assertions = require.New(s.T())
 }
@@ -159,6 +174,16 @@ func (s *HistorySimulationSuite) getSimulationConfig() host.HistorySimulationCon
 		cfg.SleepAfterAllWorkflows = 120 * time.Second
 	}
 
+	if cfg.WorkflowTimeout == 0 {
+		cfg.WorkflowTimeout = 120 * time.Second
+	}
+
+	// a zero interval would make newChaosSchedule loop forever
+	s.Require().True(cfg.Chaos.Duration == 0 || cfg.Chaos.ActionInterval > 0, "chaos needs a positive actioninterval")
+	seed, err := chaosSeed(cfg.Chaos.Seed)
+	s.Require().NoError(err, "invalid HISTORY_SIMULATION_CHAOS_SEED")
+	cfg.Chaos.Seed = seed
+
 	return cfg
 }
 
@@ -167,27 +192,40 @@ func (s *HistorySimulationSuite) TestHistorySimulation() {
 	cfg := s.getSimulationConfig()
 
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.Timeout)
-	defer cancel()
+	chaosDone := make(chan struct{})
+	// cancel also stops the chaos. Wait for it, so that a failed test doesn't tear down the cluster under it.
+	defer func() {
+		cancel()
+		<-chaosDone
+	}()
+	go func() {
+		defer close(chaosDone)
+		if cfg.Chaos.Duration > 0 {
+			s.runChaos(ctx, cfg.Chaos)
+		}
+	}()
 
 	var runs []client.WorkflowRun
 	for i := 0; i < cfg.NumWorkflows; i++ {
 		workflowOptions := client.StartWorkflowOptions{
 			TaskList:                        s.taskList,
-			ExecutionStartToCloseTimeout:    120 * time.Second,
+			ExecutionStartToCloseTimeout:    cfg.WorkflowTimeout,
 			DecisionTaskStartToCloseTimeout: 5 * time.Second,
 		}
 		we, err := s.wfClient.ExecuteWorkflow(ctx, workflowOptions, workflow.SimulationWorkflow, cfg.NumWorkflowSleeps)
-		if err != nil {
-			s.Logger.Fatal("Start workflow with err", tag.Error(err))
-		}
+		// fail the test instead of exiting, so the suite tears down and run.sh still checks the events
+		s.NoError(err, "failed to start a workflow")
 		s.NotNil(we)
 		s.True(we.GetRunID() != "")
 		s.Logger.Info("successfully start a workflow", tag.WorkflowID(we.GetID()), tag.WorkflowRunID(we.GetRunID()))
 		runs = append(runs, we)
 		time.Sleep(cfg.SleepBetweenWorkflowStarts)
 	}
+	<-chaosDone
 	for _, we := range runs {
-		s.NoError(we.Get(ctx, nil))
+		// Assert, not require: report every stuck workflow and still run the quiet period, so run.sh can
+		// find their lost tasks. run.sh looks for "did not complete" to tell them from other test failures.
+		s.Assert().NoError(we.Get(ctx, nil), "workflow %s did not complete", we.GetID())
 	}
 
 	time.Sleep(cfg.SleepAfterAllWorkflows)

@@ -485,3 +485,13 @@ func (tc *TestCluster) GetMatchingClients() []MatchingClient {
 func (tc *TestCluster) GetExecutionManager() persistence.ExecutionManager {
 	return tc.host.GetExecutionManager()
 }
+
+// StopHistoryHost stops the history host at index. Its shards move to the other history hosts.
+func (tc *TestCluster) StopHistoryHost(index int) {
+	tc.host.StopHistoryHost(index)
+}
+
+// StartHistoryHost starts the stopped history host at index again. It takes shards back from the other hosts.
+func (tc *TestCluster) StartHistoryHost(index int) {
+	tc.host.StartHistoryHost(index)
+}
