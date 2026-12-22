@@ -1,28 +1,27 @@
-# Stops and starts history hosts every 2m (±50%) for 10 minutes, so shards move between hosts while workflows run.
+# Stops and starts history hosts every 1m (±50%) for 5m30s, so shards move between hosts while workflows run.
 # The baseline: each move ends before the next one starts, so the new owner has time to load the shard.
-# Then every host runs again for 7 minutes, and run.sh checks that every task due before the last 2 minutes ran.
+# Then every host runs again for 2 minutes, and run.sh checks that every task due before the last 2 minutes ran.
 enablearchival: false
 clusterno: 0
 messagingclientconfig:
   usemock: true
 historyconfig:
-  # the persistence test base creates shard 10 itself, so stay at 10 shards or fewer
-  numhistoryshards: 8
+  numhistoryshards: 32
   numhistoryhosts: 3
   simulationconfig:
     # workflows start during the whole chaos phase
-    numworkflows: 1200
-    sleepbetweenworkflowstarts: 500ms
+    numworkflows: 1150
+    sleepbetweenworkflowstarts: 250ms
     numworkflowsleeps: 20
     # longer than any slowdown from the chaos, so a timed out workflow means a lost task
-    workflowtimeout: 5m
+    workflowtimeout: 2m
     # the quiet period after the chaos
-    sleepafterallworkflows: 7m
-    timeout: 25m
+    sleepafterallworkflows: 2m
+    timeout: 12m
     chaos:
       seed: 1
-      duration: 10m
-      actioninterval: 2m
+      duration: 5m30s
+      actioninterval: 1m
       actionjitter: 0.5
       minhostsup: 2
 matchingconfig:

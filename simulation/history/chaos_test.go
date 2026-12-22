@@ -17,9 +17,13 @@ import (
 )
 
 const (
-	// bounceUpTime is how long a bouncing host runs before it stops again. It is long enough to take its shards
-	// back and create new timers, and the 1s timers it creates in its last second are still pending when it stops.
-	bounceUpTime = 3 * time.Second
+	// bounceUpTime is how long a bouncing host runs before it stops again. The host that took its shards at the
+	// first stop runs its first timer range delete 30s (±15%) after it acquired them, so the second stop comes
+	// just before that delete. That host lost the shards but doesn't know it, and gets them back at the second stop.
+	bounceUpTime = 24 * time.Second
+	// bounceAfterDownTime keeps a bouncing host down after its second stop, so that the host which got its shards
+	// back runs that delete before the bouncing host starts again and reloads the shards.
+	bounceAfterDownTime = 8 * time.Second
 	// A bouncing host stays down for a time in [bounceMinDownTime, bounceMaxDownTime). The host that takes its
 	// shards must own them long enough to fire the due timers, and not so long that the decisions those timers
 	// start complete on it. Then it has no work left, stays alive as a stale owner, and without the bug 2 fix
@@ -138,6 +142,7 @@ func (s *HistorySimulationSuite) runChaos(ctx context.Context, cfg host.HistoryC
 			s.TestCluster.StartHistoryHost(a.Host)
 			time.Sleep(bounceUpTime)
 			s.TestCluster.StopHistoryHost(a.Host)
+			time.Sleep(bounceAfterDownTime)
 		case a.Stop:
 			s.TestCluster.StopHistoryHost(a.Host)
 		default:

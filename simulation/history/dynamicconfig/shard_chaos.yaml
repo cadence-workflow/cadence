@@ -28,20 +28,8 @@ history.enableTransferQueueV2:
 history.timerProcessorCachedQueueReaderMode:
 - value: "enabled"
   constraints: {}
-# Update ack levels and delete finished tasks every 5s instead of every 30s, so a stale shard owner deletes sooner.
-history.timerProcessorUpdateAckInterval:
-- value: 5s
-  constraints: {}
-history.timerProcessorUpdateAckIntervalJitterCoefficient:
-- value: 0
-  constraints: {}
-history.transferProcessorUpdateAckInterval:
-- value: 5s
-  constraints: {}
-history.transferProcessorUpdateAckIntervalJitterCoefficient:
-- value: 0
-  constraints: {}
-# Persist shard info every 3s instead of every 5m, so the previous owner often saves while a new owner acquires the shard.
+# Persist shard info at most every 1m instead of every 5m. A host that lost a shard without knowing it finds out
+# when this write fails, so it keeps running the shard for up to a minute, like a host that misses a ring change.
 history.shardUpdateMinInterval:
-- value: 3s
+- value: 1m
   constraints: {}

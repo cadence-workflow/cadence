@@ -193,6 +193,10 @@ type (
 		// without changing the number of workflows. Defaults to 0.
 		NumWorkflowSleeps int
 
+		// WorkflowLeftoverTimer, when set, is the length of a timer each workflow starts and never waits for.
+		// It fires after the workflow closed, so it runs as a no-op. Defaults to 0 (no timer).
+		WorkflowLeftoverTimer time.Duration
+
 		// SleepAfterAllWorkflows is how long the test waits after all workflows complete.
 		// This allows pending timer tasks (e.g. workflow timeout timers) to be processed
 		// before the simulation ends. Defaults to 120 seconds.

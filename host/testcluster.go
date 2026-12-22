@@ -375,6 +375,9 @@ func (n *noopDomainAuditManager) GetDomainAuditLogs(ctx context.Context, request
 func setupShards(testBase *persistencetests.TestBase, numHistoryShards int, logger log.Logger) {
 	// shard 0 is always created, we create additional shards if needed
 	for shardID := 1; shardID < numHistoryShards; shardID++ {
+		if shardID == testBase.ShardInfo.ShardID {
+			continue // testBase.Setup created it
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), defaultTestPersistenceTimeout)
 		err := testBase.CreateShard(ctx, shardID, "", 0)
 		if err != nil {

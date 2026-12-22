@@ -1,36 +1,38 @@
-# Stops (half of them as crash loops) and starts history hosts every 5s (±50%) for 10 minutes, so shards move between hosts while workflows run.
-# A stop or start takes seconds, so late actions run back to back and the chaos lasts longer than 10 minutes.
-# Targets many overlapping moves, and a host that owned shards for a moment and lives on as a stale owner (#8889).
-# Then every host runs again for 7 minutes, and run.sh checks that every task due before the last 2 minutes ran.
+# Stops history hosts as crash loops every 20s (±50%) for 5m30s, so shards move between hosts while workflows run.
+# A crash loop blocks the chaos for ~35s (see bounceUpTime and bounceAfterDownTime), so the loops run back to back.
+# Targets a host that lost its shards without knowing it, gets them back at the second stop of a crash loop, and
+# deletes timers it never loaded (#8889). Then every host runs again for 2 minutes, and run.sh checks that every task
+# due before the last 2 minutes ran.
 enablearchival: false
 clusterno: 0
 messagingclientconfig:
   usemock: true
 historyconfig:
-  # the persistence test base creates shard 10 itself, so stay at 10 shards or fewer
-  numhistoryshards: 8
+  numhistoryshards: 32
   numhistoryhosts: 3
   simulationconfig:
     # workflows start during the whole chaos phase
-    numworkflows: 1200
-    sleepbetweenworkflowstarts: 500ms
-    # Short workflows, so they often complete just before a shard moves. Then the host that took a stopped host's
-    # shards for a moment has only their decision timeouts left. These are no-ops, so it makes no write and lives
-    # on as a stale owner, and they keep its queue moving. Low and medium run long workflows.
+    numworkflows: 1150
+    sleepbetweenworkflowstarts: 250ms
+    # Short workflows, so the host that lost a shard has little work left on it and makes no write that would
+    # tell it so. Low and medium run long workflows.
     numworkflowsleeps: 2
+    # The leftover timer fires after the workflow closed, as a no-op. The host that lost a shard knows the ones
+    # it loaded, so its queue keeps moving and its range delete reaches the timers the new owner created.
+    workflowleftovertimer: 10s
     # longer than any slowdown from the chaos, so a timed out workflow means a lost task
-    workflowtimeout: 5m
+    workflowtimeout: 2m
     # the quiet period after the chaos
-    sleepafterallworkflows: 7m
-    timeout: 25m
+    sleepafterallworkflows: 2m
+    timeout: 12m
     chaos:
       seed: 1
-      duration: 10m
-      actioninterval: 5s
+      duration: 5m30s
+      actioninterval: 20s
       actionjitter: 0.5
       minhostsup: 2
-      # half of the stops are crash loops: the host starts again within ~1s and stops 3s later, see bounceUpTime
-      bounceratio: 0.5
+      # every stop is a crash loop
+      bounceratio: 1
 matchingconfig:
   nummatchinghosts: 1
 workerconfig:

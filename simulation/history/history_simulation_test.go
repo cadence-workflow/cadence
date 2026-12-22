@@ -212,7 +212,7 @@ func (s *HistorySimulationSuite) TestHistorySimulation() {
 			ExecutionStartToCloseTimeout:    cfg.WorkflowTimeout,
 			DecisionTaskStartToCloseTimeout: 5 * time.Second,
 		}
-		we, err := s.wfClient.ExecuteWorkflow(ctx, workflowOptions, workflow.SimulationWorkflow, cfg.NumWorkflowSleeps)
+		we, err := s.wfClient.ExecuteWorkflow(ctx, workflowOptions, workflow.SimulationWorkflow, cfg.NumWorkflowSleeps, cfg.WorkflowLeftoverTimer)
 		// fail the test instead of exiting, so the suite tears down and run.sh still checks the events
 		s.NoError(err, "failed to start a workflow")
 		s.NotNil(we)
