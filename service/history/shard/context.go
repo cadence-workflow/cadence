@@ -1957,9 +1957,6 @@ func acquireShard(
 		replicationBudgetManager:       shardItem.replicationBudgetManager,
 	}
 
-	if simulation.Enabled() {
-		executionMgr = &rangeCompleteLogger{ExecutionManager: executionMgr, shard: context}
-	}
 	// set after the literal: the notifier captures method values, so the context must exist first
 	context.executionManager = newNotifyingExecutionManager(executionMgr, newTaskNotifier(
 		context.shardID, context.config, context.logger,
@@ -2036,32 +2033,6 @@ func (s *contextImpl) getEventsFromWorkflowMutation(mutation *persistence.Workfl
 		}
 	}
 	return events
-}
-
-// rangeCompleteLogger logs every successful range delete of history tasks for the history simulation.
-// The queues delete through GetExecutionManager, which skips notifyingExecutionManager, so it wraps the raw manager.
-type rangeCompleteLogger struct {
-	persistence.ExecutionManager
-	shard *contextImpl
-}
-
-// RangeCompleteHistoryTask deletes the tasks and logs an event when the delete succeeds.
-func (m *rangeCompleteLogger) RangeCompleteHistoryTask(ctx context.Context, request *persistence.RangeCompleteHistoryTaskRequest) (*persistence.RangeCompleteHistoryTaskResponse, error) {
-	resp, err := m.ExecutionManager.RangeCompleteHistoryTask(ctx, request)
-	if err == nil {
-		simulation.LogEvents(simulation.E{
-			EventName: simulation.EventNameRangeCompleteHistoryTask,
-			Host:      m.shard.config.HostName,
-			ShardID:   m.shard.shardID,
-			Payload: map[string]any{
-				"task_category":          request.TaskCategory.Name(),
-				"inclusive_min_task_key": request.InclusiveMinTaskKey,
-				"exclusive_max_task_key": request.ExclusiveMaxTaskKey,
-				"range_id":               m.shard.GetRangeID(),
-			},
-		})
-	}
-	return resp, err
 }
 
 func (s *contextImpl) logCreateWorkflowExecutionEvents(request *persistence.CreateWorkflowExecutionRequest) {

@@ -18,12 +18,11 @@ const (
 	EventNameExecuteHistoryTask = "Execute History Task"
 
 	// The events below build the shard ownership timeline that the simulation prints for a lost task.
-	EventNameRangeCompleteHistoryTask = "Range Complete History Task"
-	EventNameShardAcquired            = "Shard Acquired"
-	EventNameShardClosed              = "Shard Closed"
-	EventNameHistoryHostStopping      = "History Host Stopping"
-	EventNameHistoryHostStarted       = "History Host Started"
-	EventNameChaosStarted             = "Chaos Started"
+	EventNameShardAcquired       = "Shard Acquired"
+	EventNameShardClosed         = "Shard Closed"
+	EventNameHistoryHostStopping = "History Host Stopping"
+	EventNameHistoryHostStarted  = "History Host Started"
+	EventNameChaosStarted        = "Chaos Started"
 )
 
 type E struct {

@@ -129,13 +129,11 @@ function print_lost_task_timeline()
 {
   jq -rn --argjson shard "$1" --arg category "$2" --argjson taskID "$3" '
     def secs: .[0:19] + "Z" | fromdateiso8601;
-    def key: if .scheduledTime | startswith("0001") then "task \(.taskID)" else .scheduledTime[11:23] end;
     [inputs | select(
       (.EventName | IN("History Host Stopping", "History Host Started"))
       or (.ShardID == $shard and (
         (.EventName == "Create History Task" and .Payload.task_category == $category and .Payload.task_key.taskID == $taskID)
-        or (.EventName | IN("Shard Acquired", "Shard Closed"))
-        or (.EventName == "Range Complete History Task" and .Payload.task_category == $category))))
+        or (.EventName | IN("Shard Acquired", "Shard Closed")))))
     ] as $events
     | ($events | map(select(.EventName == "Create History Task")) | first) as $created
     | (($created.EventTime | secs) - 60) as $from
@@ -143,10 +141,7 @@ function print_lost_task_timeline()
     | "  created by \($created.Host) on range \($created.Payload.range_id), workflow \($created.WorkflowID)",
       ($events[] | select((.EventTime | secs) >= $from and (.EventTime | secs) <= $to)
         | "    \(.EventTime[11:23]) \(.EventName) \(.Host)"
-          + (if .Payload.range_id then " range=\(.Payload.range_id)" else "" end)
-          + (if .EventName == "Range Complete History Task"
-             then " deleted [\(.Payload.inclusive_min_task_key | key), \(.Payload.exclusive_max_task_key | key))"
-             else "" end))
+          + (if .Payload.range_id then " range=\(.Payload.range_id)" else "" end))
   ' "$eventLogsFile"
 }
 
