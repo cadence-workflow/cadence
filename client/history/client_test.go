@@ -117,6 +117,86 @@ func TestClient_withResponse(t *testing.T) {
 			want: &types.ResetWorkflowExecutionResponse{},
 		},
 		{
+			name: "ImportWorkflowExecution",
+			op: func(c Client) (any, error) {
+				return c.ImportWorkflowExecution(context.Background(), &types.HistoryImportWorkflowExecutionRequest{
+					Request: &types.ImportWorkflowExecutionRequest{WorkflowID: "test-workflow"},
+				})
+			},
+			mock: func(p *MockPeerResolver, c *MockClient) {
+				p.EXPECT().FromWorkflowID("test-workflow").Return("test-peer", nil).Times(1)
+				c.EXPECT().ImportWorkflowExecution(gomock.Any(), gomock.Any(), []yarpc.CallOption{yarpc.WithShardKey("test-peer")}).
+					Return(&types.ImportWorkflowExecutionResponse{NextEventID: 2}, nil).Times(1)
+			},
+			want: &types.ImportWorkflowExecutionResponse{NextEventID: 2},
+		},
+		{
+			name: "ImportWorkflowExecution fail",
+			op: func(c Client) (any, error) {
+				return c.ImportWorkflowExecution(context.Background(), &types.HistoryImportWorkflowExecutionRequest{
+					Request: &types.ImportWorkflowExecutionRequest{WorkflowID: "test-workflow"},
+				})
+			},
+			mock: func(p *MockPeerResolver, c *MockClient) {
+				p.EXPECT().FromWorkflowID("test-workflow").Return("test-peer", nil).Times(1)
+				c.EXPECT().ImportWorkflowExecution(gomock.Any(), gomock.Any(), []yarpc.CallOption{yarpc.WithShardKey("test-peer")}).
+					Return(nil, fmt.Errorf("ImportWorkflowExecution failed")).Times(1)
+			},
+			wantError: true,
+		},
+		{
+			name: "ImportWorkflowExecution peer resolve failure",
+			op: func(c Client) (any, error) {
+				return c.ImportWorkflowExecution(context.Background(), &types.HistoryImportWorkflowExecutionRequest{
+					Request: &types.ImportWorkflowExecutionRequest{WorkflowID: "test-workflow"},
+				})
+			},
+			mock: func(p *MockPeerResolver, c *MockClient) {
+				p.EXPECT().FromWorkflowID("test-workflow").Return("", fmt.Errorf("some error")).Times(1)
+			},
+			wantError: true,
+		},
+		{
+			name: "CompleteImportWorkflowExecution",
+			op: func(c Client) (any, error) {
+				return c.CompleteImportWorkflowExecution(context.Background(), &types.HistoryCompleteImportWorkflowExecutionRequest{
+					Request: &types.CompleteImportWorkflowExecutionRequest{WorkflowID: "test-workflow"},
+				})
+			},
+			mock: func(p *MockPeerResolver, c *MockClient) {
+				p.EXPECT().FromWorkflowID("test-workflow").Return("test-peer", nil).Times(1)
+				c.EXPECT().CompleteImportWorkflowExecution(gomock.Any(), gomock.Any(), []yarpc.CallOption{yarpc.WithShardKey("test-peer")}).
+					Return(&types.CompleteImportWorkflowExecutionResponse{}, nil).Times(1)
+			},
+			want: &types.CompleteImportWorkflowExecutionResponse{},
+		},
+		{
+			name: "CompleteImportWorkflowExecution fail",
+			op: func(c Client) (any, error) {
+				return c.CompleteImportWorkflowExecution(context.Background(), &types.HistoryCompleteImportWorkflowExecutionRequest{
+					Request: &types.CompleteImportWorkflowExecutionRequest{WorkflowID: "test-workflow"},
+				})
+			},
+			mock: func(p *MockPeerResolver, c *MockClient) {
+				p.EXPECT().FromWorkflowID("test-workflow").Return("test-peer", nil).Times(1)
+				c.EXPECT().CompleteImportWorkflowExecution(gomock.Any(), gomock.Any(), []yarpc.CallOption{yarpc.WithShardKey("test-peer")}).
+					Return(nil, fmt.Errorf("CompleteImportWorkflowExecution failed")).Times(1)
+			},
+			wantError: true,
+		},
+		{
+			name: "CompleteImportWorkflowExecution peer resolve failure",
+			op: func(c Client) (any, error) {
+				return c.CompleteImportWorkflowExecution(context.Background(), &types.HistoryCompleteImportWorkflowExecutionRequest{
+					Request: &types.CompleteImportWorkflowExecutionRequest{WorkflowID: "test-workflow"},
+				})
+			},
+			mock: func(p *MockPeerResolver, c *MockClient) {
+				p.EXPECT().FromWorkflowID("test-workflow").Return("", fmt.Errorf("some error")).Times(1)
+			},
+			wantError: true,
+		},
+		{
 			name: "DescribeWorkflowExecution",
 			op: func(c Client) (any, error) {
 				return c.DescribeWorkflowExecution(context.Background(), &types.HistoryDescribeWorkflowExecutionRequest{

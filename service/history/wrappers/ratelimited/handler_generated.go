@@ -46,6 +46,10 @@ func (h *historyHandler) CloseShard(ctx context.Context, cp1 *types.CloseShardRe
 	return h.wrapped.CloseShard(ctx, cp1)
 }
 
+func (h *historyHandler) CompleteImportWorkflowExecution(ctx context.Context, hp1 *types.HistoryCompleteImportWorkflowExecutionRequest) (cp1 *types.CompleteImportWorkflowExecutionResponse, err error) {
+	return h.wrapped.CompleteImportWorkflowExecution(ctx, hp1)
+}
+
 func (h *historyHandler) CountDLQMessages(ctx context.Context, cp1 *types.CountDLQMessagesRequest) (hp1 *types.HistoryCountDLQMessagesResponse, err error) {
 	return h.wrapped.CountDLQMessages(ctx, cp1)
 }
@@ -115,6 +119,10 @@ func (h *historyHandler) GetReplicationMessages(ctx context.Context, gp1 *types.
 
 func (h *historyHandler) Health(ctx context.Context) (hp1 *types.HealthStatus, err error) {
 	return h.wrapped.Health(ctx)
+}
+
+func (h *historyHandler) ImportWorkflowExecution(ctx context.Context, hp1 *types.HistoryImportWorkflowExecutionRequest) (ip1 *types.ImportWorkflowExecutionResponse, err error) {
+	return h.wrapped.ImportWorkflowExecution(ctx, hp1)
 }
 
 func (h *historyHandler) MergeDLQMessages(ctx context.Context, mp1 *types.MergeDLQMessagesRequest) (mp2 *types.MergeDLQMessagesResponse, err error) {

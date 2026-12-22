@@ -63,6 +63,26 @@ func (mr *MockClientMockRecorder) BackfillSchedule(arg0, arg1 any, arg2 ...any) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BackfillSchedule", reflect.TypeOf((*MockClient)(nil).BackfillSchedule), varargs...)
 }
 
+// CompleteImportWorkflowExecution mocks base method.
+func (m *MockClient) CompleteImportWorkflowExecution(arg0 context.Context, arg1 *types.CompleteImportWorkflowExecutionRequest, arg2 ...yarpc.CallOption) (*types.CompleteImportWorkflowExecutionResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{arg0, arg1}
+	for _, a := range arg2 {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "CompleteImportWorkflowExecution", varargs...)
+	ret0, _ := ret[0].(*types.CompleteImportWorkflowExecutionResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CompleteImportWorkflowExecution indicates an expected call of CompleteImportWorkflowExecution.
+func (mr *MockClientMockRecorder) CompleteImportWorkflowExecution(arg0, arg1 any, arg2 ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{arg0, arg1}, arg2...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CompleteImportWorkflowExecution", reflect.TypeOf((*MockClient)(nil).CompleteImportWorkflowExecution), varargs...)
+}
+
 // CountWorkflowExecutions mocks base method.
 func (m *MockClient) CountWorkflowExecutions(arg0 context.Context, arg1 *types.CountWorkflowExecutionsRequest, arg2 ...yarpc.CallOption) (*types.CountWorkflowExecutionsResponse, error) {
 	m.ctrl.T.Helper()
@@ -419,6 +439,26 @@ func (mr *MockClientMockRecorder) GetWorkflowExecutionHistory(arg0, arg1 any, ar
 	mr.mock.ctrl.T.Helper()
 	varargs := append([]any{arg0, arg1}, arg2...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetWorkflowExecutionHistory", reflect.TypeOf((*MockClient)(nil).GetWorkflowExecutionHistory), varargs...)
+}
+
+// ImportWorkflowExecution mocks base method.
+func (m *MockClient) ImportWorkflowExecution(arg0 context.Context, arg1 *types.ImportWorkflowExecutionRequest, arg2 ...yarpc.CallOption) (*types.ImportWorkflowExecutionResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{arg0, arg1}
+	for _, a := range arg2 {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "ImportWorkflowExecution", varargs...)
+	ret0, _ := ret[0].(*types.ImportWorkflowExecutionResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ImportWorkflowExecution indicates an expected call of ImportWorkflowExecution.
+func (mr *MockClientMockRecorder) ImportWorkflowExecution(arg0, arg1 any, arg2 ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{arg0, arg1}, arg2...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ImportWorkflowExecution", reflect.TypeOf((*MockClient)(nil).ImportWorkflowExecution), varargs...)
 }
 
 // ListArchivedWorkflowExecutions mocks base method.

@@ -143,6 +143,8 @@ var selectedAPIsForwardingRedirectionPolicyAPIAllowlist = map[string]struct{}{
 	"TerminateWorkflowExecution":       {},
 	"ResetWorkflowExecution":           {},
 	"ExportWorkflowExecution":          {},
+	"ImportWorkflowExecution":          {},
+	"CompleteImportWorkflowExecution":  {},
 	// schedule write APIs — reads (DescribeSchedule, ListSchedules) are served locally on standby
 	"CreateSchedule":   {},
 	"DeleteSchedule":   {},
@@ -163,6 +165,8 @@ var selectedAPIsForwardingRedirectionPolicyAPIAllowlistV2 = map[string]struct{}{
 	"TerminateWorkflowExecution":       {},
 	"ResetWorkflowExecution":           {},
 	"ExportWorkflowExecution":          {},
+	"ImportWorkflowExecution":          {},
+	"CompleteImportWorkflowExecution":  {},
 	// additional endpoints
 	"RespondActivityTaskCanceled":      {},
 	"RespondActivityTaskCanceledByID":  {},
@@ -190,6 +194,8 @@ var selectedAPIsForwardingRedirectionPolicyAPIAllowlistV3 = map[string]struct{}{
 	"TerminateWorkflowExecution":       {},
 	"ResetWorkflowExecution":           {},
 	"ExportWorkflowExecution":          {},
+	"ImportWorkflowExecution":          {},
+	"CompleteImportWorkflowExecution":  {},
 	"RespondActivityTaskCanceled":      {},
 	"RespondActivityTaskCanceledByID":  {},
 	"RespondActivityTaskCompleted":     {},

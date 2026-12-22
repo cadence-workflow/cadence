@@ -18,6 +18,11 @@ func (g historyClient) CloseShard(ctx context.Context, cp1 *types.CloseShardRequ
 	return thrift.ToError(err)
 }
 
+func (g historyClient) CompleteImportWorkflowExecution(ctx context.Context, hp1 *types.HistoryCompleteImportWorkflowExecutionRequest, p1 ...yarpc.CallOption) (cp1 *types.CompleteImportWorkflowExecutionResponse, err error) {
+	response, err := g.c.CompleteImportWorkflowExecution(ctx, thrift.FromHistoryCompleteImportWorkflowExecutionRequest(hp1), p1...)
+	return thrift.ToHistoryCompleteImportWorkflowExecutionResponse(response), thrift.ToError(err)
+}
+
 func (g historyClient) CountDLQMessages(ctx context.Context, cp1 *types.CountDLQMessagesRequest, p1 ...yarpc.CallOption) (hp1 *types.HistoryCountDLQMessagesResponse, err error) {
 	return nil, thrift.ToError(&types.BadRequestError{Message: "Feature not supported on TChannel"})
 }
@@ -69,6 +74,11 @@ func (g historyClient) GetMutableState(ctx context.Context, gp1 *types.GetMutabl
 func (g historyClient) GetReplicationMessages(ctx context.Context, gp1 *types.GetReplicationMessagesRequest, p1 ...yarpc.CallOption) (gp2 *types.GetReplicationMessagesResponse, err error) {
 	response, err := g.c.GetReplicationMessages(ctx, thrift.FromHistoryGetReplicationMessagesRequest(gp1), p1...)
 	return thrift.ToHistoryGetReplicationMessagesResponse(response), thrift.ToError(err)
+}
+
+func (g historyClient) ImportWorkflowExecution(ctx context.Context, hp1 *types.HistoryImportWorkflowExecutionRequest, p1 ...yarpc.CallOption) (ip1 *types.ImportWorkflowExecutionResponse, err error) {
+	response, err := g.c.ImportWorkflowExecution(ctx, thrift.FromHistoryImportWorkflowExecutionRequest(hp1), p1...)
+	return thrift.ToHistoryImportWorkflowExecutionResponse(response), thrift.ToError(err)
 }
 
 func (g historyClient) MergeDLQMessages(ctx context.Context, mp1 *types.MergeDLQMessagesRequest, p1 ...yarpc.CallOption) (mp2 *types.MergeDLQMessagesResponse, err error) {

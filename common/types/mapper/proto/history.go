@@ -1554,6 +1554,86 @@ func ToHistoryTerminateWorkflowExecutionRequest(t *historyv1.TerminateWorkflowEx
 	}
 }
 
+func FromHistoryImportWorkflowExecutionRequest(t *types.HistoryImportWorkflowExecutionRequest) *historyv1.ImportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &historyv1.ImportWorkflowExecutionRequest{
+		Request:  FromImportWorkflowExecutionRequest(t.Request),
+		DomainId: t.DomainUUID,
+	}
+}
+
+func ToHistoryImportWorkflowExecutionRequest(t *historyv1.ImportWorkflowExecutionRequest) *types.HistoryImportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &types.HistoryImportWorkflowExecutionRequest{
+		Request:    ToImportWorkflowExecutionRequest(t.Request),
+		DomainUUID: t.DomainId,
+	}
+}
+
+func FromHistoryImportWorkflowExecutionResponse(t *types.ImportWorkflowExecutionResponse) *historyv1.ImportWorkflowExecutionResponse {
+	if t == nil {
+		return nil
+	}
+	return &historyv1.ImportWorkflowExecutionResponse{
+		WorkflowExecution: FromWorkflowExecution(t.Execution),
+		PageToken:         t.PageToken,
+		NextEventId:       t.NextEventID,
+	}
+}
+
+func ToHistoryImportWorkflowExecutionResponse(t *historyv1.ImportWorkflowExecutionResponse) *types.ImportWorkflowExecutionResponse {
+	if t == nil {
+		return nil
+	}
+	return &types.ImportWorkflowExecutionResponse{
+		Execution:   ToWorkflowExecution(t.WorkflowExecution),
+		PageToken:   t.PageToken,
+		NextEventID: t.NextEventId,
+	}
+}
+
+func FromHistoryCompleteImportWorkflowExecutionRequest(t *types.HistoryCompleteImportWorkflowExecutionRequest) *historyv1.CompleteImportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &historyv1.CompleteImportWorkflowExecutionRequest{
+		Request:  FromCompleteImportWorkflowExecutionRequest(t.Request),
+		DomainId: t.DomainUUID,
+	}
+}
+
+func ToHistoryCompleteImportWorkflowExecutionRequest(t *historyv1.CompleteImportWorkflowExecutionRequest) *types.HistoryCompleteImportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &types.HistoryCompleteImportWorkflowExecutionRequest{
+		Request:    ToCompleteImportWorkflowExecutionRequest(t.Request),
+		DomainUUID: t.DomainId,
+	}
+}
+
+func FromHistoryCompleteImportWorkflowExecutionResponse(t *types.CompleteImportWorkflowExecutionResponse) *historyv1.CompleteImportWorkflowExecutionResponse {
+	if t == nil {
+		return nil
+	}
+	return &historyv1.CompleteImportWorkflowExecutionResponse{
+		WorkflowExecution: FromWorkflowExecution(t.Execution),
+	}
+}
+
+func ToHistoryCompleteImportWorkflowExecutionResponse(t *historyv1.CompleteImportWorkflowExecutionResponse) *types.CompleteImportWorkflowExecutionResponse {
+	if t == nil {
+		return nil
+	}
+	return &types.CompleteImportWorkflowExecutionResponse{
+		Execution: ToWorkflowExecution(t.WorkflowExecution),
+	}
+}
+
 // FromHistoryGetCrossClusterTasksRequest converts internal GetCrossClusterTasksRequest type to proto
 func FromHistoryGetCrossClusterTasksRequest(t *types.GetCrossClusterTasksRequest) *historyv1.GetCrossClusterTasksRequest {
 	if t == nil {

@@ -688,6 +688,51 @@ func TestHistoryTerminateWorkflowExecutionRequestFuzz(t *testing.T) {
 	testutils.RunMapperFuzzTest(t, FromHistoryTerminateWorkflowExecutionRequest, ToHistoryTerminateWorkflowExecutionRequest)
 }
 
+func TestHistoryImportWorkflowExecutionRequest(t *testing.T) {
+	for _, item := range []*types.HistoryImportWorkflowExecutionRequest{nil, {}, &testdata.HistoryImportWorkflowExecutionRequest} {
+		assert.Equal(t, item, ToHistoryImportWorkflowExecutionRequest(FromHistoryImportWorkflowExecutionRequest(item)))
+	}
+}
+
+func TestHistoryImportWorkflowExecutionResponse(t *testing.T) {
+	for _, item := range []*types.ImportWorkflowExecutionResponse{nil, {}, &testdata.HistoryImportWorkflowExecutionResponse} {
+		assert.Equal(t, item, ToHistoryImportWorkflowExecutionResponse(FromHistoryImportWorkflowExecutionResponse(item)))
+	}
+}
+
+func TestHistoryCompleteImportWorkflowExecutionRequest(t *testing.T) {
+	for _, item := range []*types.HistoryCompleteImportWorkflowExecutionRequest{nil, {}, &testdata.HistoryCompleteImportWorkflowExecutionRequest} {
+		assert.Equal(t, item, ToHistoryCompleteImportWorkflowExecutionRequest(FromHistoryCompleteImportWorkflowExecutionRequest(item)))
+	}
+}
+
+func TestHistoryCompleteImportWorkflowExecutionResponse(t *testing.T) {
+	for _, item := range []*types.CompleteImportWorkflowExecutionResponse{nil, {}, &testdata.HistoryCompleteImportWorkflowExecutionResponse} {
+		assert.Equal(t, item, ToHistoryCompleteImportWorkflowExecutionResponse(FromHistoryCompleteImportWorkflowExecutionResponse(item)))
+	}
+}
+
+func TestHistoryImportWorkflowExecutionRequestFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromHistoryImportWorkflowExecutionRequest, ToHistoryImportWorkflowExecutionRequest,
+		testutils.WithCustomFuncs(
+			testutils.EncodingTypeFuzzer,
+			WorkflowIDReusePolicyFuzzer,
+		),
+	)
+}
+
+func TestHistoryImportWorkflowExecutionResponseFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromHistoryImportWorkflowExecutionResponse, ToHistoryImportWorkflowExecutionResponse)
+}
+
+func TestHistoryCompleteImportWorkflowExecutionRequestFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromHistoryCompleteImportWorkflowExecutionRequest, ToHistoryCompleteImportWorkflowExecutionRequest)
+}
+
+func TestHistoryCompleteImportWorkflowExecutionResponseFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromHistoryCompleteImportWorkflowExecutionResponse, ToHistoryCompleteImportWorkflowExecutionResponse)
+}
+
 func TestHistoryGetCrossClusterTasksRequestFuzz(t *testing.T) {
 	testutils.RunMapperFuzzTest(t, FromHistoryGetCrossClusterTasksRequest, ToHistoryGetCrossClusterTasksRequest)
 }

@@ -42,6 +42,12 @@ func (c *frontendClient) BackfillSchedule(ctx context.Context, bp1 *types.Backfi
 	return c.client.BackfillSchedule(ctx, bp1, p1...)
 }
 
+func (c *frontendClient) CompleteImportWorkflowExecution(ctx context.Context, cp1 *types.CompleteImportWorkflowExecutionRequest, p1 ...yarpc.CallOption) (cp2 *types.CompleteImportWorkflowExecutionResponse, err error) {
+	ctx, cancel := createContext(ctx, c.timeout)
+	defer cancel()
+	return c.client.CompleteImportWorkflowExecution(ctx, cp1, p1...)
+}
+
 func (c *frontendClient) CountWorkflowExecutions(ctx context.Context, cp1 *types.CountWorkflowExecutionsRequest, p1 ...yarpc.CallOption) (cp2 *types.CountWorkflowExecutionsResponse, err error) {
 	ctx, cancel := createContext(ctx, c.timeout)
 	defer cancel()
@@ -148,6 +154,12 @@ func (c *frontendClient) GetWorkflowExecutionHistory(ctx context.Context, gp1 *t
 	ctx, cancel := createContext(ctx, c.timeout)
 	defer cancel()
 	return c.client.GetWorkflowExecutionHistory(ctx, gp1, p1...)
+}
+
+func (c *frontendClient) ImportWorkflowExecution(ctx context.Context, ip1 *types.ImportWorkflowExecutionRequest, p1 ...yarpc.CallOption) (ip2 *types.ImportWorkflowExecutionResponse, err error) {
+	ctx, cancel := createContext(ctx, c.timeout)
+	defer cancel()
+	return c.client.ImportWorkflowExecution(ctx, ip1, p1...)
 }
 
 func (c *frontendClient) ListArchivedWorkflowExecutions(ctx context.Context, lp1 *types.ListArchivedWorkflowExecutionsRequest, p1 ...yarpc.CallOption) (lp2 *types.ListArchivedWorkflowExecutionsResponse, err error) {

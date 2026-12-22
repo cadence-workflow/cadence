@@ -44,6 +44,21 @@ func (m *MockEngine) EXPECT() *MockEngineMockRecorder {
 	return m.recorder
 }
 
+// CompleteImportWorkflowExecution mocks base method.
+func (m *MockEngine) CompleteImportWorkflowExecution(ctx context.Context, request *types.HistoryCompleteImportWorkflowExecutionRequest) (*types.CompleteImportWorkflowExecutionResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CompleteImportWorkflowExecution", ctx, request)
+	ret0, _ := ret[0].(*types.CompleteImportWorkflowExecutionResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CompleteImportWorkflowExecution indicates an expected call of CompleteImportWorkflowExecution.
+func (mr *MockEngineMockRecorder) CompleteImportWorkflowExecution(ctx, request any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CompleteImportWorkflowExecution", reflect.TypeOf((*MockEngine)(nil).CompleteImportWorkflowExecution), ctx, request)
+}
+
 // CountDLQMessages mocks base method.
 func (m *MockEngine) CountDLQMessages(ctx context.Context, forceFetch bool) (map[string]int64, error) {
 	m.ctrl.T.Helper()
@@ -177,6 +192,21 @@ func (m *MockEngine) GetReplicationMessages(ctx context.Context, pollingCluster 
 func (mr *MockEngineMockRecorder) GetReplicationMessages(ctx, pollingCluster, lastReadMessageID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetReplicationMessages", reflect.TypeOf((*MockEngine)(nil).GetReplicationMessages), ctx, pollingCluster, lastReadMessageID)
+}
+
+// ImportWorkflowExecution mocks base method.
+func (m *MockEngine) ImportWorkflowExecution(ctx context.Context, request *types.HistoryImportWorkflowExecutionRequest) (*types.ImportWorkflowExecutionResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ImportWorkflowExecution", ctx, request)
+	ret0, _ := ret[0].(*types.ImportWorkflowExecutionResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ImportWorkflowExecution indicates an expected call of ImportWorkflowExecution.
+func (mr *MockEngineMockRecorder) ImportWorkflowExecution(ctx, request any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ImportWorkflowExecution", reflect.TypeOf((*MockEngine)(nil).ImportWorkflowExecution), ctx, request)
 }
 
 // MergeDLQMessages mocks base method.

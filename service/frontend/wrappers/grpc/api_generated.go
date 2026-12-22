@@ -26,6 +26,11 @@ func (g APIHandler) BackfillSchedule(ctx context.Context, request *apiv1.Backfil
 	return proto.FromBackfillScheduleResponse(response), proto.FromError(err)
 }
 
+func (g APIHandler) CompleteImportWorkflowExecution(ctx context.Context, request *apiv1.CompleteImportWorkflowExecutionRequest) (*apiv1.CompleteImportWorkflowExecutionResponse, error) {
+	response, err := g.h.CompleteImportWorkflowExecution(ctx, proto.ToCompleteImportWorkflowExecutionRequest(request))
+	return proto.FromCompleteImportWorkflowExecutionResponse(response), proto.FromError(err)
+}
+
 func (g APIHandler) CountWorkflowExecutions(ctx context.Context, request *apiv1.CountWorkflowExecutionsRequest) (*apiv1.CountWorkflowExecutionsResponse, error) {
 	response, err := g.h.CountWorkflowExecutions(ctx, proto.ToCountWorkflowExecutionsRequest(request))
 	return proto.FromCountWorkflowExecutionsResponse(response), proto.FromError(err)
@@ -114,6 +119,11 @@ func (g APIHandler) GetTaskListsByDomain(ctx context.Context, request *apiv1.Get
 func (g APIHandler) GetWorkflowExecutionHistory(ctx context.Context, request *apiv1.GetWorkflowExecutionHistoryRequest) (*apiv1.GetWorkflowExecutionHistoryResponse, error) {
 	response, err := g.h.GetWorkflowExecutionHistory(ctx, proto.ToGetWorkflowExecutionHistoryRequest(request))
 	return proto.FromGetWorkflowExecutionHistoryResponse(response), proto.FromError(err)
+}
+
+func (g APIHandler) ImportWorkflowExecution(ctx context.Context, request *apiv1.ImportWorkflowExecutionRequest) (*apiv1.ImportWorkflowExecutionResponse, error) {
+	response, err := g.h.ImportWorkflowExecution(ctx, proto.ToImportWorkflowExecutionRequest(request))
+	return proto.FromImportWorkflowExecutionResponse(response), proto.FromError(err)
 }
 
 func (g APIHandler) ListArchivedWorkflowExecutions(ctx context.Context, request *apiv1.ListArchivedWorkflowExecutionsRequest) (*apiv1.ListArchivedWorkflowExecutionsResponse, error) {

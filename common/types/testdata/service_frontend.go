@@ -521,4 +521,34 @@ var (
 		NextPageToken:  NextPageToken,
 		Version:        1,
 	}
+	ImportWorkflowStartParameters = types.ImportWorkflowStartParameters{
+		SourceExecution:                 &WorkflowExecution,
+		ImportLastEventID:               EventID3,
+		RequestID:                       RequestID,
+		WorkflowIDReusePolicy:           &WorkflowIDReusePolicy,
+		ForceRestart:                    true,
+		TaskList:                        TaskListName,
+		WorkflowExecutionTimeoutSeconds: common.Int32Ptr(Duration1),
+		ExportVersion:                   1,
+	}
+	ImportWorkflowExecutionRequest = types.ImportWorkflowExecutionRequest{
+		Domain:          DomainName,
+		WorkflowID:      WorkflowID,
+		HistoryBatches:  DataBlobArray,
+		PageToken:       NextPageToken,
+		StartParameters: &ImportWorkflowStartParameters,
+	}
+	ImportWorkflowExecutionResponse = types.ImportWorkflowExecutionResponse{
+		Execution:   &WorkflowExecution,
+		PageToken:   NextPageToken,
+		NextEventID: EventID2,
+	}
+	CompleteImportWorkflowExecutionRequest = types.CompleteImportWorkflowExecutionRequest{
+		Domain:     DomainName,
+		WorkflowID: WorkflowID,
+		PageToken:  NextPageToken,
+	}
+	CompleteImportWorkflowExecutionResponse = types.CompleteImportWorkflowExecutionResponse{
+		Execution: &WorkflowExecution,
+	}
 )

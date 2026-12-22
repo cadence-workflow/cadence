@@ -73,6 +73,14 @@ service HistoryAPI {
   // in the history and immediately terminating the execution instance.
   rpc TerminateWorkflowExecution(TerminateWorkflowExecutionRequest) returns (TerminateWorkflowExecutionResponse);
 
+  // ImportWorkflowExecution writes one page of an exported history to a run. The first page creates the run.
+  // The run stays in the preparing state until CompleteImportWorkflowExecution.
+  rpc ImportWorkflowExecution(ImportWorkflowExecutionRequest) returns (ImportWorkflowExecutionResponse);
+
+  // CompleteImportWorkflowExecution ends the import of a run after all its history is written.
+  // The run then continues from the state of its history.
+  rpc CompleteImportWorkflowExecution(CompleteImportWorkflowExecutionRequest) returns (CompleteImportWorkflowExecutionResponse);
+
   // DescribeWorkflowExecution returns information about the specified workflow execution.
   rpc DescribeWorkflowExecution(DescribeWorkflowExecutionRequest) returns (DescribeWorkflowExecutionResponse);
 
@@ -316,6 +324,26 @@ message TerminateWorkflowExecutionRequest {
 }
 
 message TerminateWorkflowExecutionResponse {
+}
+
+message ImportWorkflowExecutionRequest {
+  api.v1.ImportWorkflowExecutionRequest request = 1;
+  string domain_id = 2;
+}
+
+message ImportWorkflowExecutionResponse {
+  api.v1.WorkflowExecution workflow_execution = 1;
+  bytes page_token = 2;
+  int64 next_event_id = 3;
+}
+
+message CompleteImportWorkflowExecutionRequest {
+  api.v1.CompleteImportWorkflowExecutionRequest request = 1;
+  string domain_id = 2;
+}
+
+message CompleteImportWorkflowExecutionResponse {
+  api.v1.WorkflowExecution workflow_execution = 1;
 }
 
 message DescribeWorkflowExecutionRequest {

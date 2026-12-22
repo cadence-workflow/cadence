@@ -77,6 +77,39 @@ func (mr *_MockClientRecorder) CloseShard(
 	return mr.mock.ctrl.RecordCall(mr.mock, "CloseShard", args...)
 }
 
+// CompleteImportWorkflowExecution responds to a CompleteImportWorkflowExecution call based on the mock expectations. This
+// call will fail if the mock does not expect this call. Use EXPECT to expect
+// a call to this function.
+//
+//	client.EXPECT().CompleteImportWorkflowExecution(gomock.Any(), ...).Return(...)
+//	... := client.CompleteImportWorkflowExecution(...)
+func (m *MockClient) CompleteImportWorkflowExecution(
+	ctx context.Context,
+	_CompleteImportRequest *history.CompleteImportWorkflowExecutionRequest,
+	opts ...yarpc.CallOption,
+) (success *shared.CompleteImportWorkflowExecutionResponse, err error) {
+
+	args := []interface{}{ctx, _CompleteImportRequest}
+	for _, o := range opts {
+		args = append(args, o)
+	}
+	i := 0
+	ret := m.ctrl.Call(m, "CompleteImportWorkflowExecution", args...)
+	success, _ = ret[i].(*shared.CompleteImportWorkflowExecutionResponse)
+	i++
+	err, _ = ret[i].(error)
+	return
+}
+
+func (mr *_MockClientRecorder) CompleteImportWorkflowExecution(
+	ctx interface{},
+	_CompleteImportRequest interface{},
+	opts ...interface{},
+) *gomock.Call {
+	args := append([]interface{}{ctx, _CompleteImportRequest}, opts...)
+	return mr.mock.ctrl.RecordCall(mr.mock, "CompleteImportWorkflowExecution", args...)
+}
+
 // DescribeHistoryHost responds to a DescribeHistoryHost call based on the mock expectations. This
 // call will fail if the mock does not expect this call. Use EXPECT to expect
 // a call to this function.
@@ -372,6 +405,39 @@ func (mr *_MockClientRecorder) GetReplicationMessages(
 ) *gomock.Call {
 	args := append([]interface{}{ctx, _Request}, opts...)
 	return mr.mock.ctrl.RecordCall(mr.mock, "GetReplicationMessages", args...)
+}
+
+// ImportWorkflowExecution responds to a ImportWorkflowExecution call based on the mock expectations. This
+// call will fail if the mock does not expect this call. Use EXPECT to expect
+// a call to this function.
+//
+//	client.EXPECT().ImportWorkflowExecution(gomock.Any(), ...).Return(...)
+//	... := client.ImportWorkflowExecution(...)
+func (m *MockClient) ImportWorkflowExecution(
+	ctx context.Context,
+	_ImportRequest *history.ImportWorkflowExecutionRequest,
+	opts ...yarpc.CallOption,
+) (success *shared.ImportWorkflowExecutionResponse, err error) {
+
+	args := []interface{}{ctx, _ImportRequest}
+	for _, o := range opts {
+		args = append(args, o)
+	}
+	i := 0
+	ret := m.ctrl.Call(m, "ImportWorkflowExecution", args...)
+	success, _ = ret[i].(*shared.ImportWorkflowExecutionResponse)
+	i++
+	err, _ = ret[i].(error)
+	return
+}
+
+func (mr *_MockClientRecorder) ImportWorkflowExecution(
+	ctx interface{},
+	_ImportRequest interface{},
+	opts ...interface{},
+) *gomock.Call {
+	args := append([]interface{}{ctx, _ImportRequest}, opts...)
+	return mr.mock.ctrl.RecordCall(mr.mock, "ImportWorkflowExecution", args...)
 }
 
 // MergeDLQMessages responds to a MergeDLQMessages call based on the mock expectations. This

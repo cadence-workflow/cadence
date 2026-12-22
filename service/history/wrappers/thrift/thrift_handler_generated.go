@@ -18,6 +18,11 @@ func (g ThriftHandler) CloseShard(ctx context.Context, Request *shared.CloseShar
 	return mapper.FromError(err)
 }
 
+func (g ThriftHandler) CompleteImportWorkflowExecution(ctx context.Context, CompleteImportRequest *history.CompleteImportWorkflowExecutionRequest) (cp1 *shared.CompleteImportWorkflowExecutionResponse, err error) {
+	response, err := g.h.CompleteImportWorkflowExecution(ctx, mapper.ToHistoryCompleteImportWorkflowExecutionRequest(CompleteImportRequest))
+	return mapper.FromHistoryCompleteImportWorkflowExecutionResponse(response), mapper.FromError(err)
+}
+
 func (g ThriftHandler) DescribeHistoryHost(ctx context.Context, Request *shared.DescribeHistoryHostRequest) (dp1 *shared.DescribeHistoryHostResponse, err error) {
 	response, err := g.h.DescribeHistoryHost(ctx, mapper.ToHistoryDescribeHistoryHostRequest(Request))
 	return mapper.FromHistoryDescribeHistoryHostResponse(response), mapper.FromError(err)
@@ -61,6 +66,11 @@ func (g ThriftHandler) GetMutableState(ctx context.Context, GetRequest *history.
 func (g ThriftHandler) GetReplicationMessages(ctx context.Context, Request *replicator.GetReplicationMessagesRequest) (gp1 *replicator.GetReplicationMessagesResponse, err error) {
 	response, err := g.h.GetReplicationMessages(ctx, mapper.ToHistoryGetReplicationMessagesRequest(Request))
 	return mapper.FromHistoryGetReplicationMessagesResponse(response), mapper.FromError(err)
+}
+
+func (g ThriftHandler) ImportWorkflowExecution(ctx context.Context, ImportRequest *history.ImportWorkflowExecutionRequest) (ip1 *shared.ImportWorkflowExecutionResponse, err error) {
+	response, err := g.h.ImportWorkflowExecution(ctx, mapper.ToHistoryImportWorkflowExecutionRequest(ImportRequest))
+	return mapper.FromHistoryImportWorkflowExecutionResponse(response), mapper.FromError(err)
 }
 
 func (g ThriftHandler) MergeDLQMessages(ctx context.Context, Request *replicator.MergeDLQMessagesRequest) (mp1 *replicator.MergeDLQMessagesResponse, err error) {

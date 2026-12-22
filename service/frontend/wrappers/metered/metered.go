@@ -456,3 +456,17 @@ func toExportWorkflowExecutionRequestTags(req *types.ExportWorkflowExecutionRequ
 		tag.WorkflowDomainName(req.GetDomain()),
 	}
 }
+
+func toImportWorkflowExecutionRequestTags(req *types.ImportWorkflowExecutionRequest) []tag.Tag {
+	return []tag.Tag{
+		tag.WorkflowDomainName(req.GetDomain()),
+		tag.WorkflowID(req.GetWorkflowID()),
+	}
+}
+
+func toCompleteImportWorkflowExecutionRequestTags(req *types.CompleteImportWorkflowExecutionRequest) []tag.Tag {
+	return []tag.Tag{
+		tag.WorkflowDomainName(req.GetDomain()),
+		tag.WorkflowID(req.GetWorkflowID()),
+	}
+}
