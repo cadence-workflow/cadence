@@ -1417,7 +1417,8 @@ func TestUpdateWorkflowExecutionWithNew(t *testing.T) {
 		mockEmitSessionUpdateStatsFn              func(string, *persistence.MutableStateUpdateSessionStats)
 		mockEmitWorkflowHistoryStatsFn            func(string, int, int)
 		mockEmitLargeWorkflowShardIDStatsFn       func(int64, int64, int64, int64)
-		mockEmitWorkflowCompletionStatsFn         func(string, string, string, string, string, *types.HistoryEvent)
+		mockEmitWorkflowCompletionStatsFn         func(string, string, string, string, string, bool, *types.HistoryEvent)
+		wantCompletionStatsEmitted                bool
 		mockMergeContinueAsNewReplicationTasksFn  func(persistence.UpdateWorkflowMode, *persistence.WorkflowMutation, *persistence.WorkflowSnapshot) error
 		mockUpdateWorkflowExecutionEventReapplyFn func(persistence.UpdateWorkflowMode, []*persistence.WorkflowEvents, []*persistence.WorkflowEvents) error
 		wantErr                                   bool
@@ -1764,6 +1765,86 @@ func TestUpdateWorkflowExecutionWithNew(t *testing.T) {
 			},
 		},
 		{
+			name:                             "active update of a closed workflow emits completion stats with is_active_cluster true",
+			updateMode:                       persistence.UpdateWorkflowModeUpdateCurrent,
+			currentWorkflowTransactionPolicy: TransactionPolicyActive,
+			workflowRequestMode:              persistence.CreateWorkflowRequestModeNew,
+			mockSetup: func(mockShard *shard.MockContext, mockDomainCache *cache.MockDomainCache, mockMutableState *MockMutableState, mockNewMutableState *MockMutableState, mockEngine *engine.MockEngine) {
+				mockMutableState.EXPECT().CloseTransactionAsMutation(gomock.Any(), TransactionPolicyActive).Return(&persistence.WorkflowMutation{
+					ExecutionInfo: &persistence.WorkflowExecutionInfo{State: persistence.WorkflowStateCompleted},
+				}, nil, nil)
+				mockShard.EXPECT().GetDomainCache().Return(mockDomainCache)
+				mockDomainCache.EXPECT().GetDomainName(gomock.Any()).Return("test-domain", nil)
+				mockMutableState.EXPECT().GetNextEventID().Return(int64(10)).AnyTimes()
+				mockMutableState.EXPECT().SetHistorySize(gomock.Any())
+				mockMutableState.EXPECT().GetWorkflowStateCloseStatus().Return(persistence.WorkflowStateCompleted, persistence.WorkflowCloseStatusFailed)
+				mockShard.EXPECT().GetEngine().Return(mockEngine)
+				mockEngine.EXPECT().NotifyNewHistoryEvent(gomock.Any())
+				mockMutableState.EXPECT().GetLastFirstEventID().Return(int64(1))
+				mockMutableState.EXPECT().GetPreviousStartedEventID().Return(int64(5))
+				mockMutableState.EXPECT().GetVersionHistories().Return(nil)
+				mockMutableState.EXPECT().GetCompletionEvent(gomock.Any()).Return(&types.HistoryEvent{ID: 9}, nil)
+			},
+			mockMergeContinueAsNewReplicationTasksFn: func(persistence.UpdateWorkflowMode, *persistence.WorkflowMutation, *persistence.WorkflowSnapshot) error {
+				return nil
+			},
+			mockUpdateWorkflowExecutionEventReapplyFn: func(persistence.UpdateWorkflowMode, []*persistence.WorkflowEvents, []*persistence.WorkflowEvents) error {
+				return nil
+			},
+			mockUpdateWorkflowExecutionFn: func(context.Context, *persistence.UpdateWorkflowExecutionRequest) (*persistence.UpdateWorkflowExecutionResponse, error) {
+				return &persistence.UpdateWorkflowExecutionResponse{}, nil
+			},
+			mockNotifyTasksFromWorkflowMutationFn: func(*persistence.WorkflowMutation, events.PersistedBlobs, bool) {},
+			mockNotifyTasksFromWorkflowSnapshotFn: func(*persistence.WorkflowSnapshot, events.PersistedBlobs, bool) {},
+			mockEmitWorkflowHistoryStatsFn:        func(string, int, int) {},
+			mockEmitSessionUpdateStatsFn:          func(string, *persistence.MutableStateUpdateSessionStats) {},
+			mockEmitLargeWorkflowShardIDStatsFn:   func(int64, int64, int64, int64) {},
+			mockEmitWorkflowCompletionStatsFn: func(_, _, _, _, _ string, isActive bool, _ *types.HistoryEvent) {
+				assert.True(t, isActive)
+			},
+			wantCompletionStatsEmitted: true,
+		},
+		{
+			name:                             "passive update of a closed workflow emits completion stats with is_active_cluster false",
+			updateMode:                       persistence.UpdateWorkflowModeUpdateCurrent,
+			currentWorkflowTransactionPolicy: TransactionPolicyPassive,
+			workflowRequestMode:              persistence.CreateWorkflowRequestModeReplicated,
+			mockSetup: func(mockShard *shard.MockContext, mockDomainCache *cache.MockDomainCache, mockMutableState *MockMutableState, mockNewMutableState *MockMutableState, mockEngine *engine.MockEngine) {
+				mockMutableState.EXPECT().CloseTransactionAsMutation(gomock.Any(), TransactionPolicyPassive).Return(&persistence.WorkflowMutation{
+					ExecutionInfo: &persistence.WorkflowExecutionInfo{State: persistence.WorkflowStateCompleted},
+				}, nil, nil)
+				mockShard.EXPECT().GetDomainCache().Return(mockDomainCache)
+				mockDomainCache.EXPECT().GetDomainName(gomock.Any()).Return("test-domain", nil)
+				mockMutableState.EXPECT().GetNextEventID().Return(int64(10)).AnyTimes()
+				mockMutableState.EXPECT().SetHistorySize(gomock.Any())
+				mockMutableState.EXPECT().GetWorkflowStateCloseStatus().Return(persistence.WorkflowStateCompleted, persistence.WorkflowCloseStatusFailed)
+				mockShard.EXPECT().GetEngine().Return(mockEngine)
+				mockEngine.EXPECT().NotifyNewHistoryEvent(gomock.Any())
+				mockMutableState.EXPECT().GetLastFirstEventID().Return(int64(1))
+				mockMutableState.EXPECT().GetPreviousStartedEventID().Return(int64(5))
+				mockMutableState.EXPECT().GetVersionHistories().Return(nil)
+				mockMutableState.EXPECT().GetCompletionEvent(gomock.Any()).Return(&types.HistoryEvent{ID: 9}, nil)
+			},
+			mockMergeContinueAsNewReplicationTasksFn: func(persistence.UpdateWorkflowMode, *persistence.WorkflowMutation, *persistence.WorkflowSnapshot) error {
+				return nil
+			},
+			mockUpdateWorkflowExecutionEventReapplyFn: func(persistence.UpdateWorkflowMode, []*persistence.WorkflowEvents, []*persistence.WorkflowEvents) error {
+				return nil
+			},
+			mockUpdateWorkflowExecutionFn: func(context.Context, *persistence.UpdateWorkflowExecutionRequest) (*persistence.UpdateWorkflowExecutionResponse, error) {
+				return &persistence.UpdateWorkflowExecutionResponse{}, nil
+			},
+			mockNotifyTasksFromWorkflowMutationFn: func(*persistence.WorkflowMutation, events.PersistedBlobs, bool) {},
+			mockNotifyTasksFromWorkflowSnapshotFn: func(*persistence.WorkflowSnapshot, events.PersistedBlobs, bool) {},
+			mockEmitWorkflowHistoryStatsFn:        func(string, int, int) {},
+			mockEmitSessionUpdateStatsFn:          func(string, *persistence.MutableStateUpdateSessionStats) {},
+			mockEmitLargeWorkflowShardIDStatsFn:   func(int64, int64, int64, int64) {},
+			mockEmitWorkflowCompletionStatsFn: func(_, _, _, _, _ string, isActive bool, _ *types.HistoryEvent) {
+				assert.False(t, isActive)
+			},
+			wantCompletionStatsEmitted: true,
+		},
+		{
 			name: "success",
 			newContext: &contextImpl{
 				stats:         &persistence.ExecutionStats{},
@@ -2015,7 +2096,8 @@ func TestUpdateWorkflowExecutionWithNew(t *testing.T) {
 				assert.Equal(t, int64(0), oldHistorySize, "case: success")
 				assert.Equal(t, int64(11), newHistoryCount, "case: success")
 			},
-			mockEmitWorkflowCompletionStatsFn: func(domainName string, workflowType string, workflowID string, runID string, taskList string, lastEvent *types.HistoryEvent) {
+			mockEmitWorkflowCompletionStatsFn: func(domainName string, workflowType string, workflowID string, runID string, taskList string, isActive bool, lastEvent *types.HistoryEvent) {
+				assert.Equal(t, true, isActive, "case: success")
 				assert.Equal(t, &types.HistoryEvent{
 					ID: 123,
 				}, lastEvent, "case: success")
@@ -2036,6 +2118,7 @@ func TestUpdateWorkflowExecutionWithNew(t *testing.T) {
 			}
 			// the events reapplication reads the import flag: the workflow is not an import in progress
 			mockMutableState.EXPECT().GetExecutionInfo().Return(&persistence.WorkflowExecutionInfo{}).AnyTimes()
+			completionStatsEmitted := false
 			ctx := &contextImpl{
 				logger:                                testlogger.New(t),
 				shard:                                 mockShard,
@@ -2052,9 +2135,15 @@ func TestUpdateWorkflowExecutionWithNew(t *testing.T) {
 				mergeContinueAsNewReplicationTasksFn:  tc.mockMergeContinueAsNewReplicationTasksFn,
 				updateWorkflowExecutionEventReapplyFn: tc.mockUpdateWorkflowExecutionEventReapplyFn,
 				emitLargeWorkflowShardIDStatsFn:       tc.mockEmitLargeWorkflowShardIDStatsFn,
-				emitWorkflowCompletionStatsFn:         tc.mockEmitWorkflowCompletionStatsFn,
+				emitWorkflowCompletionStatsFn: func(a, b, c, d, e string, isActive bool, ev *types.HistoryEvent) {
+					completionStatsEmitted = true
+					tc.mockEmitWorkflowCompletionStatsFn(a, b, c, d, e, isActive, ev)
+				},
 			}
 			err := ctx.UpdateWorkflowExecutionWithNew(context.Background(), time.Unix(0, 0), tc.updateMode, tc.newContext, mockNewMutableState, tc.currentWorkflowTransactionPolicy, tc.newWorkflowTransactionPolicy, tc.workflowRequestMode)
+			if tc.wantCompletionStatsEmitted {
+				assert.True(t, completionStatsEmitted)
+			}
 			if tc.wantErr {
 				assert.Error(t, err)
 				if tc.assertErr != nil {
@@ -2083,7 +2172,7 @@ func TestConflictResolveWorkflowExecution(t *testing.T) {
 		mockEmitSessionUpdateStatsFn                       func(string, *persistence.MutableStateUpdateSessionStats)
 		mockEmitWorkflowHistoryStatsFn                     func(string, int, int)
 		mockEmitLargeWorkflowShardIDStatsFn                func(int64, int64, int64, int64)
-		mockEmitWorkflowCompletionStatsFn                  func(string, string, string, string, string, *types.HistoryEvent)
+		mockEmitWorkflowCompletionStatsFn                  func(string, string, string, string, string, bool, *types.HistoryEvent)
 		mockMergeContinueAsNewReplicationTasksFn           func(persistence.UpdateWorkflowMode, *persistence.WorkflowMutation, *persistence.WorkflowSnapshot) error
 		mockConflictResolveWorkflowExecutionEventReapplyFn func(persistence.ConflictResolveWorkflowMode, []*persistence.WorkflowEvents, []*persistence.WorkflowEvents) error
 		wantErr                                            bool
@@ -2866,7 +2955,8 @@ func TestConflictResolveWorkflowExecution(t *testing.T) {
 					MutableStateSize: 123,
 				}, stats, "case: success")
 			},
-			mockEmitWorkflowCompletionStatsFn: func(domainName string, workflowType string, workflowID string, runID string, taskList string, lastEvent *types.HistoryEvent) {
+			mockEmitWorkflowCompletionStatsFn: func(domainName string, workflowType string, workflowID string, runID string, taskList string, isActive bool, lastEvent *types.HistoryEvent) {
+				assert.Equal(t, false, isActive, "case: success")
 				assert.Equal(t, &types.HistoryEvent{
 					ID: 123,
 				}, lastEvent, "case: success")

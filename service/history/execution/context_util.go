@@ -187,6 +187,7 @@ func emitWorkflowCompletionStats(
 	workflowID string,
 	runID string,
 	taskList string,
+	isActive bool,
 	event *types.HistoryEvent,
 ) {
 
@@ -199,6 +200,8 @@ func emitWorkflowCompletionStats(
 		metrics.DomainTag(domainName),
 		metrics.WorkflowTypeTag(workflowType),
 		metrics.TaskListTag(taskList),
+		// lets queries count a replicated close once: only the cluster that created the close event has true
+		metrics.IsActiveClusterTag(isActive),
 	)
 
 	switch *event.EventType {
