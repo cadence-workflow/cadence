@@ -66,6 +66,7 @@ func TestScheduledQueue_LifeCycle(t *testing.T) {
 	mockShard.EXPECT().GetExecutionManager().Return(mockExecutionManager).AnyTimes()
 	mockExecutionManager.EXPECT().GetHistoryTasks(gomock.Any(), gomock.Any()).Return(&persistence.GetHistoryTasksResponse{}, nil).AnyTimes()
 	mockExecutionManager.EXPECT().RangeCompleteHistoryTask(gomock.Any(), gomock.Any()).Return(&persistence.RangeCompleteHistoryTaskResponse{}, nil).AnyTimes()
+	mockShard.EXPECT().GetPersistedTimerAckLevel().Return(time.Time{}).AnyTimes()
 	mockQueueReader.EXPECT().GetTask(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, req *GetTaskRequest) (*GetTaskResponse, error) {
 			return &GetTaskResponse{

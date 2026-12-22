@@ -92,6 +92,9 @@ type (
 		UpdateQueueClusterAckLevel(category persistence.HistoryTaskCategory, cluster string, ackLevel persistence.HistoryTaskKey) error
 		GetQueueState(category persistence.HistoryTaskCategory) (*types.QueueState, error)
 		UpdateQueueState(category persistence.HistoryTaskCategory, state *types.QueueState) error
+		// GetPersistedTimerAckLevel returns the timer ack level in the last shard info this host wrote
+		// under its own range ID. Zero until the first such write.
+		GetPersistedTimerAckLevel() time.Time
 
 		GetTransferProcessingQueueStates(cluster string) []*types.ProcessingQueueState
 		UpdateTransferProcessingQueueStates(cluster string, states []*types.ProcessingQueueState) error
@@ -151,6 +154,7 @@ type (
 		// before the shard lock, never the reverse.
 		asyncEnqueueMu               sync.Mutex
 		lastUpdated                  time.Time
+		persistedTimerAckLevel       time.Time
 		shardInfo                    *persistence.ShardInfo
 		taskSequenceNumber           int64
 		maxTaskSequenceNumber        int64
@@ -477,6 +481,17 @@ func (s *contextImpl) UpdateQueueState(category persistence.HistoryTaskCategory,
 
 	s.shardInfo.StolenSinceRenew = 0
 	return s.updateShardInfoLocked()
+}
+
+func (s *contextImpl) GetPersistedTimerAckLevel() time.Time {
+	s.RLock()
+	defer s.RUnlock()
+	return s.persistedTimerAckLevel
+}
+
+// recordPersistedTimerAckLevelLocked must be called only after the shard info was written successfully.
+func (s *contextImpl) recordPersistedTimerAckLevelLocked(written *persistence.ShardInfo) {
+	s.persistedTimerAckLevel = written.TimerAckLevel
 }
 
 func (s *contextImpl) GetTransferProcessingQueueStates(cluster string) []*types.ProcessingQueueState {
@@ -1186,6 +1201,7 @@ func (s *contextImpl) renewRangeLocked(isStealing bool) error {
 	s.immediateTaskMaxReadLevel = s.taskSequenceNumber - 1
 	atomic.StoreInt64(&s.rangeID, updatedShardInfo.RangeID)
 	s.shardInfo = updatedShardInfo
+	s.recordPersistedTimerAckLevelLocked(updatedShardInfo)
 
 	s.logger.Info("Range updated for shardID",
 		tag.ShardRangeID(s.shardInfo.RangeID),
@@ -1241,6 +1257,7 @@ func (s *contextImpl) persistShardInfoLocked(
 		}
 	} else {
 		s.lastUpdated = now
+		s.recordPersistedTimerAckLevelLocked(updatedShardInfo)
 	}
 
 	return err

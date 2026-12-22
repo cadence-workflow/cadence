@@ -52,6 +52,7 @@ type (
 	Options struct {
 		PageSize                             dynamicproperties.IntPropertyFn
 		DeleteBatchSize                      dynamicproperties.IntPropertyFn
+		DeleteMaxBatchCount                  dynamicproperties.IntPropertyFn // set only for the timer queue
 		MaxPollRPS                           dynamicproperties.IntPropertyFn
 		MaxPollInterval                      dynamicproperties.DurationPropertyFn
 		MaxPollIntervalJitterCoefficient     dynamicproperties.FloatPropertyFn
@@ -92,6 +93,11 @@ type (
 		exclusiveAckLevel     persistence.HistoryTaskKey
 		alertCh               chan *Alert
 		newVirtualSliceState  VirtualSliceState
+
+		// deletedTimerAckLevel is the persisted timer ack level that the last full timer delete reached.
+		// It starts at zero, so the first update after the shard is acquired deletes below the persisted
+		// level right away.
+		deletedTimerAckLevel persistence.HistoryTaskKey
 
 		updateQueueStateFn func(ctx context.Context)
 	}
@@ -298,51 +304,105 @@ func (q *queueBase) updateQueueState(ctx context.Context) {
 	q.metricsScope.UpdateGauge(metrics.PendingTaskGauge, float64(pendingTaskCount))
 
 	q.logger.Debug("complete history tasks", tag.Dynamic("oldExclusiveAckLevel", q.exclusiveAckLevel), tag.Dynamic("newExclusiveAckLevel", newExclusiveAckLevel))
-	if newExclusiveAckLevel.Compare(q.exclusiveAckLevel) > 0 {
-		q.metricsScope.IncCounter(metrics.TaskBatchCompleteCounter)
-		inclusiveMinTaskKey := q.exclusiveAckLevel
-		exclusiveMaxTaskKey := newExclusiveAckLevel
-		if q.category.Type() == persistence.HistoryTaskCategoryTypeScheduled {
-			inclusiveMinTaskKey = persistence.NewHistoryTaskKey(inclusiveMinTaskKey.GetScheduledTime(), 0)
-			exclusiveMaxTaskKey = persistence.NewHistoryTaskKey(exclusiveMaxTaskKey.GetScheduledTime(), 0)
-		}
-		for {
-			pageSize := q.options.DeleteBatchSize()
-			resp, err := q.shard.GetExecutionManager().RangeCompleteHistoryTask(ctx, &persistence.RangeCompleteHistoryTaskRequest{
-				TaskCategory:        q.category,
-				InclusiveMinTaskKey: inclusiveMinTaskKey,
-				ExclusiveMaxTaskKey: exclusiveMaxTaskKey,
-				PageSize:            pageSize,
-				ShardID:             common.Ptr(q.shard.GetShardID()),
-			})
-			if err != nil {
-				q.logger.Error("Failed to range complete history tasks", tag.Error(err))
-				q.updateQueueStateTimer.Reset(backoff.JitDuration(
-					q.options.UpdateAckInterval(),
-					q.options.UpdateAckIntervalJitterCoefficient(),
-				))
-				return
-			}
-			if !persistence.HasMoreRowsToDelete(resp.TasksCompleted, pageSize) {
-				break
-			}
-		}
-		q.exclusiveAckLevel = newExclusiveAckLevel
-	}
-
-	// even though the ack level is not updated, we still need to update the queue state
-	persistenceQueueState := ToPersistenceQueueState(queueState)
-	q.logger.Debug("store queue state", tag.Dynamic("queue-state", persistenceQueueState), tag.PendingTaskCount(pendingTaskCount))
-	err := q.shard.UpdateQueueState(q.category, persistenceQueueState)
-	if err != nil {
-		q.logger.Error("Failed to update queue state", tag.Error(err))
-		q.metricsScope.IncCounter(metrics.AckLevelUpdateFailedCounter)
-	}
-
-	q.updateQueueStateTimer.Reset(backoff.JitDuration(
+	defer q.updateQueueStateTimer.Reset(backoff.JitDuration(
 		q.options.UpdateAckInterval(),
 		q.options.UpdateAckIntervalJitterCoefficient(),
 	))
+
+	if q.category == persistence.HistoryTaskCategoryTimer {
+		// Timer keys are fire times, so a new shard owner can write timers below this host's ack level (#8889).
+		// A new owner starts from the persisted ack level, so timers are deleted only below the level this
+		// host persisted. The queue state is saved first, so the delete can use the level from this save.
+		// exclusiveAckLevel moves even when the delete fails, because the delete does not start from it.
+		q.exclusiveAckLevel = newExclusiveAckLevel
+		q.saveQueueState(queueState, pendingTaskCount)
+
+		// The persisted level moves only when the shard info is written (at most every
+		// history.shardUpdateMinInterval), so most updates skip the delete.
+		persistedAckLevel := persistence.NewHistoryTaskKey(q.shard.GetPersistedTimerAckLevel(), 0)
+		if persistedAckLevel.Compare(q.deletedTimerAckLevel) > 0 {
+			q.metricsScope.IncCounter(metrics.TaskBatchCompleteCounter)
+			// From the minimum key, so it also deletes timers that earlier owners of the shard left behind.
+			hasMore, err := q.completeTaskBatches(ctx, persistence.MinimumHistoryTaskKey, persistedAckLevel, q.options.DeleteMaxBatchCount())
+			// deletedTimerAckLevel moves only after a full delete, so a failed or partial delete
+			// is retried at the next update.
+			switch {
+			case err != nil:
+				q.logger.Error("Failed to range complete history tasks", tag.Error(err), tag.Dynamic("persistedAckLevel", persistedAckLevel))
+			case hasMore:
+				q.logger.Warn("Timer tasks are left after the max number of delete batches and will be deleted in the next update", tag.Dynamic("persistedAckLevel", persistedAckLevel))
+			default:
+				q.deletedTimerAckLevel = persistedAckLevel
+			}
+		}
+	} else {
+		// Other task IDs come from this host's range ID block, so a new owner's tasks are always
+		// above this host's ack level.
+		if newExclusiveAckLevel.Compare(q.exclusiveAckLevel) > 0 {
+			q.metricsScope.IncCounter(metrics.TaskBatchCompleteCounter)
+			if err := q.completeTasks(ctx, q.exclusiveAckLevel, newExclusiveAckLevel); err != nil {
+				q.logger.Error("Failed to range complete history tasks", tag.Error(err), tag.Dynamic("oldExclusiveAckLevel", q.exclusiveAckLevel), tag.Dynamic("newExclusiveAckLevel", newExclusiveAckLevel))
+				return
+			}
+			q.exclusiveAckLevel = newExclusiveAckLevel
+		}
+
+		// even though the ack level is not updated, we still need to update the queue state
+		q.saveQueueState(queueState, pendingTaskCount)
+	}
+}
+
+func (q *queueBase) saveQueueState(queueState *QueueState, pendingTaskCount int) {
+	persistenceQueueState := ToPersistenceQueueState(queueState)
+	q.logger.Debug("store queue state", tag.Dynamic("queue-state", persistenceQueueState), tag.PendingTaskCount(pendingTaskCount))
+	if err := q.shard.UpdateQueueState(q.category, persistenceQueueState); err != nil {
+		q.logger.Error("Failed to update queue state", tag.Error(err))
+		q.metricsScope.IncCounter(metrics.AckLevelUpdateFailedCounter)
+	}
+}
+
+// completeTasks deletes all tasks in the range, one batch at a time.
+func (q *queueBase) completeTasks(ctx context.Context, inclusiveMinTaskKey, exclusiveMaxTaskKey persistence.HistoryTaskKey) error {
+	for {
+		hasMore, err := q.completeTaskBatch(ctx, inclusiveMinTaskKey, exclusiveMaxTaskKey)
+		if err != nil || !hasMore {
+			return err
+		}
+	}
+}
+
+// completeTaskBatches deletes tasks in the range with at most maxBatchCount batches.
+// It makes at least one batch, so a max of 0 in dynamic config does not stop the deletes.
+// It returns true if there may be more tasks to delete.
+func (q *queueBase) completeTaskBatches(ctx context.Context, inclusiveMinTaskKey, exclusiveMaxTaskKey persistence.HistoryTaskKey, maxBatchCount int) (bool, error) {
+	maxBatchCount = max(maxBatchCount, 1)
+	for i := 0; i < maxBatchCount; i++ {
+		hasMore, err := q.completeTaskBatch(ctx, inclusiveMinTaskKey, exclusiveMaxTaskKey)
+		if err != nil || !hasMore {
+			return hasMore, err
+		}
+	}
+	return true, nil
+}
+
+// completeTaskBatch deletes one batch of tasks in the range. It returns true if there may be more tasks to delete.
+func (q *queueBase) completeTaskBatch(ctx context.Context, inclusiveMinTaskKey, exclusiveMaxTaskKey persistence.HistoryTaskKey) (bool, error) {
+	if q.category.Type() == persistence.HistoryTaskCategoryTypeScheduled {
+		inclusiveMinTaskKey = persistence.NewHistoryTaskKey(inclusiveMinTaskKey.GetScheduledTime(), 0)
+		exclusiveMaxTaskKey = persistence.NewHistoryTaskKey(exclusiveMaxTaskKey.GetScheduledTime(), 0)
+	}
+	pageSize := q.options.DeleteBatchSize()
+	resp, err := q.shard.GetExecutionManager().RangeCompleteHistoryTask(ctx, &persistence.RangeCompleteHistoryTaskRequest{
+		TaskCategory:        q.category,
+		InclusiveMinTaskKey: inclusiveMinTaskKey,
+		ExclusiveMaxTaskKey: exclusiveMaxTaskKey,
+		PageSize:            pageSize,
+		ShardID:             common.Ptr(q.shard.GetShardID()),
+	})
+	if err != nil {
+		return false, err
+	}
+	return persistence.HasMoreRowsToDelete(resp.TasksCompleted, pageSize), nil
 }
 
 func (q *queueBase) handleAlert(ctx context.Context, alert *Alert) {

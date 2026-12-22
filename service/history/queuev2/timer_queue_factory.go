@@ -137,6 +137,7 @@ func (f *timerQueueFactory) createQueuev2(
 	options := &Options{
 		PageSize:                             config.TimerTaskBatchSize,
 		DeleteBatchSize:                      config.TimerTaskDeleteBatchSize,
+		DeleteMaxBatchCount:                  config.TimerTaskDeleteMaxBatchCount,
 		MaxPollRPS:                           config.TimerProcessorMaxPollRPS,
 		MaxPollInterval:                      config.TimerProcessorMaxPollInterval,
 		MaxPollIntervalJitterCoefficient:     config.TimerProcessorMaxPollIntervalJitterCoefficient,
