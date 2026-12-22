@@ -30,6 +30,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"github.com/uber/cadence/common/backoff"
 	"github.com/uber/cadence/common/cache"
 	"github.com/uber/cadence/common/clock"
@@ -47,8 +49,13 @@ import (
 
 var epochStartTime = time.Unix(0, 0)
 
-// a task buffer which is not using an isolation group
-const defaultTaskBufferIsolationGroup = ""
+const (
+	// a task buffer which is not using an isolation group
+	defaultTaskBufferIsolationGroup = ""
+
+	// a buffer to add to the dispatch timeout to have some room even task waits for the whole rate-limit period
+	taskDispatchTimeoutBuffer = 100 * time.Millisecond
+)
 
 type (
 	taskReader struct {
@@ -82,6 +89,7 @@ type (
 		throttleRetry            *backoff.ThrottleRetry
 		dispatchTask             func(context.Context, *InternalTask) error
 		getIsolationGroupForTask func(context.Context, *persistence.TaskInfo) (string, time.Duration)
+		rateLimit                func() rate.Limit
 
 		// stopWg is used to wait for all dispatchers to stop.
 		stopWg sync.WaitGroup
@@ -133,6 +141,7 @@ func newTaskReader(tlMgr *taskListManagerImpl, isolationGroups []string) *taskRe
 		scope:                    tlMgr.scope,
 		dispatchTask:             tlMgr.DispatchTask,
 		getIsolationGroupForTask: tlMgr.getIsolationGroupForTask,
+		rateLimit:                tlMgr.limiter.Limit,
 		throttleRetry: backoff.NewThrottleRetry(
 			backoff.WithRetryPolicy(persistenceOperationRetryPolicy),
 			backoff.WithRetryableError(persistence.IsTransientError),
@@ -428,19 +437,44 @@ func (tr *taskReader) completeTask(task *persistence.TaskInfo, err error) {
 	tr.taskGC.Run(ackLevel)
 }
 
-func (tr *taskReader) getDispatchTimeout(isolationDuration time.Duration) time.Duration {
-	// Standby tasks use only the reader's cancellation context. If the domain
-	// lookup fails, assume it is active and keep the dispatch bounded.
-	domainEntry, err := tr.domainCache.GetDomainByID(tr.taskListID.GetDomainID())
-	if err == nil && !domainEntry.IsActiveIn(tr.clusterMetadata.GetCurrentClusterName()) {
-		return 0
+func (tr *taskReader) newDispatchContext(task *InternalTask, isolationDuration time.Duration) (context.Context, context.CancelFunc) {
+	rps := float64(tr.rateLimit())
+	if task.isolationGroup != "" || rps > 1e-7 { // 1e-7 is a random number chosen to avoid overflow, normally user don't set such a low rps
+		domainEntry, err := tr.domainCache.GetDomainByID(tr.taskListID.GetDomainID())
+		// If the lookup fails, assume the domain is active and bound dispatch.
+		if err == nil {
+			if !domainEntry.IsActiveIn(tr.clusterMetadata.GetCurrentClusterName()) {
+				return tr.cancelCtx, func() {}
+			}
+			tr.logger.Debug("domain is active in the current cluster, setting timeout",
+				tag.WorkflowDomainName(domainEntry.GetInfo().Name),
+			)
+		}
+		// Isolated tasks keep their existing deadline across both waiting and matching.
+		if task.isolationGroup != defaultTaskBufferIsolationGroup {
+			return context.WithTimeout(tr.cancelCtx, tr.getDispatchTimeout(rps, isolationDuration))
+		}
+		// MustOffer starts the default buffer's timeout after the limiter grants a token.
+		task.dispatchTimeout = tr.config.AsyncTaskDispatchTimeout()
+		if task.dispatchTimeout <= 0 {
+			task.dispatchTimeout = dynamicproperties.DurationKeys[dynamicproperties.AsyncTaskDispatchTimeout].DefaultValue
+		}
 	}
+	return tr.cancelCtx, func() {}
+}
+
+func (tr *taskReader) getDispatchTimeout(rps float64, isolationDuration time.Duration) time.Duration {
+	// this is the minimum timeout required to dispatch a task, if the timeout value is smaller than this
+	// async task dispatch can be completely throttled, which could happen when ratePerSecond is pretty low
+	minTimeout := time.Duration((float64)(time.Second*time.Duration(len(tr.taskBuffers)))/rps) + taskDispatchTimeoutBuffer
+
+	// timeout = max (min(asyncDispatchTimeout, isolationDuration), minTimeout)
 	timeout := tr.config.AsyncTaskDispatchTimeout()
-	if timeout <= 0 {
-		timeout = dynamicproperties.DurationKeys[dynamicproperties.AsyncTaskDispatchTimeout].DefaultValue
+	if timeout > isolationDuration && isolationDuration != noIsolationTimeout {
+		timeout = isolationDuration
 	}
-	if isolationDuration > 0 {
-		return min(timeout, isolationDuration)
+	if timeout < minTimeout {
+		timeout = minTimeout
 	}
 	return timeout
 }
@@ -476,12 +510,13 @@ func (tr *taskReader) dispatchSingleTaskFromBuffer(taskInfo *persistence.TaskInf
 		isolationDuration = noIsolationTimeout
 	}
 	task := newInternalTask(taskInfo, tr.completeTask, types.TaskSourceDbBacklog, "", false, isolationGroup)
-	task.dispatchTimeout = tr.getDispatchTimeout(isolationDuration)
+	dispatchCtx, cancel := tr.newDispatchContext(task, isolationDuration)
 	asyncMatchStart := time.Now()
 	timerScope := tr.scope.StartTimer(metrics.AsyncMatchLatencyPerTaskList)
-	err := tr.dispatchTask(tr.cancelCtx, task)
+	err := tr.dispatchTask(dispatchCtx, task)
 	timerScope.Stop()
 	tr.scope.ExponentialHistogram(metrics.AsyncMatchLatencyPerTaskListHistogram, time.Since(asyncMatchStart))
+	cancel()
 
 	if err == nil {
 		e.EventName = "Dispatched Buffered Task"

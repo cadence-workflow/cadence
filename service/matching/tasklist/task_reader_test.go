@@ -246,12 +246,14 @@ func TestDispatchSingleTaskFromBuffer(t *testing.T) {
 func TestAsyncDispatchAfterRateLimitWait(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
+		isolated   bool
 		cancelWait bool
 		poll       bool
 	}{
 		{name: "full dispatch timeout after token grant"},
 		{name: "poller arrives after token grant", poll: true},
 		{name: "shutdown interrupts token wait", cancelWait: true},
+		{name: "isolated task keeps its original deadline", isolated: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -265,7 +267,13 @@ func TestAsyncDispatchAfterRateLimitWait(t *testing.T) {
 				manager.limiter.backing = clock.NewRatelimiter(0.167, 1)
 				require.True(t, manager.limiter.Allow()) // next token takes almost six seconds
 				task := newTask(ts)
-				task.PartitionConfig = nil
+				if tc.isolated {
+					reader.getIsolationGroupForTask = func(context.Context, *persistence.TaskInfo) (string, time.Duration) {
+						return defaultIsolationGroup, time.Second
+					}
+				} else {
+					task.PartitionConfig = nil
+				}
 
 				start := time.Now()
 				if tc.cancelWait {
@@ -285,6 +293,9 @@ func TestAsyncDispatchAfterRateLimitWait(t *testing.T) {
 				require.Equal(t, tc.cancelWait, stop)
 				require.Equal(t, tc.cancelWait || tc.poll, done)
 				switch {
+				case tc.isolated:
+					// Isolation still shares one deadline across waiting and matching.
+					require.Equal(t, reader.getDispatchTimeout(0.167, time.Second), time.Since(start))
 				case tc.cancelWait:
 					require.Equal(t, time.Second, time.Since(start))
 				case tc.poll:
@@ -299,34 +310,47 @@ func TestAsyncDispatchAfterRateLimitWait(t *testing.T) {
 }
 
 func TestGetDispatchTimeout(t *testing.T) {
-	t.Run("non-positive configuration still bounds active dispatch", func(t *testing.T) {
-		cfg := defaultConfig()
-		cfg.AsyncTaskDispatchTimeout = dynamicproperties.GetDurationPropertyFnFilteredByTaskListInfo(0)
-		manager := createTestTaskListManagerWithConfig(t, testlogger.New(t), gomock.NewController(t), cfg, clock.NewMockedTimeSource())
-		defer manager.taskReader.cancelFunc()
-		assert.Equal(t, dynamicproperties.DurationKeys[dynamicproperties.AsyncTaskDispatchTimeout].DefaultValue,
-			manager.taskReader.getDispatchTimeout(noIsolationTimeout))
-	})
-
 	testCases := []struct {
 		name              string
 		isolationDuration time.Duration
+		dispatchRps       float64
 		expected          time.Duration
 	}{
 		{
 			name:              "default - async dispatch timeout",
 			isolationDuration: noIsolationTimeout,
+			dispatchRps:       1000,
 			expected:          defaultAsyncDispatchTimeout,
 		},
 		{
 			name:              "isolation duration below async dispatch timeout",
 			isolationDuration: 1 * time.Second,
+			dispatchRps:       1000,
 			expected:          1 * time.Second,
 		},
 		{
 			name:              "isolation duration above async dispatch timeout",
 			isolationDuration: 5 * time.Second,
+			dispatchRps:       1000,
 			expected:          defaultAsyncDispatchTimeout,
+		},
+		{
+			name:              "isolated task without an isolation timeout - low dispatch rps extends timeout",
+			isolationDuration: noIsolationTimeout,
+			dispatchRps:       0.1,
+			// rate is divided by 4 isolation groups (plus default buffer) and only one task gets dispatched per 10 seconds
+			// taskDispatchTimeoutBuffer is added to ensure there is room for the rate-limiter wait
+			expected: 50*time.Second + taskDispatchTimeoutBuffer,
+		},
+		{
+			name:              "with isolation - low dispatch rps extends timeout",
+			isolationDuration: time.Second,
+			dispatchRps:       0.1,
+			// rate is divided by 4 isolation groups (plus default buffer) and only one task gets dispatched per 10 seconds
+			// This means taskIsolationDuration is extended, and we don't leak tasks as quickly if the
+			// task list has a very low RPS
+			// taskDispatchTimeoutBuffer is added to ensure there is room for the rate-limiter wait
+			expected: 50*time.Second + taskDispatchTimeoutBuffer,
 		},
 	}
 
@@ -338,7 +362,7 @@ func TestGetDispatchTimeout(t *testing.T) {
 			tlm := createTestTaskListManagerWithConfig(t, testlogger.New(t), controller, c, timeSource)
 			reader := tlm.taskReader
 
-			actual := reader.getDispatchTimeout(tc.isolationDuration)
+			actual := reader.getDispatchTimeout(tc.dispatchRps, tc.isolationDuration)
 			assert.Equal(t, tc.expected, actual)
 		})
 	}
