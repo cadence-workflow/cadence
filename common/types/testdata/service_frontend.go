@@ -521,6 +521,11 @@ var (
 		NextPageToken:  NextPageToken,
 		Version:        1,
 	}
+	WorkflowExportData = types.WorkflowExportData{
+		Version:        1,
+		Execution:      &WorkflowExecution,
+		HistoryBatches: DataBlobArray,
+	}
 	ImportWorkflowStartParameters = types.ImportWorkflowStartParameters{
 		SourceExecution:                 &WorkflowExecution,
 		ImportLastEventID:               EventID3,

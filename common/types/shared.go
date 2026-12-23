@@ -10565,6 +10565,37 @@ func (v *ExportWorkflowExecutionResponse) GetVersion() (o int32) {
 	return
 }
 
+// WorkflowExportData is an internal type. It is the content of an export file.
+type WorkflowExportData struct {
+	Version        int32              `json:"version,omitempty"`
+	Execution      *WorkflowExecution `json:"execution,omitempty"`
+	HistoryBatches []*DataBlob        `json:"historyBatches,omitempty"`
+}
+
+// GetVersion is an internal getter
+func (v *WorkflowExportData) GetVersion() (o int32) {
+	if v != nil {
+		return v.Version
+	}
+	return
+}
+
+// GetExecution is an internal getter
+func (v *WorkflowExportData) GetExecution() (o *WorkflowExecution) {
+	if v != nil && v.Execution != nil {
+		return v.Execution
+	}
+	return
+}
+
+// GetHistoryBatches is an internal getter
+func (v *WorkflowExportData) GetHistoryBatches() (o []*DataBlob) {
+	if v != nil && v.HistoryBatches != nil {
+		return v.HistoryBatches
+	}
+	return
+}
+
 // ImportWorkflowStartParameters is an internal type
 type ImportWorkflowStartParameters struct {
 	SourceExecution                 *WorkflowExecution     `json:"sourceExecution,omitempty"`
