@@ -188,6 +188,9 @@ func (s *MatchingSimulationSuite) SetupTest() {
 	s.Assertions = require.New(s.T())
 }
 
+// HandleStats turns off the IntegrationBase test time limits, because a simulation runs for minutes by design.
+func (s *MatchingSimulationSuite) HandleStats(string, *suite.SuiteInformation) {}
+
 func (s *MatchingSimulationSuite) TearDownSuite() {
 	// Sleep for a while to ensure all metrics are emitted/scraped by prometheus
 	time.Sleep(5 * time.Second)

@@ -142,9 +142,10 @@ fi
 
 function check_test_failure()
 {
-  faillog=$(grep 'FAIL: TestReplicationSimulation' -B 10 test.log 2>/dev/null || true)
+  faillog=$(grep -E '^(--- )?FAIL' -B 10 test.log 2>/dev/null || true)
   timeoutlog=$(grep 'test timed out' test.log 2>/dev/null || true)
-  if [ -z "$faillog" ] && [ -z "$timeoutlog" ]; then
+  # The container pipes go test into tee, which drops its exit status, so the ok line is the only proof that it passed.
+  if [ -z "$faillog" ] && [ -z "$timeoutlog" ] && grep -q '^ok[[:space:]]' test.log 2>/dev/null; then
     echo "Passed"
   else
     echo 'Test failed!!!'
@@ -157,6 +158,8 @@ function check_test_failure()
 
 trap check_test_failure EXIT
 
+# A test.log left by an earlier run must not pass this one.
+rm -f test.log
 echo "Running the scenario '$testCase' with dockerfile suffix: '$dockerFileSuffix'"
 echo "Test name: $testName"
 

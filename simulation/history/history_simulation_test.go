@@ -137,6 +137,9 @@ func (s *HistorySimulationSuite) SetupTest() {
 	s.Assertions = require.New(s.T())
 }
 
+// HandleStats turns off the IntegrationBase test time limits, because a simulation runs for minutes by design.
+func (s *HistorySimulationSuite) HandleStats(string, *suite.SuiteInformation) {}
+
 func (s *HistorySimulationSuite) TearDownSuite() {
 	s.worker.Stop()
 	// Sleep for a while to ensure all metrics are emitted/scraped by prometheus

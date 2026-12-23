@@ -125,9 +125,10 @@ DOCKERFILE_SUFFIX=$dockerFileSuffix docker compose -f docker/github_actions/dock
 
 function check_test_failure()
 {
-  faillog=$(grep 'FAIL: TestHistorySimulationSuite' -B 10 test.log 2>/dev/null || true)
+  faillog=$(grep -E '^(--- )?FAIL' -B 10 test.log 2>/dev/null || true)
   timeoutlog=$(grep 'test timed out' test.log 2>/dev/null || true)
-  if [ -n "$faillog" ] || [ -n "$timeoutlog" ]; then
+  # The container pipes go test into tee, which drops its exit status, so the ok line is the only proof that it passed.
+  if [ -n "$faillog" ] || [ -n "$timeoutlog" ] || ! grep -q '^ok[[:space:]]' test.log 2>/dev/null; then
     echo 'Test failed!!!'
     echo "Fail log: $faillog"
     echo "Timeout log: $timeoutlog"
@@ -135,7 +136,12 @@ function check_test_failure()
     exit 1
   fi
 
-  if [ -n "$missing" ] && [ -s "$eventLogsFile" ]; then
+  if [ ! -s "$eventLogsFile" ]; then
+    echo "FAIL: no simulation events in $eventLogsFile, so the lost task check could not run" | tee -a "$testSummaryFile"
+    exit 1
+  fi
+
+  if [ -n "$missing" ]; then
     # scheduledTime in events is always UTC (Go serializes with .UTC()).
     # EventTime is time.Now() from Docker, which is also UTC.
     # RFC3339 UTC strings are lexicographically ordered, so string comparison is safe.
@@ -153,6 +159,8 @@ function check_test_failure()
 
 trap check_test_failure EXIT
 
+# A test.log left by an earlier run must not pass this one.
+rm -f test.log
 echo "Running the test $testCase"
 DOCKERFILE_SUFFIX=$dockerFileSuffix docker compose \
   -f docker/github_actions/docker-compose-local-history-simulation.yml \
