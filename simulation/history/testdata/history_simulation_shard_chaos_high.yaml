@@ -1,7 +1,7 @@
 # Stops history hosts as crash loops every 20s (±50%) for 5m30s, so shards move between hosts while workflows run.
 # A crash loop blocks the chaos for ~35s (see bounceUpTime and bounceAfterDownTime), so the loops run back to back.
 # Targets a host that lost its shards without knowing it, gets them back at the second stop of a crash loop, and
-# deletes timers it never loaded (#8889). Then every host runs again for 2 minutes, and run.sh checks that every task
+# deletes timers it never loaded (#8889). Then every host runs again for 2 minutes, and the test checks that every task
 # due before the last 2 minutes ran.
 enablearchival: false
 clusterno: 0

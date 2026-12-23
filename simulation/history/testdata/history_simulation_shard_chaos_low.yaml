@@ -1,6 +1,6 @@
 # Stops and starts history hosts every 1m (±50%) for 5m30s, so shards move between hosts while workflows run.
 # The baseline: each move ends before the next one starts, so the new owner has time to load the shard.
-# Then every host runs again for 2 minutes, and run.sh checks that every task due before the last 2 minutes ran.
+# Then every host runs again for 2 minutes, and the test checks that every task due before the last 2 minutes ran.
 enablearchival: false
 clusterno: 0
 messagingclientconfig:

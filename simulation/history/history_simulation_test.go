@@ -3,7 +3,9 @@ package history
 import (
 	"context"
 	"flag"
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +30,7 @@ import (
 	"github.com/uber/cadence/common/service"
 	"github.com/uber/cadence/common/types"
 	"github.com/uber/cadence/host"
+	"github.com/uber/cadence/service/history/simulation"
 	"github.com/uber/cadence/simulation/history/workflow"
 
 	_ "github.com/uber/cadence/common/persistence/nosql/nosqlplugin/cassandra" // register cassandra plugin for tests
@@ -70,6 +73,8 @@ func TestHistorySimulation(t *testing.T) {
 
 func (s *HistorySimulationSuite) SetupSuite() {
 	s.SetupLogger()
+	// the history hosts run in this process, so the test checks their events itself
+	simulation.StartRecording()
 
 	s.Logger.Info("Running integration test against test cluster")
 	clusterMetadata := host.NewClusterMetadata(s.T(), s.TestClusterConfig)
@@ -142,7 +147,7 @@ func (s *HistorySimulationSuite) buildServiceClient() workflowserviceclient.Inte
 func (s *HistorySimulationSuite) HandleStats(string, *suite.SuiteInformation) {}
 
 // SetupLogger logs at info level in every simulation scenario, because at debug level a shard chaos scenario
-// writes about 4 GB of logs. The simulation events don't go through the logger, so run.sh still gets all of them.
+// writes about 4 GB of logs. The simulation events don't go through the logger, so the test still gets all of them.
 func (s *HistorySimulationSuite) SetupLogger() {
 	z := testlogger.NewZap(s.T()).WithOptions(zap.IncreaseLevel(zapcore.InfoLevel))
 	s.Logger = log.NewLogger(z, log.WithSampleFunc(func(int) bool { return true }))
@@ -213,7 +218,7 @@ func (s *HistorySimulationSuite) TestHistorySimulation() {
 			DecisionTaskStartToCloseTimeout: 5 * time.Second,
 		}
 		we, err := s.wfClient.ExecuteWorkflow(ctx, workflowOptions, workflow.SimulationWorkflow, cfg.NumWorkflowSleeps, cfg.WorkflowLeftoverTimer)
-		// fail the test instead of exiting, so the suite tears down and run.sh still checks the events
+		// fail the test instead of exiting, so the suite tears down and the test still checks the events
 		s.NoError(err, "failed to start a workflow")
 		s.NotNil(we)
 		s.True(we.GetRunID() != "")
@@ -222,11 +227,47 @@ func (s *HistorySimulationSuite) TestHistorySimulation() {
 		time.Sleep(cfg.SleepBetweenWorkflowStarts)
 	}
 	<-chaosDone
+	var notCompleted []string
 	for _, we := range runs {
-		// Assert, not require: report every stuck workflow and still run the quiet period, so run.sh can
-		// find their lost tasks. run.sh looks for "did not complete" to tell them from other test failures.
-		s.Assert().NoError(we.Get(ctx, nil), "workflow %s did not complete", we.GetID())
+		if err := we.Get(ctx, nil); err != nil {
+			notCompleted = append(notCompleted, fmt.Sprintf("%s: %v", we.GetID(), err))
+		}
 	}
 
 	time.Sleep(cfg.SleepAfterAllWorkflows)
+	// lost tasks first, because they are the usual cause of workflows that did not complete
+	s.checkLostTasks(cfg)
+	s.Assert().Empty(notCompleted, "workflows did not complete")
+}
+
+// checkLostTasks fails the test if a task due before the last event never ran, and prints the timelines of the first
+// lostTaskTimelines lost tasks. With chaos the cutoff is lostTaskChaosMargin earlier, because a shard that moved in
+// the last seconds may still be loading, and its due tasks are still in flight.
+func (s *HistorySimulationSuite) checkLostTasks(cfg host.HistorySimulationConfig) {
+	events := simulation.RecordedEvents()
+	var cutoff time.Time
+	for _, e := range events {
+		if e.EventTime.After(cutoff) {
+			cutoff = e.EventTime
+		}
+	}
+	if cfg.Chaos.Duration > 0 {
+		cutoff = cutoff.Add(-lostTaskChaosMargin)
+	}
+	lost := findLostTasks(events, cutoff)
+	if len(lost) == 0 {
+		return
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "LOST TASKS: %d tasks were due before %s but never ran.\n", len(lost), cutoff.UTC().Format(time.RFC3339))
+	if cfg.Chaos.Duration > 0 {
+		fmt.Fprintf(&b, "Chaos seed: %d. Run again with HISTORY_SIMULATION_CHAOS_SEED=%d for the same host stops and starts.\n",
+			cfg.Chaos.Seed, cfg.Chaos.Seed)
+	}
+	fmt.Fprintf(&b, "Timelines of the first %d (times are UTC):\n", lostTaskTimelines)
+	for _, t := range lost[:min(lostTaskTimelines, len(lost))] {
+		b.WriteString(lostTaskTimeline(events, t))
+	}
+	s.Assert().Fail(b.String())
 }

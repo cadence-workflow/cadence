@@ -1,7 +1,7 @@
 # Stops history hosts as crash loops every 30s (±50%) for 5m30s, so shards move between hosts while workflows run.
 # A crash loop starts the host again within ~1s and stops it 24s later (see bounceUpTime): the host takes its shards
 # back while the host that took them over may still run them, and gives them back to that host at the second stop.
-# Then every host runs again for 2 minutes, and run.sh checks that every task due before the last 2 minutes ran.
+# Then every host runs again for 2 minutes, and the test checks that every task due before the last 2 minutes ran.
 enablearchival: false
 clusterno: 0
 messagingclientconfig:
