@@ -81,8 +81,11 @@ func (c Config) Validate() error {
 		return errors.New("chaos needs mintimebetweenkills between 0 and meantimebetweenkills")
 	case c.MinDowntime < 0 || c.MaxDowntime < c.MinDowntime:
 		return errors.New("chaos needs 0 <= mindowntime <= maxdowntime")
-	case c.CrashLoop.Probability < 0 || c.CrashLoop.Probability > 1:
+	// negated, so that NaN fails too
+	case !(c.CrashLoop.Probability >= 0 && c.CrashLoop.Probability <= 1):
 		return errors.New("chaos needs a crashloop probability between 0 and 1")
+	case c.CrashLoop.Uptime < 0 || c.CrashLoop.Downtime < 0:
+		return errors.New("chaos needs a crashloop uptime and downtime of at least 0")
 	}
 	return nil
 }

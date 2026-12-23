@@ -2,6 +2,7 @@ package chaos
 
 import (
 	"context"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -25,6 +26,9 @@ func TestConfigValidate(t *testing.T) {
 		{name: "negative min time between kills", change: func(c *Config) { c.MinTimeBetweenKills = -time.Second }, wantErr: true},
 		{name: "max downtime below min downtime", change: func(c *Config) { c.MinDowntime = 2 * time.Second }, wantErr: true},
 		{name: "crash loop probability above 1", change: func(c *Config) { c.CrashLoop.Probability = 1.5 }, wantErr: true},
+		{name: "crash loop probability NaN", change: func(c *Config) { c.CrashLoop.Probability = math.NaN() }, wantErr: true},
+		{name: "negative crash loop uptime", change: func(c *Config) { c.CrashLoop.Uptime = -time.Second }, wantErr: true},
+		{name: "negative crash loop downtime", change: func(c *Config) { c.CrashLoop.Downtime = -time.Second }, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
