@@ -3,7 +3,9 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/gogo/protobuf/proto"
@@ -16,8 +18,8 @@ import (
 )
 
 const (
-	// exportMaxOtherClusterRestarts limits the export restarts from the first page. The export starts again when
-	// a cluster refuses the page token because a different cluster made it, for example after a failover.
+	// exportMaxOtherClusterRestarts limits how many times the export starts again from the first page, when a cluster
+	// refuses the page token because a different cluster made it, for example after a failover
 	exportMaxOtherClusterRestarts = 3
 
 	exportTokenFromOtherClusterMessage = "NextPageToken is from a different cluster"
@@ -42,6 +44,11 @@ func ExportWorkflow(c *cli.Context) error {
 		value := c.Int64(FlagLastEventID)
 		lastEventID = &value
 	}
+	// check the value before the conversion to int32, so that a large value does not wrap
+	pageSize := c.Int(FlagPageSize)
+	if pageSize < 0 || pageSize > math.MaxInt32 {
+		return commoncli.Problem("Invalid page size: ", fmt.Errorf("the page size must be between 0 and %d, but it is %d", math.MaxInt32, pageSize))
+	}
 
 	client, err := getWorkflowClient(c)
 	if err != nil {
@@ -51,7 +58,7 @@ func ExportWorkflow(c *cli.Context) error {
 	exportData, err := exportWorkflowPages(c, client, &types.ExportWorkflowExecutionRequest{
 		Domain:      domain,
 		Execution:   &types.WorkflowExecution{WorkflowID: workflowID, RunID: c.String(FlagRunID)},
-		PageSize:    int32(c.Int(FlagPageSize)),
+		PageSize:    int32(pageSize),
 		LastEventID: lastEventID,
 	})
 	if err != nil {
@@ -120,19 +127,28 @@ func exportWorkflowPages(
 	}
 }
 
-// writeExportFile writes the file with mode 0600. The history can have sensitive data, so only the owner can
-// read the file. An existing file gets mode 0600 before the write.
+// writeExportFile writes the file atomically with mode 0600. The history can have sensitive data, so only the
+// owner can read the file. A failed write leaves an existing file unchanged.
 func writeExportFile(path string, data []byte) (retErr error) {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	file, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
 	}
-	defer func() { retErr = errors.Join(retErr, file.Close()) }()
-	if err := file.Chmod(0600); err != nil {
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, os.Remove(file.Name()))
+		}
+	}()
+	if _, err := file.Write(data); err != nil {
+		return errors.Join(err, file.Close())
+	}
+	if err := file.Sync(); err != nil {
+		return errors.Join(err, file.Close())
+	}
+	if err := file.Close(); err != nil {
 		return err
 	}
-	_, err = file.Write(data)
-	return err
+	return os.Rename(file.Name(), path)
 }
 
 func isExportTokenFromOtherClusterError(err error) bool {

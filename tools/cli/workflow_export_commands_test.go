@@ -2,6 +2,9 @@ package cli
 
 import (
 	"context"
+	"encoding/binary"
+	"hash/crc32"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -115,6 +118,14 @@ func TestExportWorkflow(t *testing.T) {
 			calls:      []exportCall{{resp: page("batch1", nil)}},
 			wantError:  "Failed to write the export file",
 		},
+		"error: negative page size": {
+			args:      []clitest.CliArgument{clitest.IntArgument(FlagPageSize, -1)},
+			wantError: "the page size must be between 0 and 2147483647, but it is -1",
+		},
+		"error: page size over the int32 limit": {
+			args:      []clitest.CliArgument{clitest.IntArgument(FlagPageSize, math.MaxInt32+1)},
+			wantError: "the page size must be between 0 and 2147483647, but it is 2147483648",
+		},
 		"error: server error on the first page": {
 			calls:     []exportCall{{err: &types.EntityNotExistsError{Message: "not found"}}},
 			wantError: "Failed to export workflow execution",
@@ -167,6 +178,11 @@ func TestExportWorkflow(t *testing.T) {
 			info, err := os.Stat(outputFile)
 			require.NoError(t, err)
 			assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
+			// no temp file stays after the rename
+			entries, err := os.ReadDir(filepath.Dir(outputFile))
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			assert.Equal(t, filepath.Base(outputFile), entries[0].Name())
 			data, err := os.ReadFile(outputFile)
 			require.NoError(t, err)
 			exportData, err := unmarshalExportData(data)
@@ -183,5 +199,10 @@ func TestExportWorkflow(t *testing.T) {
 }
 
 func testDataBlob(data string) *types.DataBlob {
-	return &types.DataBlob{EncodingType: types.EncodingTypeThriftRW.Ptr(), Data: []byte(data)}
+	return &types.DataBlob{EncodingType: types.EncodingTypeThriftRW.Ptr(), Data: []byte(data), Checksum: testChecksum([]byte(data))}
+}
+
+// testChecksum returns the CRC32 checksum of the data, in the format of a history batch checksum.
+func testChecksum(data []byte) []byte {
+	return binary.LittleEndian.AppendUint32(nil, crc32.ChecksumIEEE(data))
 }

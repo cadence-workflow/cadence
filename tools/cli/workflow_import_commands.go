@@ -2,8 +2,11 @@ package cli
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
+	"math"
 	"os"
 	"time"
 
@@ -14,6 +17,7 @@ import (
 	"go.uber.org/yarpc/yarpcerrors"
 
 	"github.com/uber/cadence/client/frontend"
+	"github.com/uber/cadence/common/constants"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/types"
 	protomapper "github.com/uber/cadence/common/types/mapper/proto"
@@ -79,8 +83,17 @@ func ImportWorkflow(c *cli.Context) error {
 		startParameters.WorkflowIDReusePolicy = policy
 	}
 	if c.IsSet(FlagExecutionTimeout) {
-		timeout := int32(c.Int(FlagExecutionTimeout))
+		// check the value before the conversion to int32, so that a large value does not wrap
+		rawTimeout := c.Int(FlagExecutionTimeout)
+		if rawTimeout <= 0 || rawTimeout > math.MaxInt32 {
+			return commoncli.Problem("Invalid execution timeout: ", fmt.Errorf("the timeout must be between 1 and %d seconds, but it is %d", math.MaxInt32, rawTimeout))
+		}
+		timeout := int32(rawTimeout)
 		startParameters.WorkflowExecutionTimeoutSeconds = &timeout
+	}
+	maxBatchesPerPage := c.Int(FlagPageSize)
+	if maxBatchesPerPage < 0 {
+		return commoncli.Problem("Invalid page size: ", fmt.Errorf("the page size must be 0 or more, but it is %d", maxBatchesPerPage))
 	}
 
 	workflowID := exportData.GetExecution().GetWorkflowID()
@@ -97,7 +110,7 @@ func ImportWorkflow(c *cli.Context) error {
 		Domain:          domain,
 		WorkflowID:      workflowID,
 		StartParameters: startParameters,
-	}, batches, c.Int(FlagPageSize))
+	}, batches, maxBatchesPerPage)
 	if err != nil {
 		return commoncli.Problem("Failed to import workflow execution: ", err)
 	}
@@ -134,13 +147,17 @@ func loadImportBatches(blobs []*types.DataBlob) ([]importBatch, int64, error) {
 	}
 	serializer := persistence.NewPayloadSerializer()
 	batches := make([]importBatch, 0, len(blobs))
-	lastEventID := int64(0)
+	lastEventID := constants.FirstEventID - 1
+	var lastEvent *types.HistoryEvent
 	for i, blob := range blobs {
 		if blob == nil {
 			return nil, 0, fmt.Errorf("history batch %d is not set", i)
 		}
 		if len(blob.Data) > importMaxPageBytes {
 			return nil, 0, fmt.Errorf("history batch %d has %d bytes, more than the import request limit of %d bytes", i, len(blob.Data), importMaxPageBytes)
+		}
+		if err := verifyImportBatchChecksum(blob, i); err != nil {
+			return nil, 0, err
 		}
 		events, err := serializer.DeserializeBatchEvents(persistence.NewDataBlobFromInternal(blob))
 		if err != nil {
@@ -149,10 +166,34 @@ func loadImportBatches(blobs []*types.DataBlob) ([]importBatch, int64, error) {
 		if len(events) == 0 {
 			return nil, 0, fmt.Errorf("history batch %d has no events", i)
 		}
+		// event IDs start at 1 and increase by 1, inside each batch and from one batch to the next
+		for _, event := range events {
+			if wantEventID := lastEventID + 1; event.ID != wantEventID {
+				return nil, 0, fmt.Errorf("history batch %d has event %d, but the next event must be %d", i, event.ID, wantEventID)
+			}
+			lastEventID = event.ID
+		}
 		batches = append(batches, importBatch{blob: blob, firstEventID: events[0].ID})
-		lastEventID = events[len(events)-1].ID
+		lastEvent = events[len(events)-1]
+	}
+	// the server finds a last event that is not an export stop event only when the last page arrives, so this check
+	// finds a file that was cut at a batch boundary before the import starts
+	if !lastEvent.IsExportStopEvent() {
+		return nil, 0, fmt.Errorf("the last event %d has type %v, and an import cannot end at it", lastEventID, lastEvent.GetEventType())
 	}
 	return batches, lastEventID, nil
+}
+
+// verifyImportBatchChecksum checks the CRC32 checksum of a batch. The server checks it too, but only when the page
+// with the batch arrives, so this check finds a damaged file before the import starts.
+func verifyImportBatchChecksum(blob *types.DataBlob, batchIndex int) error {
+	if len(blob.Checksum) != 4 {
+		return fmt.Errorf("history batch %d has a checksum of %d bytes, but it must have 4 bytes", batchIndex, len(blob.Checksum))
+	}
+	if expected, actual := binary.LittleEndian.Uint32(blob.Checksum), crc32.ChecksumIEEE(blob.Data); expected != actual {
+		return fmt.Errorf("history batch %d has checksum %d, but its data has checksum %d", batchIndex, expected, actual)
+	}
+	return nil
 }
 
 // importWorkflowPages imports the batches and completes the import. When the run of the import is not found, it

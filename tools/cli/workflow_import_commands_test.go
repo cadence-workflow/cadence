@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -215,6 +216,22 @@ func TestImportWorkflow(t *testing.T) {
 			},
 			wantError: "not found",
 		},
+		"error: execution timeout of 0": {
+			args:      []clitest.CliArgument{clitest.IntArgument(FlagExecutionTimeout, 0)},
+			wantError: "the timeout must be between 1 and 2147483647 seconds, but it is 0",
+		},
+		"error: negative execution timeout": {
+			args:      []clitest.CliArgument{clitest.IntArgument(FlagExecutionTimeout, -1)},
+			wantError: "the timeout must be between 1 and 2147483647 seconds, but it is -1",
+		},
+		"error: execution timeout over the int32 limit": {
+			args:      []clitest.CliArgument{clitest.IntArgument(FlagExecutionTimeout, math.MaxInt32+2)},
+			wantError: "the timeout must be between 1 and 2147483647 seconds, but it is 2147483649",
+		},
+		"error: negative page size": {
+			args:      []clitest.CliArgument{clitest.IntArgument(FlagPageSize, -1)},
+			wantError: "the page size must be 0 or more, but it is -1",
+		},
 		"error: invalid reuse policy": {
 			args:      []clitest.CliArgument{clitest.IntArgument(FlagWorkflowIDReusePolicy, 9)},
 			wantError: "Invalid workflow ID reuse policy",
@@ -344,6 +361,32 @@ func TestLoadImportBatches(t *testing.T) {
 		"error: no batches": {
 			wantError: "no history batches",
 		},
+		"error: first batch that does not start at event 1": {
+			blobs:     []*types.DataBlob{testEventBatch(t, 2, 3)},
+			wantError: "history batch 0 has event 2, but the next event must be 1",
+		},
+		"error: last event that is not an export stop event": {
+			blobs: []*types.DataBlob{
+				testEventBatch(t, 1, 2),
+				testEventBatchEndingWith(t, 3, 4, types.EventTypeActivityTaskScheduled),
+			},
+			wantError: "the last event 4 has type ActivityTaskScheduled, and an import cannot end at it",
+		},
+		"error: gap between batches": {
+			blobs:     []*types.DataBlob{testEventBatch(t, 1, 2), testEventBatch(t, 4, 5)},
+			wantError: "history batch 1 has event 4, but the next event must be 3",
+		},
+		"error: gap inside a batch": {
+			blobs: []*types.DataBlob{
+				testEventBatch(t, 1, 2),
+				testEventBatchWithIDs(t, types.EventTypeDecisionTaskStarted, 3, 5, 6),
+			},
+			wantError: "history batch 1 has event 5, but the next event must be 4",
+		},
+		"error: batches that overlap": {
+			blobs:     []*types.DataBlob{testEventBatch(t, 1, 3), testEventBatch(t, 3, 5)},
+			wantError: "history batch 1 has event 3, but the next event must be 4",
+		},
 		"error: batch that is not set": {
 			blobs:     []*types.DataBlob{testEventBatch(t, 1, 2), nil},
 			wantError: "history batch 1 is not set",
@@ -354,6 +397,21 @@ func TestLoadImportBatches(t *testing.T) {
 				Data:         make([]byte, importMaxPageBytes+1),
 			}},
 			wantError: "more than the import request limit",
+		},
+		"error: batch with no checksum": {
+			blobs: []*types.DataBlob{{
+				EncodingType: types.EncodingTypeThriftRW.Ptr(),
+				Data:         testEventBatch(t, 1, 2).Data,
+			}},
+			wantError: "history batch 0 has a checksum of 0 bytes, but it must have 4 bytes",
+		},
+		"error: batch with data that does not match its checksum": {
+			blobs: []*types.DataBlob{{
+				EncodingType: types.EncodingTypeThriftRW.Ptr(),
+				Data:         testEventBatch(t, 1, 2).Data,
+				Checksum:     testChecksum([]byte("other data")),
+			}},
+			wantError: "history batch 0 has checksum",
 		},
 		"error: batch that cannot be read": {
 			blobs:     []*types.DataBlob{testDataBlob("not a batch")},
@@ -426,15 +484,38 @@ func setImportRetryInitialWait(t *testing.T, wait time.Duration) {
 	t.Cleanup(func() { importRetryInitialWait = previous })
 }
 
-// testEventBatch returns a serialized batch with the events from firstEventID to lastEventID.
+// testEventBatch returns a serialized batch with the events from firstEventID to lastEventID. The last event is a
+// decision task started event, so that an import can end at it.
 func testEventBatch(t *testing.T, firstEventID, lastEventID int64) *types.DataBlob {
-	events := make([]*types.HistoryEvent, 0, lastEventID-firstEventID+1)
+	return testEventBatchEndingWith(t, firstEventID, lastEventID, types.EventTypeDecisionTaskStarted)
+}
+
+// testEventBatchEndingWith returns a serialized batch with the events from firstEventID to lastEventID. The last
+// event has the type lastEventType, and the other events are markers.
+func testEventBatchEndingWith(t *testing.T, firstEventID, lastEventID int64, lastEventType types.EventType) *types.DataBlob {
+	ids := make([]int64, 0, lastEventID-firstEventID+1)
 	for id := firstEventID; id <= lastEventID; id++ {
-		events = append(events, &types.HistoryEvent{ID: id, EventType: types.EventTypeMarkerRecorded.Ptr()})
+		ids = append(ids, id)
+	}
+	return testEventBatchWithIDs(t, lastEventType, ids...)
+}
+
+// testEventBatchWithIDs returns a serialized batch with events that have the IDs in ids. The last event has the
+// type lastEventType, and the other events are markers.
+func testEventBatchWithIDs(t *testing.T, lastEventType types.EventType, ids ...int64) *types.DataBlob {
+	events := make([]*types.HistoryEvent, 0, len(ids))
+	for i, id := range ids {
+		eventType := types.EventTypeMarkerRecorded
+		if i == len(ids)-1 {
+			eventType = lastEventType
+		}
+		events = append(events, &types.HistoryEvent{ID: id, EventType: eventType.Ptr()})
 	}
 	blob, err := persistence.NewPayloadSerializer().SerializeBatchEvents(events, constants.EncodingTypeThriftRW)
 	require.NoError(t, err)
-	return blob.ToInternal()
+	result := blob.ToInternal()
+	result.Checksum = testChecksum(result.Data)
+	return result
 }
 
 func testEventBatchFirstID(t *testing.T, blob *types.DataBlob) int64 {
