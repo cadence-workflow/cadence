@@ -438,27 +438,36 @@ func (tr *taskReader) completeTask(task *persistence.TaskInfo, err error) {
 }
 
 func (tr *taskReader) newDispatchContext(task *InternalTask, isolationDuration time.Duration) (context.Context, context.CancelFunc) {
+	// Isolated tasks keep the original path untouched: one deadline covers both
+	// waiting for a token and matching.
+	if task.isolationGroup != defaultTaskBufferIsolationGroup {
+		return tr.newIsolatedDispatchContext(isolationDuration)
+	}
+	domainEntry, err := tr.domainCache.GetDomainByID(tr.taskListID.GetDomainID())
+	if err == nil && !domainEntry.IsActiveIn(tr.clusterMetadata.GetCurrentClusterName()) {
+		return tr.cancelCtx, func() {}
+	}
+	// MustOffer starts the default buffer's timeout after the limiter grants a token.
+	task.dispatchTimeout = tr.config.AsyncTaskDispatchTimeout()
+	if task.dispatchTimeout <= 0 {
+		task.dispatchTimeout = dynamicproperties.DurationKeys[dynamicproperties.AsyncTaskDispatchTimeout].DefaultValue
+	}
+	return tr.cancelCtx, func() {}
+}
+
+func (tr *taskReader) newIsolatedDispatchContext(isolationDuration time.Duration) (context.Context, context.CancelFunc) {
 	rps := float64(tr.rateLimit())
-	if task.isolationGroup != "" || rps > 1e-7 { // 1e-7 is a random number chosen to avoid overflow, normally user don't set such a low rps
-		domainEntry, err := tr.domainCache.GetDomainByID(tr.taskListID.GetDomainID())
-		// If the lookup fails, assume the domain is active and bound dispatch.
-		if err == nil {
-			if !domainEntry.IsActiveIn(tr.clusterMetadata.GetCurrentClusterName()) {
-				return tr.cancelCtx, func() {}
-			}
-			tr.logger.Debug("domain is active in the current cluster, setting timeout",
-				tag.WorkflowDomainName(domainEntry.GetInfo().Name),
-			)
-		}
-		// Isolated tasks keep their existing deadline across both waiting and matching.
-		if task.isolationGroup != defaultTaskBufferIsolationGroup {
-			return context.WithTimeout(tr.cancelCtx, tr.getDispatchTimeout(rps, isolationDuration))
-		}
-		// MustOffer starts the default buffer's timeout after the limiter grants a token.
-		task.dispatchTimeout = tr.config.AsyncTaskDispatchTimeout()
-		if task.dispatchTimeout <= 0 {
-			task.dispatchTimeout = dynamicproperties.DurationKeys[dynamicproperties.AsyncTaskDispatchTimeout].DefaultValue
-		}
+	timeout := tr.getDispatchTimeout(rps, isolationDuration)
+	domainEntry, err := tr.domainCache.GetDomainByID(tr.taskListID.GetDomainID())
+	if err != nil {
+		// we don't know if the domain is active in the current cluster, assume it is active and set the timeout
+		return context.WithTimeout(tr.cancelCtx, timeout)
+	}
+	if domainEntry.IsActiveIn(tr.clusterMetadata.GetCurrentClusterName()) {
+		tr.logger.Debug("domain is active in the current cluster, setting timeout",
+			tag.WorkflowDomainName(domainEntry.GetInfo().Name),
+		)
+		return context.WithTimeout(tr.cancelCtx, timeout)
 	}
 	return tr.cancelCtx, func() {}
 }
