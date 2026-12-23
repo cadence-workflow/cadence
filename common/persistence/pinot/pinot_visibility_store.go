@@ -769,17 +769,18 @@ func (v *pinotVisibilityStore) getCountWorkflowExecutionsQuery(tableName string,
 	// need to add Domain ID
 	query.filters.addEqual(DomainID, request.DomainUUID)
 
-	requestQuery := strings.TrimSpace(request.Query)
+	requestQuery, err := normalizePinotQuery(request.Query)
+	if err != nil {
+		return "", err
+	}
 
 	// if customized query is empty, directly return
 	if requestQuery == "" {
 		return query.String(), nil
 	}
 
-	requestQuery = filterPrefix(requestQuery)
-
 	comparExpr, _ := parseOrderBy(requestQuery)
-	comparExpr, err := v.pinotQueryValidator.ValidateQuery(comparExpr)
+	comparExpr, err = v.pinotQueryValidator.ValidateQuery(comparExpr)
 	if err != nil {
 		return "", &types.BadRequestError{Message: fmt.Sprintf("pinot query validator error: %s, query: %s", err.Error(), request.Query)}
 	}
@@ -807,7 +808,10 @@ func (v *pinotVisibilityStore) getListWorkflowExecutionsByQueryQuery(tableName s
 	// need to add Domain ID
 	query.filters.addEqual(DomainID, request.DomainUUID)
 
-	requestQuery := strings.TrimSpace(request.Query)
+	requestQuery, err := normalizePinotQuery(request.Query)
+	if err != nil {
+		return "", err
+	}
 
 	// if customized query is empty, directly return
 	if requestQuery == "" {
@@ -815,7 +819,6 @@ func (v *pinotVisibilityStore) getListWorkflowExecutionsByQueryQuery(tableName s
 		return query.String(), nil
 	}
 
-	requestQuery = filterPrefix(requestQuery)
 	if common.IsJustOrderByClause(requestQuery) {
 		query.concatSorter(requestQuery)
 		query.addOffsetAndLimits(token.From, request.PageSize)
@@ -843,6 +846,20 @@ func (v *pinotVisibilityStore) getListWorkflowExecutionsByQueryQuery(tableName s
 
 	query.addOffsetAndLimits(token.From, request.PageSize)
 	return query.String(), nil
+}
+
+func normalizePinotQuery(query string) (string, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return "", nil
+	}
+
+	// A malformed attribute must not turn a filtered request into a domain-wide query.
+	filtered := filterPrefix(query)
+	if strings.TrimSpace(filtered) == "" {
+		return "", &types.BadRequestError{Message: "Invalid Pinot query: empty search attribute"}
+	}
+	return filtered, nil
 }
 
 func filterPrefix(query string) string {
@@ -918,7 +935,7 @@ func parseOrderBy(element string) (string, string) {
 	}
 
 	// case 2: when last element is a string
-	if element[len(element)-1] == '\'' || element[len(element)-1] == '"' {
+	if strings.HasSuffix(element, "'") || strings.HasSuffix(element, `"`) {
 		return element, ""
 	}
 
