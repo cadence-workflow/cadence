@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/pborman/uuid"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/uber/cadence/common"
@@ -88,5 +87,8 @@ func TestStopAndStartHistoryHost(t *testing.T) {
 
 	s.TestCluster.StartHistoryHost(0)
 	waitForShards([]int{0, 1, 2})
-	assert.NotEmpty(t, ownedShards([]int{0})[hosts[0].GetAddress()], "the started host owns shards again")
+	// hosts 1 and 2 alone can cover every shard, so wait until host 0 has taken some back
+	require.Eventually(t, func() bool {
+		return len(ownedShards([]int{0})[hosts[0].GetAddress()]) > 0
+	}, 30*time.Second, 200*time.Millisecond, "the started host owns shards again")
 }
