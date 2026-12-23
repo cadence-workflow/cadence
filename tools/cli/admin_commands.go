@@ -685,9 +685,13 @@ func AdminRefreshWorkflowTasks(c *cli.Context) error {
 		return err
 	}
 
-	domain, err := getRequiredOption(c, FlagDomain)
-	if err != nil {
-		return commoncli.Problem("Required flag not found", err)
+	domain := c.String(FlagDomain)
+	domainID := c.String(FlagDomainID)
+	if domain == "" && domainID == "" {
+		return commoncli.Problem("Required flag not found", fmt.Errorf("either --domain or --domain_id must be specified"))
+	}
+	if domain != "" && domainID != "" {
+		return commoncli.Problem("Invalid flag combination", fmt.Errorf("cannot specify both --domain and --domain_id"))
 	}
 	wid, err := getRequiredOption(c, FlagWorkflowID)
 	if err != nil {
@@ -699,6 +703,23 @@ func AdminRefreshWorkflowTasks(c *cli.Context) error {
 	defer cancel()
 	if err != nil {
 		return commoncli.Problem("Error in creating context: ", err)
+	}
+
+	if domain == "" {
+		frontendClient, err := getDeps(c).ServerFrontendClient(c)
+		if err != nil {
+			return err
+		}
+		resp, err := frontendClient.DescribeDomain(ctx, &types.DescribeDomainRequest{
+			UUID: common.StringPtr(domainID),
+		})
+		if err != nil {
+			return commoncli.Problem("Describe domain failed", err)
+		}
+		if resp.GetDomainInfo() == nil || resp.DomainInfo.Name == "" {
+			return commoncli.Problem("Describe domain failed", fmt.Errorf("domain info missing in DescribeDomain response"))
+		}
+		domain = resp.DomainInfo.Name
 	}
 	err = adminClient.RefreshWorkflowTasks(ctx, &types.RefreshWorkflowTasksRequest{
 		Domain: domain,
