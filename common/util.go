@@ -485,8 +485,8 @@ func ValidateRetryPolicy(policy *types.RetryPolicy) error {
 	if policy.GetInitialIntervalInSeconds() <= 0 {
 		return &types.BadRequestError{Message: "InitialIntervalInSeconds must be greater than 0 on retry policy."}
 	}
-	if policy.GetBackoffCoefficient() < 1 {
-		return &types.BadRequestError{Message: "BackoffCoefficient cannot be less than 1 on retry policy."}
+	if coefficient := policy.GetBackoffCoefficient(); math.IsNaN(coefficient) || math.IsInf(coefficient, 0) || coefficient < 1 {
+		return &types.BadRequestError{Message: "BackoffCoefficient must be a finite number greater than or equal to 1 on retry policy."}
 	}
 	if policy.GetMaximumIntervalInSeconds() < 0 {
 		return &types.BadRequestError{Message: "MaximumIntervalInSeconds cannot be less than 0 on retry policy."}
