@@ -16,6 +16,12 @@ func init() {
 const (
 	EventNameCreateHistoryTask  = "Create History Task"
 	EventNameExecuteHistoryTask = "Execute History Task"
+
+	// The events below let a developer rebuild the shard ownership timeline of a lost task.
+	EventNameShardAcquired       = "Shard Acquired"
+	EventNameShardClosed         = "Shard Closed"
+	EventNameHistoryHostStopping = "History Host Stopping"
+	EventNameHistoryHostStarted  = "History Host Started"
 )
 
 type E struct {

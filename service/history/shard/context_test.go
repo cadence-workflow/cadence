@@ -52,6 +52,7 @@ import (
 	"github.com/uber/cadence/service/history/engine"
 	"github.com/uber/cadence/service/history/events"
 	"github.com/uber/cadence/service/history/resource"
+	"github.com/uber/cadence/service/history/simulation"
 )
 
 const (
@@ -2467,6 +2468,63 @@ func TestShardedHistoryTaskDLQWriterAckLevel(t *testing.T) {
 				}
 			}
 			assert.Equal(t, tc.wantManagerCalls, managerCalls)
+		})
+	}
+}
+
+// TestGetEventsFromWorkflowWrites checks the simulation events built from the tasks of a workflow write.
+func TestGetEventsFromWorkflowWrites(t *testing.T) {
+	task := &persistence.UserTimerTask{
+		WorkflowIdentifier: persistence.WorkflowIdentifier{DomainID: "domain", WorkflowID: "workflow", RunID: "run"},
+		TaskData:           persistence.TaskData{TaskID: 7, VisibilityTimestamp: time.Unix(10, 0)},
+	}
+	tasks := map[persistence.HistoryTaskCategory][]persistence.Task{persistence.HistoryTaskCategoryTimer: {task}}
+	created := []simulation.E{{
+		EventName:  simulation.EventNameCreateHistoryTask,
+		Host:       "host",
+		ShardID:    3,
+		DomainID:   "domain",
+		WorkflowID: "workflow",
+		RunID:      "run",
+		Payload: map[string]any{
+			"task_category": "timer",
+			"task_type":     persistence.TaskTypeUserTimer,
+			"task_key":      task.GetTaskKey(),
+			"range_id":      int64(5),
+		},
+	}}
+	tests := []struct {
+		name   string
+		events func(*contextImpl) []simulation.E
+		want   []simulation.E
+	}{
+		{
+			name: "snapshot",
+			events: func(s *contextImpl) []simulation.E {
+				return s.getEventsFromWorkflowSnapshot(&persistence.WorkflowSnapshot{TasksByCategory: tasks})
+			},
+			want: created,
+		},
+		{
+			name: "mutation",
+			events: func(s *contextImpl) []simulation.E {
+				return s.getEventsFromWorkflowMutation(&persistence.WorkflowMutation{TasksByCategory: tasks})
+			},
+			want: created,
+		},
+		{
+			name:   "nil snapshot",
+			events: func(s *contextImpl) []simulation.E { return s.getEventsFromWorkflowSnapshot(nil) },
+		},
+		{
+			name:   "nil mutation",
+			events: func(s *contextImpl) []simulation.E { return s.getEventsFromWorkflowMutation(nil) },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &contextImpl{shardID: 3, rangeID: 5, config: &config.Config{HostName: "host"}}
+			assert.Equal(t, tt.want, tt.events(s))
 		})
 	}
 }
