@@ -22,6 +22,7 @@ package backoff
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 	"strconv"
 	"testing"
@@ -253,4 +254,22 @@ func TestCronWithBufferOneCronWorkflow(t *testing.T) {
 				idx, tt.description, tt.startTime, tt.closeTime)
 		})
 	}
+}
+
+func TestGetBackoffForNextSchedule_MaxJitterStartSeconds(t *testing.T) {
+	sched, err := ValidateSchedule("* * * * *")
+	require.NoError(t, err)
+	start := time.Date(2018, 12, 17, 8, 0, 0, 0, time.UTC)
+
+	// math.MaxInt32 used to overflow to a negative value when adding 1 in
+	// int32, which panicked in the random call.
+	backoff, err := GetBackoffForNextSchedule(sched, start, start, math.MaxInt32, types.CronOverlapPolicySkipped)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, backoff, time.Duration(0))
+	require.LessOrEqual(t, backoff, time.Minute+time.Duration(math.MaxInt32)*time.Second)
+
+	seconds, err := GetBackoffForNextScheduleInSeconds("* * * * *", start, start, math.MaxInt32, types.CronOverlapPolicySkipped)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, seconds, int32(0))
+	require.LessOrEqual(t, seconds, int32(math.MaxInt32))
 }
