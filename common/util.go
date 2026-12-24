@@ -533,13 +533,16 @@ func CreateHistoryStartWorkflowRequest(
 	// The following condition guarantees two things:
 	// - The logic is only triggered when the user specifies a first run timestamp
 	// - AND that timestamp is only triggered ONCE hence not interfering with other scheduling logic
+	//
+	// FirstDecisionTaskBackoffSeconds is an int32, so a start further away than
+	// math.MaxInt32 seconds (about 68 years) is capped instead of wrapping to a
+	// negative, immediate start.
 	if firstRunAtTimestamp > now.UnixNano() {
-		firstDecisionTaskBackoffSeconds = int32((firstRunAtTimestamp - now.UnixNano()) / int64(time.Second))
+		firstDecisionTaskBackoffSeconds = int32(min((firstRunAtTimestamp-now.UnixNano())/int64(time.Second), math.MaxInt32))
 	} else {
 		if len(startRequest.GetCronSchedule()) > 0 {
 			delayedStartTime := now.Add(time.Second * time.Duration(delayStartSeconds))
-			var err error
-			firstDecisionTaskBackoffSeconds, err = backoff.GetBackoffForNextScheduleInSeconds(
+			cronBackoffSeconds, err := backoff.GetBackoffForNextScheduleInSeconds(
 				startRequest.GetCronSchedule(), delayedStartTime, delayedStartTime, jitterStartSeconds, startRequest.GetCronOverlapPolicy())
 			if err != nil {
 				return nil, err
@@ -547,7 +550,7 @@ func CreateHistoryStartWorkflowRequest(
 
 			// backoff seconds was calculated based on delayed start time, so we need to
 			// add the delayStartSeconds to that backoff.
-			firstDecisionTaskBackoffSeconds += delayStartSeconds
+			firstDecisionTaskBackoffSeconds = int32(min(int64(cronBackoffSeconds)+int64(delayStartSeconds), math.MaxInt32))
 		} else if jitterStartSeconds > 0 {
 			// Add a random jitter to start time, if requested.
 			firstDecisionTaskBackoffSeconds += rand.Int31n(jitterStartSeconds + 1)
@@ -557,13 +560,19 @@ func CreateHistoryStartWorkflowRequest(
 	histRequest.FirstDecisionTaskBackoffSeconds = Int32Ptr(firstDecisionTaskBackoffSeconds)
 
 	if startRequest.RetryPolicy != nil && startRequest.RetryPolicy.GetExpirationIntervalInSeconds() > 0 {
-		expirationInSeconds := startRequest.RetryPolicy.GetExpirationIntervalInSeconds() + firstDecisionTaskBackoffSeconds
-		// expirationTime calculates from first decision task schedule to the end of the workflow
-		deadline := now.Add(time.Duration(expirationInSeconds) * time.Second)
+		deadline := RetryExpirationTime(now, startRequest.RetryPolicy.GetExpirationIntervalInSeconds(), firstDecisionTaskBackoffSeconds)
 		histRequest.ExpirationTimestamp = Int64Ptr(deadline.Round(time.Millisecond).UnixNano())
 	}
 
 	return histRequest, nil
+}
+
+// RetryExpirationTime returns when a retry policy's expiration interval ends.
+// The interval starts when the first decision task is scheduled, after
+// backoffSeconds. The sum is computed in 64 bits because each operand can be
+// up to math.MaxInt32.
+func RetryExpirationTime(now time.Time, expirationIntervalSeconds, backoffSeconds int32) time.Time {
+	return now.Add(time.Duration(int64(expirationIntervalSeconds)+int64(backoffSeconds)) * time.Second)
 }
 
 // CheckEventBlobSizeLimit checks if a blob data exceeds limits. It logs a warning if it exceeds warnLimit,
