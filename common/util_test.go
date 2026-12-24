@@ -414,6 +414,100 @@ func TestCreateHistoryStartWorkflowRequest_ExpirationTimeWithoutCron(t *testing.
 	require.True(t, delta < 62*time.Second)
 }
 
+func TestCreateHistoryStartWorkflowRequest_LongBackoffs(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tests := map[string]struct {
+		request        *types.StartWorkflowExecutionRequest
+		wantBackoff    int32
+		wantExpiration time.Time
+	}{
+		"first run at the int32 limit": {
+			request: &types.StartWorkflowExecutionRequest{
+				FirstRunAtTimeStamp: Int64Ptr(now.Add(math.MaxInt32 * time.Second).UnixNano()),
+			},
+			wantBackoff: math.MaxInt32,
+		},
+		"first run beyond the int32 limit is capped": {
+			request: &types.StartWorkflowExecutionRequest{
+				FirstRunAtTimeStamp: Int64Ptr(now.Add((math.MaxInt32 + 1) * time.Second).UnixNano()),
+			},
+			wantBackoff: math.MaxInt32,
+		},
+		"delay plus cron beyond the int32 limit is capped": {
+			request: &types.StartWorkflowExecutionRequest{
+				DelayStartSeconds: Int32Ptr(math.MaxInt32 - 60),
+				CronSchedule:      "@hourly",
+			},
+			wantBackoff: math.MaxInt32,
+		},
+		"capped first run with retry expiration": {
+			request: &types.StartWorkflowExecutionRequest{
+				FirstRunAtTimeStamp: Int64Ptr(now.Add(100 * 365 * 24 * time.Hour).UnixNano()),
+				RetryPolicy:         &types.RetryPolicy{ExpirationIntervalInSeconds: 60},
+			},
+			wantBackoff:    math.MaxInt32,
+			wantExpiration: now.Add((math.MaxInt32 + 60) * time.Second),
+		},
+		"maximum retry expiration with cron": {
+			request: &types.StartWorkflowExecutionRequest{
+				CronSchedule: "@hourly",
+				RetryPolicy:  &types.RetryPolicy{ExpirationIntervalInSeconds: math.MaxInt32},
+			},
+			wantBackoff:    3600,
+			wantExpiration: now.Add((math.MaxInt32 + 3600) * time.Second),
+		},
+		"retry expiration plus start delay": {
+			request: &types.StartWorkflowExecutionRequest{
+				DelayStartSeconds: Int32Ptr(2_000_000_000),
+				RetryPolicy:       &types.RetryPolicy{ExpirationIntervalInSeconds: 1_000_000_000},
+			},
+			wantBackoff:    2_000_000_000,
+			wantExpiration: now.Add(3_000_000_000 * time.Second),
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			result, err := CreateHistoryStartWorkflowRequest("domain", tt.request, now, nil)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantBackoff, result.GetFirstDecisionTaskBackoffSeconds())
+			if tt.wantExpiration.IsZero() {
+				assert.Nil(t, result.ExpirationTimestamp)
+			} else {
+				assert.Equal(t, tt.wantExpiration.UnixNano(), result.GetExpirationTimestamp())
+			}
+		})
+	}
+}
+
+func TestRetryExpirationTime(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tests := map[string]struct {
+		expirationIntervalSeconds int32
+		backoffSeconds            int32
+		want                      time.Time
+	}{
+		"no backoff": {
+			expirationIntervalSeconds: 60,
+			want:                      now.Add(time.Minute),
+		},
+		"counted from the first decision task": {
+			expirationIntervalSeconds: 60,
+			backoffSeconds:            3600,
+			want:                      now.Add(time.Hour + time.Minute),
+		},
+		"sum beyond int32": {
+			expirationIntervalSeconds: math.MaxInt32,
+			backoffSeconds:            math.MaxInt32,
+			want:                      now.Add(2 * math.MaxInt32 * time.Second),
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, RetryExpirationTime(now, tt.expirationIntervalSeconds, tt.backoffSeconds))
+		})
+	}
+}
+
 func TestConvertIndexedValueTypeToInternalType(t *testing.T) {
 	values := []types.IndexedValueType{types.IndexedValueTypeString, types.IndexedValueTypeKeyword, types.IndexedValueTypeInt, types.IndexedValueTypeDouble, types.IndexedValueTypeBool, types.IndexedValueTypeDatetime}
 	for _, expected := range values {
