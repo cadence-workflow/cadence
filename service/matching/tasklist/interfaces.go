@@ -78,7 +78,7 @@ type (
 		GetTask(ctx context.Context, maxDispatchPerSecond *float64) (*InternalTask, error)
 		// DispatchTask dispatches a task to a poller. When there are no pollers to pick
 		// up the task, this method will return error. Task will not be persisted to db
-		DispatchTask(ctx context.Context, task *InternalTask) error
+		DispatchTask(ctx context.Context, task *InternalTask, matchTimeout time.Duration) error
 		// DispatchQueryTask will dispatch query to local or remote poller. If forwarded then result or error is returned,
 		// if dispatched to local poller then nil and nil is returned.
 		DispatchQueryTask(ctx context.Context, taskID string, request *types.MatchingQueryWorkflowRequest) (*types.MatchingQueryWorkflowResponse, error)
@@ -103,7 +103,7 @@ type (
 		Offer(ctx context.Context, task *InternalTask) (bool, error)
 		OfferOrTimeout(ctx context.Context, startT time.Time, task *InternalTask) (bool, error)
 		OfferQuery(ctx context.Context, task *InternalTask) (*types.MatchingQueryWorkflowResponse, error)
-		MustOffer(ctx context.Context, task *InternalTask) error
+		MustOffer(ctx context.Context, task *InternalTask, matchTimeout time.Duration) error
 		Poll(ctx context.Context, isolationGroup string) (*InternalTask, error)
 		PollForQuery(ctx context.Context) (*InternalTask, error)
 		RefreshCancelContext()

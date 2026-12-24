@@ -223,17 +223,17 @@ func (mr *MockManagerMockRecorder) DispatchQueryTask(ctx, taskID, request any) *
 }
 
 // DispatchTask mocks base method.
-func (m *MockManager) DispatchTask(ctx context.Context, task *InternalTask) error {
+func (m *MockManager) DispatchTask(ctx context.Context, task *InternalTask, matchTimeout time.Duration) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DispatchTask", ctx, task)
+	ret := m.ctrl.Call(m, "DispatchTask", ctx, task, matchTimeout)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // DispatchTask indicates an expected call of DispatchTask.
-func (mr *MockManagerMockRecorder) DispatchTask(ctx, task any) *gomock.Call {
+func (mr *MockManagerMockRecorder) DispatchTask(ctx, task, matchTimeout any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DispatchTask", reflect.TypeOf((*MockManager)(nil).DispatchTask), ctx, task)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DispatchTask", reflect.TypeOf((*MockManager)(nil).DispatchTask), ctx, task, matchTimeout)
 }
 
 // GetAllPollerInfo mocks base method.
@@ -468,17 +468,17 @@ func (mr *MockTaskMatcherMockRecorder) DisconnectBlockedPollers() *gomock.Call {
 }
 
 // MustOffer mocks base method.
-func (m *MockTaskMatcher) MustOffer(ctx context.Context, task *InternalTask) error {
+func (m *MockTaskMatcher) MustOffer(ctx context.Context, task *InternalTask, matchTimeout time.Duration) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "MustOffer", ctx, task)
+	ret := m.ctrl.Call(m, "MustOffer", ctx, task, matchTimeout)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // MustOffer indicates an expected call of MustOffer.
-func (mr *MockTaskMatcherMockRecorder) MustOffer(ctx, task any) *gomock.Call {
+func (mr *MockTaskMatcherMockRecorder) MustOffer(ctx, task, matchTimeout any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MustOffer", reflect.TypeOf((*MockTaskMatcher)(nil).MustOffer), ctx, task)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MustOffer", reflect.TypeOf((*MockTaskMatcher)(nil).MustOffer), ctx, task, matchTimeout)
 }
 
 // Offer mocks base method.

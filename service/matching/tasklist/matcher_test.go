@@ -409,7 +409,7 @@ func (t *MatcherTestSuite) TestMustOfferLocalMatch() {
 
 	task := newInternalTask(t.newTaskInfo(), nil, types.TaskSourceHistory, "", false, "")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	err := t.matcher.MustOffer(ctx, task)
+	err := t.matcher.MustOffer(ctx, task, 0)
 	cancel()
 	wait()
 	t.NoError(err)
@@ -428,7 +428,7 @@ func (t *MatcherTestSuite) TestIsolationMustOfferLocalMatch() {
 
 	task := newInternalTask(t.newTaskInfo(), nil, types.TaskSourceHistory, "", false, "dca1")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	err := t.matcher.MustOffer(ctx, task)
+	err := t.matcher.MustOffer(ctx, task, 0)
 	cancel()
 	wait()
 	t.NoError(err)
@@ -487,7 +487,7 @@ func (t *MatcherTestSuite) TestMustOfferRemoteMatch() {
 	})
 	<-forwardPollSigC
 
-	t.NoError(t.matcher.MustOffer(ctx, task))
+	t.NoError(t.matcher.MustOffer(ctx, task, 0))
 	cancel()
 	wait()
 	pollResultMu.Lock()
@@ -516,7 +516,7 @@ func (t *MatcherTestSuite) TestMustOfferRemoteRateLimit() {
 		t.client.EXPECT().AddDecisionTask(gomock.Any(), gomock.Any()).Return(&types.AddDecisionTaskResponse{}, nil)
 		task := newInternalTask(t.newTaskInfo(), completionFunc, types.TaskSourceDbBacklog, "", false, "")
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		t.NoError(t.matcher.MustOffer(ctx, task))
+		t.NoError(t.matcher.MustOffer(ctx, task, 0))
 		cancel()
 	}
 }
@@ -574,7 +574,7 @@ func (t *MatcherTestSuite) TestIsolationMustOfferRemoteMatch() {
 	})
 	<-forwardPollSigC
 
-	t.NoError(t.matcher.MustOffer(ctx, task))
+	t.NoError(t.matcher.MustOffer(ctx, task, 0))
 	cancel()
 	wait()
 	pollResultMu.Lock()
@@ -885,7 +885,7 @@ func (t *MatcherTestSuite) TestMustOffer_ContextExpiredFirstAttempt() {
 
 	task := newInternalTask(t.newTaskInfo(), nil, types.TaskSourceHistory, "", false, "")
 
-	err := t.matcher.MustOffer(ctx, task)
+	err := t.matcher.MustOffer(ctx, task, 0)
 
 	t.ErrorIs(err, context.DeadlineExceeded)
 }
@@ -901,7 +901,7 @@ func (t *MatcherTestSuite) TestMustOffer_ContextExpiredAfterFirstAttempt() {
 
 	task := newInternalTask(t.newTaskInfo(), nil, types.TaskSourceHistory, "", false, "")
 
-	err := t.matcher.MustOffer(ctx, task)
+	err := t.matcher.MustOffer(ctx, task, 0)
 
 	t.ErrorIs(err, context.DeadlineExceeded)
 }
@@ -929,7 +929,7 @@ func (t *MatcherTestSuite) TestMustOffer_LocalMatchAfterChildCtxExpired() {
 		}
 	}()
 
-	err := t.matcher.MustOffer(ctx, task)
+	err := t.matcher.MustOffer(ctx, task, 0)
 
 	t.NoError(err)
 }
@@ -963,7 +963,7 @@ func (t *MatcherTestSuite) TestMustOffer_LocalMatchAfterForwardError() {
 		}
 	}()
 
-	err := t.matcher.MustOffer(ctx, task)
+	err := t.matcher.MustOffer(ctx, task, 0)
 
 	t.NoError(err)
 }
@@ -994,7 +994,7 @@ func (t *MatcherTestSuite) TestMustOffer_ContextExpiredAfterForwardError() {
 		cancel()
 	}()
 
-	err := t.matcher.MustOffer(ctx, task)
+	err := t.matcher.MustOffer(ctx, task, 0)
 	t.ErrorIs(err, context.Canceled)
 	t.ErrorContains(err, "failed to offer task:")
 }

@@ -631,7 +631,9 @@ func (c *taskListManagerImpl) AddTask(ctx context.Context, params AddTaskParams)
 // up the task or if the rate limit is exceeded, this method will return error. Task
 // *will not* be persisted to db. On the passive side, dispatches the task to the taskCompleter; it will attempt
 // to complete the task if it has already been started.
-func (c *taskListManagerImpl) DispatchTask(ctx context.Context, task *InternalTask) error {
+//
+// matchTimeout bounds the search for a poller once the rate limiter has granted a token, see TaskMatcher.MustOffer.
+func (c *taskListManagerImpl) DispatchTask(ctx context.Context, task *InternalTask, matchTimeout time.Duration) error {
 	// check if this is the active cluster for the domain
 	domainEntry, err := c.domainCache.GetDomainByID(task.Event.TaskInfo.DomainID)
 	if err != nil {
@@ -645,14 +647,14 @@ func (c *taskListManagerImpl) DispatchTask(ctx context.Context, task *InternalTa
 			tag.WorkflowID(task.Event.TaskInfo.WorkflowID),
 			tag.WorkflowRunID(task.Event.TaskInfo.RunID),
 		)
-		return c.matcher.MustOffer(ctx, task)
+		return c.matcher.MustOffer(ctx, task, matchTimeout)
 	}
 
 	// optional configuration to enable cleanup of tasks, in the standby cluster, that have already been started
 	if c.config.EnableStandbyTaskCompletion() && !domainEntry.GetReplicationConfig().IsActiveActive() {
 		if err := c.taskCompleter.CompleteTaskIfStarted(ctx, task); err != nil {
 			if errors.Is(err, errDomainIsActive) {
-				return c.matcher.MustOffer(ctx, task)
+				return c.matcher.MustOffer(ctx, task, matchTimeout)
 			}
 			return err
 		}
@@ -660,7 +662,7 @@ func (c *taskListManagerImpl) DispatchTask(ctx context.Context, task *InternalTa
 		return nil
 	}
 
-	return c.matcher.MustOffer(ctx, task)
+	return c.matcher.MustOffer(ctx, task, matchTimeout)
 }
 
 // DispatchQueryTask will dispatch query to local or remote poller. If forwarded then result or error is returned,

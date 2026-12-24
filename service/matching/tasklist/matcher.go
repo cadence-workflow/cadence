@@ -314,7 +314,11 @@ func (tm *taskMatcherImpl) OfferQuery(ctx context.Context, task *InternalTask) (
 
 // MustOffer blocks until a consumer is found to handle this task
 // Returns error only when context is canceled, expired or the ratelimit is set to zero (allow nothing)
-func (tm *taskMatcherImpl) MustOffer(ctx context.Context, task *InternalTask) error {
+//
+// Waiting for a rate limit token is bounded by ctx only. Once a token is granted, finding a consumer
+// is bounded by matchTimeout (zero means no limit beyond ctx), so a long wait for a token
+// never eats into the time available to find a poller.
+func (tm *taskMatcherImpl) MustOffer(ctx context.Context, task *InternalTask, matchTimeout time.Duration) error {
 	e := event.E{
 		TaskListName: tm.tasklist.GetName(),
 		TaskListType: tm.tasklist.GetType(),
@@ -325,6 +329,11 @@ func (tm *taskMatcherImpl) MustOffer(ctx context.Context, task *InternalTask) er
 		e.EventName = "Throttled While Dispatching"
 		event.Log(e)
 		return fmt.Errorf("rate limit error dispatching: %w", err)
+	}
+	if matchTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, matchTimeout)
+		defer cancel()
 	}
 
 	startT := time.Now()
