@@ -95,6 +95,7 @@ type historyEngineImpl struct {
 	historyEventNotifier        events.Notifier
 	tokenSerializer             common.TaskTokenSerializer
 	executionCache              execution.Cache
+	startWaiters                startWaiters
 	metricsClient               metrics.Client
 	logger                      log.Logger
 	throttledLogger             log.Logger

@@ -2448,6 +2448,16 @@ const (
 	// Allowed filters: DomainName
 	EnableStandbyChildCompletionWait
 
+	// EnableConcurrentStartCoalescing lets a start that finds an open run answer the starts of the same workflow ID that
+	// were already waiting for the workflow lock. They get the usual "already started" error without their own database
+	// calls. It applies only to starts with the AllowDuplicate reuse policy that are not child starts or
+	// signal-with-start. It has no effect while EnableStrongIdempotency is enabled for the domain.
+	// KeyName: history.enableConcurrentStartCoalescing
+	// Value type: Bool
+	// Default value: false
+	// Allowed filters: DomainName
+	EnableConcurrentStartCoalescing
+
 	// MatchingEnableClientAutoConfig enables auto config for domain and tasklist on client (worker) side
 	// KeyName: matching.enableClientAutoConfig
 	// Value type: Bool
@@ -5579,6 +5589,12 @@ var BoolKeys = map[BoolKey]DynamicBool{
 		KeyName:      "history.enableStandbyChildCompletionWait",
 		Filters:      []Filter{DomainName},
 		Description:  "EnableStandbyChildCompletionWait keeps the close task of a child pending on a standby cluster until the parent on this cluster has the completion of the child, so after a failover the task sends the completion to the parent",
+		DefaultValue: false,
+	},
+	EnableConcurrentStartCoalescing: {
+		KeyName:      "history.enableConcurrentStartCoalescing",
+		Filters:      []Filter{DomainName},
+		Description:  "EnableConcurrentStartCoalescing lets a start that finds an open run answer the starts of the same workflow ID that were already waiting for the workflow lock. It applies only to starts with the AllowDuplicate reuse policy, and has no effect while EnableStrongIdempotency is enabled",
 		DefaultValue: false,
 	},
 	MatchingEnableClientAutoConfig: {

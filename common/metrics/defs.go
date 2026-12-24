@@ -2947,6 +2947,7 @@ const (
 	ChildWorkflowStaleBranchNewExecutionCounter
 	ChildWorkflowChainAdoptedCounter
 	ChildWorkflowCompletionRequestedCounter
+	WorkflowStartCoalescedCounter
 	CadenceErrEventAlreadyStartedCounter
 	CadenceErrShardOwnershipLostCounter
 	HeartbeatTimeoutCounter
@@ -4011,6 +4012,7 @@ var MetricDefs = map[ServiceIdx]map[MetricIdx]metricDefinition{
 		ChildWorkflowStaleBranchNewExecutionCounter:                   {metricName: "child_workflow_stale_branch_new_execution", metricType: Counter},
 		ChildWorkflowChainAdoptedCounter:                              {metricName: "child_workflow_chain_adopted", metricType: Counter},
 		ChildWorkflowCompletionRequestedCounter:                       {metricName: "child_workflow_completion_requested", metricType: Counter},
+		WorkflowStartCoalescedCounter:                                 {metricName: "workflow_start_coalesced", metricType: Counter},
 		CadenceErrShardOwnershipLostCounter:                           {metricName: "cadence_errors_shard_ownership_lost", metricType: Counter},
 		CadenceErrEventAlreadyStartedCounter:                          {metricName: "cadence_errors_event_already_started", metricType: Counter},
 		HeartbeatTimeoutCounter:                                       {metricName: "heartbeat_timeout", metricType: Counter},
