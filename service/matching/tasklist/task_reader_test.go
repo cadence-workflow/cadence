@@ -36,7 +36,9 @@ import (
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap/zapcore"
 
+	"github.com/uber/cadence/common/cache"
 	"github.com/uber/cadence/common/clock"
+	"github.com/uber/cadence/common/cluster"
 	commonConfig "github.com/uber/cadence/common/config"
 	"github.com/uber/cadence/common/dynamicconfig"
 	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
@@ -70,7 +72,7 @@ func TestDispatchSingleTaskFromBuffer(t *testing.T) {
 					return "", -1
 				}
 				markCalled := requireCallbackInvocation(t, "expected task to be dispatched")
-				reader.dispatchTask = func(ctx context.Context, task *InternalTask) error {
+				reader.dispatchTask = func(ctx context.Context, task *InternalTask, _ time.Duration) error {
 					assert.Equal(t, "", task.isolationGroup)
 					markCalled()
 					return nil
@@ -86,7 +88,7 @@ func TestDispatchSingleTaskFromBuffer(t *testing.T) {
 					return defaultIsolationGroup, -1
 				}
 				markCalled := requireCallbackInvocation(t, "expected task to be dispatched")
-				reader.dispatchTask = func(ctx context.Context, task *InternalTask) error {
+				reader.dispatchTask = func(ctx context.Context, task *InternalTask, _ time.Duration) error {
 					assert.Equal(t, defaultIsolationGroup, task.isolationGroup)
 					markCalled()
 					return nil
@@ -102,7 +104,7 @@ func TestDispatchSingleTaskFromBuffer(t *testing.T) {
 					return "mystery group", -1
 				}
 				markCalled := requireCallbackInvocation(t, "expected task to be dispatched")
-				reader.dispatchTask = func(ctx context.Context, task *InternalTask) error {
+				reader.dispatchTask = func(ctx context.Context, task *InternalTask, _ time.Duration) error {
 					assert.Equal(t, "", task.isolationGroup)
 					markCalled()
 					return nil
@@ -118,7 +120,7 @@ func TestDispatchSingleTaskFromBuffer(t *testing.T) {
 				reader.getIsolationGroupForTask = func(ctx context.Context, info *persistence.TaskInfo) (string, time.Duration) {
 					return defaultIsolationGroup, -1
 				}
-				reader.dispatchTask = func(ctx context.Context, task *InternalTask) error {
+				reader.dispatchTask = func(ctx context.Context, task *InternalTask, _ time.Duration) error {
 					t.Fatal("task must not be dispatched")
 					return nil
 				}
@@ -133,7 +135,7 @@ func TestDispatchSingleTaskFromBuffer(t *testing.T) {
 				reader.getIsolationGroupForTask = func(ctx context.Context, info *persistence.TaskInfo) (string, time.Duration) {
 					return defaultIsolationGroup, -1
 				}
-				reader.dispatchTask = func(ctx context.Context, task *InternalTask) error {
+				reader.dispatchTask = func(ctx context.Context, task *InternalTask, _ time.Duration) error {
 					return context.Canceled
 				}
 
@@ -147,7 +149,7 @@ func TestDispatchSingleTaskFromBuffer(t *testing.T) {
 				reader.getIsolationGroupForTask = func(ctx context.Context, info *persistence.TaskInfo) (string, time.Duration) {
 					return defaultIsolationGroup, -1
 				}
-				reader.dispatchTask = func(ctx context.Context, task *InternalTask) error {
+				reader.dispatchTask = func(ctx context.Context, task *InternalTask, _ time.Duration) error {
 					return context.DeadlineExceeded
 				}
 
@@ -161,7 +163,7 @@ func TestDispatchSingleTaskFromBuffer(t *testing.T) {
 				reader.getIsolationGroupForTask = func(ctx context.Context, info *persistence.TaskInfo) (string, time.Duration) {
 					return defaultIsolationGroup, -1
 				}
-				reader.dispatchTask = func(ctx context.Context, task *InternalTask) error {
+				reader.dispatchTask = func(ctx context.Context, task *InternalTask, _ time.Duration) error {
 					return ErrTasklistThrottled
 				}
 			},
@@ -174,7 +176,7 @@ func TestDispatchSingleTaskFromBuffer(t *testing.T) {
 				reader.getIsolationGroupForTask = func(ctx context.Context, info *persistence.TaskInfo) (string, time.Duration) {
 					return defaultIsolationGroup, -1
 				}
-				reader.dispatchTask = func(ctx context.Context, task *InternalTask) error {
+				reader.dispatchTask = func(ctx context.Context, task *InternalTask, _ time.Duration) error {
 					return errors.New("wow")
 				}
 			},
@@ -187,7 +189,7 @@ func TestDispatchSingleTaskFromBuffer(t *testing.T) {
 				reader.getIsolationGroupForTask = func(ctx context.Context, info *persistence.TaskInfo) (string, time.Duration) {
 					return defaultIsolationGroup, -1
 				}
-				reader.dispatchTask = func(ctx context.Context, task *InternalTask) error {
+				reader.dispatchTask = func(ctx context.Context, task *InternalTask, _ time.Duration) error {
 					return errTaskNotStarted
 				}
 			},
@@ -201,7 +203,7 @@ func TestDispatchSingleTaskFromBuffer(t *testing.T) {
 				reader.getIsolationGroupForTask = func(ctx context.Context, info *persistence.TaskInfo) (string, time.Duration) {
 					return defaultIsolationGroup, -1
 				}
-				reader.dispatchTask = func(ctx context.Context, task *InternalTask) error {
+				reader.dispatchTask = func(ctx context.Context, task *InternalTask, _ time.Duration) error {
 					mockTime.Advance(time.Hour)
 					return errTaskNotStarted
 				}
@@ -216,7 +218,7 @@ func TestDispatchSingleTaskFromBuffer(t *testing.T) {
 				reader.getIsolationGroupForTask = func(ctx context.Context, info *persistence.TaskInfo) (string, time.Duration) {
 					return defaultIsolationGroup, -1
 				}
-				reader.dispatchTask = func(ctx context.Context, task *InternalTask) error {
+				reader.dispatchTask = func(ctx context.Context, task *InternalTask, _ time.Duration) error {
 					return errWaitTimeNotReachedForEntityNotExists
 				}
 			},
@@ -242,63 +244,113 @@ func TestDispatchSingleTaskFromBuffer(t *testing.T) {
 	}
 }
 
-func TestGetDispatchTimeout(t *testing.T) {
+func TestGetMatchTimeout(t *testing.T) {
+	standbyDomain := cache.NewGlobalDomainCacheEntryForTest(
+		&persistence.DomainInfo{ID: "domain-id", Name: "domainName"},
+		&persistence.DomainConfig{Retention: 1},
+		&persistence.DomainReplicationConfig{
+			ActiveClusterName: cluster.TestAlternativeClusterName,
+			Clusters: []*persistence.ClusterReplicationConfig{
+				{ClusterName: cluster.TestCurrentClusterName},
+				{ClusterName: cluster.TestAlternativeClusterName},
+			},
+		},
+		1,
+	)
 	testCases := []struct {
 		name              string
+		domain            *cache.DomainCacheEntry
+		domainErr         error
+		configTimeout     time.Duration
 		isolationDuration time.Duration
-		dispatchRps       float64
 		expected          time.Duration
 	}{
 		{
 			name:              "default - async dispatch timeout",
+			domain:            cache.CreateDomainCacheEntry("domainName"),
+			configTimeout:     defaultAsyncDispatchTimeout,
 			isolationDuration: noIsolationTimeout,
-			dispatchRps:       1000,
 			expected:          defaultAsyncDispatchTimeout,
 		},
 		{
 			name:              "isolation duration below async dispatch timeout",
-			isolationDuration: 1 * time.Second,
-			dispatchRps:       1000,
-			expected:          1 * time.Second,
+			domain:            cache.CreateDomainCacheEntry("domainName"),
+			configTimeout:     defaultAsyncDispatchTimeout,
+			isolationDuration: time.Second,
+			expected:          time.Second,
 		},
 		{
 			name:              "isolation duration above async dispatch timeout",
+			domain:            cache.CreateDomainCacheEntry("domainName"),
+			configTimeout:     defaultAsyncDispatchTimeout,
 			isolationDuration: 5 * time.Second,
-			dispatchRps:       1000,
 			expected:          defaultAsyncDispatchTimeout,
 		},
 		{
-			name:              "no isolation - low dispatch rps extends timeout",
+			name:              "non-positive config falls back to the default timeout",
+			domain:            cache.CreateDomainCacheEntry("domainName"),
+			configTimeout:     0,
 			isolationDuration: noIsolationTimeout,
-			dispatchRps:       0.1,
-			// rate is divided by 4 isolation groups (plus default buffer) and only one task gets dispatched per 10 seconds
-			// taskDispatchTimeoutBuffer is added to ensure there is room for the rate-limiter wait
-			expected: 50*time.Second + taskDispatchTimeoutBuffer,
+			expected:          dynamicproperties.DurationKeys[dynamicproperties.AsyncTaskDispatchTimeout].DefaultValue,
 		},
 		{
-			name:              "with isolation - low dispatch rps extends timeout",
+			name:              "unknown domain is assumed to be active",
+			domainErr:         errors.New("not found"),
+			configTimeout:     defaultAsyncDispatchTimeout,
 			isolationDuration: time.Second,
-			dispatchRps:       0.1,
-			// rate is divided by 4 isolation groups (plus default buffer) and only one task gets dispatched per 10 seconds
-			// This means taskIsolationDuration is extended, and we don't leak tasks as quickly if the
-			// task list has a very low RPS
-			// taskDispatchTimeoutBuffer is added to ensure there is room for the rate-limiter wait
-			expected: 50*time.Second + taskDispatchTimeoutBuffer,
+			expected:          time.Second,
+		},
+		{
+			name:              "standby domain has no timeout",
+			domain:            standbyDomain,
+			configTimeout:     defaultAsyncDispatchTimeout,
+			isolationDuration: noIsolationTimeout,
+			expected:          0,
+		},
+		{
+			name:              "standby domain has no timeout even for isolated tasks",
+			domain:            standbyDomain,
+			configTimeout:     defaultAsyncDispatchTimeout,
+			isolationDuration: time.Second,
+			expected:          0,
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			controller := gomock.NewController(t)
-			timeSource := clock.NewMockedTimeSource()
 			c := defaultConfig()
-			tlm := createTestTaskListManagerWithConfig(t, testlogger.New(t), controller, c, timeSource)
+			c.AsyncTaskDispatchTimeout = dynamicproperties.GetDurationPropertyFnFilteredByTaskListInfo(tc.configTimeout)
+			tlm := createTestTaskListManagerWithConfig(t, testlogger.New(t), controller, c, clock.NewMockedTimeSource())
 			reader := tlm.taskReader
+			domainCache := cache.NewMockDomainCache(controller)
+			domainCache.EXPECT().GetDomainByID(gomock.Any()).Return(tc.domain, tc.domainErr).AnyTimes()
+			reader.domainCache = domainCache
 
-			actual := reader.getDispatchTimeout(tc.dispatchRps, tc.isolationDuration)
-			assert.Equal(t, tc.expected, actual)
+			assert.Equal(t, tc.expected, reader.getMatchTimeout(tc.isolationDuration))
 		})
 	}
+}
+
+// The reader must not bound the wait for a rate limit token: its context is only cancelled on shutdown.
+func TestDispatchSingleTaskFromBufferContext(t *testing.T) {
+	tlm := createTestTaskListManagerWithConfig(t, testlogger.New(t), gomock.NewController(t), defaultConfig(), clock.NewMockedTimeSource())
+	reader := tlm.taskReader
+	reader.getIsolationGroupForTask = func(context.Context, *persistence.TaskInfo) (string, time.Duration) {
+		return defaultIsolationGroup, time.Second
+	}
+	called := false
+	reader.dispatchTask = func(ctx context.Context, task *InternalTask, matchTimeout time.Duration) error {
+		called = true
+		_, hasDeadline := ctx.Deadline()
+		assert.False(t, hasDeadline)
+		assert.Equal(t, reader.cancelCtx, ctx)
+		assert.Equal(t, time.Second, matchTimeout)
+		return nil
+	}
+
+	reader.dispatchSingleTaskFromBuffer(newTask(clock.NewMockedTimeSource()))
+	assert.True(t, called)
 }
 
 func TestTaskPump(t *testing.T) {
@@ -341,7 +393,7 @@ func TestTaskPump(t *testing.T) {
 			received := make([]*InternalTask, 0)
 			done := make(chan struct{})
 
-			reader.dispatchTask = func(ctx context.Context, task *InternalTask) error {
+			reader.dispatchTask = func(ctx context.Context, task *InternalTask, _ time.Duration) error {
 				lock.Lock()
 				defer lock.Unlock()
 

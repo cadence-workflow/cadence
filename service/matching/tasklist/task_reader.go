@@ -52,9 +52,6 @@ var epochStartTime = time.Unix(0, 0)
 const (
 	// a task buffer which is not using an isolation group
 	defaultTaskBufferIsolationGroup = ""
-
-	// a buffer to add to the dispatch timeout to have some room even task waits for the whole rate-limit period
-	taskDispatchTimeoutBuffer = 100 * time.Millisecond
 )
 
 type (
@@ -87,7 +84,7 @@ type (
 		logger                   log.Logger
 		scope                    metrics.Scope
 		throttleRetry            *backoff.ThrottleRetry
-		dispatchTask             func(context.Context, *InternalTask) error
+		dispatchTask             func(context.Context, *InternalTask, time.Duration) error
 		getIsolationGroupForTask func(context.Context, *persistence.TaskInfo) (string, time.Duration)
 		rateLimit                func() rate.Limit
 
@@ -437,38 +434,26 @@ func (tr *taskReader) completeTask(task *persistence.TaskInfo, err error) {
 	tr.taskGC.Run(ackLevel)
 }
 
-func (tr *taskReader) newDispatchContext(isolationGroup string, isolationDuration time.Duration) (context.Context, context.CancelFunc) {
-	rps := float64(tr.rateLimit())
-	if isolationGroup != "" || rps > 1e-7 { // 1e-7 is a random number chosen to avoid overflow, normally user don't set such a low rps
-		timeout := tr.getDispatchTimeout(rps, isolationDuration)
-		domainEntry, err := tr.domainCache.GetDomainByID(tr.taskListID.GetDomainID())
-		if err != nil {
-			// we don't know if the domain is active in the current cluster, assume it is active and set the timeout
-			return context.WithTimeout(tr.cancelCtx, timeout)
-		}
-		if domainEntry.IsActiveIn(tr.clusterMetadata.GetCurrentClusterName()) {
-			tr.logger.Debug("domain is active in the current cluster, setting timeout",
-				tag.WorkflowDomainName(domainEntry.GetInfo().Name),
-			)
-			// if the domain is active in the current cluster, set the timeout
-			return context.WithTimeout(tr.cancelCtx, timeout)
-		}
+// getMatchTimeout returns how long a buffered task may look for a poller once the task list rate limiter
+// has granted it a token. Waiting for that token is not part of it: it is bounded by the reader's
+// cancellation context only, so the timeout does not need to know the rate limit.
+//
+// Zero means no timeout. That is the case when the domain is not active in this cluster:
+// the task is not matched to a poller there, so there is nothing to give up on.
+func (tr *taskReader) getMatchTimeout(isolationDuration time.Duration) time.Duration {
+	domainEntry, err := tr.domainCache.GetDomainByID(tr.taskListID.GetDomainID())
+	// if we can't tell whether the domain is active in the current cluster, assume it is and keep the match bounded
+	if err == nil && !domainEntry.IsActiveIn(tr.clusterMetadata.GetCurrentClusterName()) {
+		return 0
 	}
-	return tr.cancelCtx, func() {}
-}
 
-func (tr *taskReader) getDispatchTimeout(rps float64, isolationDuration time.Duration) time.Duration {
-	// this is the minimum timeout required to dispatch a task, if the timeout value is smaller than this
-	// async task dispatch can be completely throttled, which could happen when ratePerSecond is pretty low
-	minTimeout := time.Duration((float64)(time.Second*time.Duration(len(tr.taskBuffers)))/rps) + taskDispatchTimeoutBuffer
-
-	// timeout = max (min(asyncDispatchTimeout, isolationDuration), minTimeout)
 	timeout := tr.config.AsyncTaskDispatchTimeout()
-	if timeout > isolationDuration && isolationDuration != noIsolationTimeout {
-		timeout = isolationDuration
+	if timeout <= 0 {
+		timeout = dynamicproperties.DurationKeys[dynamicproperties.AsyncTaskDispatchTimeout].DefaultValue
 	}
-	if timeout < minTimeout {
-		timeout = minTimeout
+	// an isolated task should leak to other isolation groups after isolationDuration, if it is shorter
+	if isolationDuration > 0 && isolationDuration < timeout {
+		timeout = isolationDuration
 	}
 	return timeout
 }
@@ -504,13 +489,12 @@ func (tr *taskReader) dispatchSingleTaskFromBuffer(taskInfo *persistence.TaskInf
 		isolationDuration = noIsolationTimeout
 	}
 	task := newInternalTask(taskInfo, tr.completeTask, types.TaskSourceDbBacklog, "", false, isolationGroup)
-	dispatchCtx, cancel := tr.newDispatchContext(isolationGroup, isolationDuration)
+	matchTimeout := tr.getMatchTimeout(isolationDuration)
 	asyncMatchStart := time.Now()
 	timerScope := tr.scope.StartTimer(metrics.AsyncMatchLatencyPerTaskList)
-	err := tr.dispatchTask(dispatchCtx, task)
+	err := tr.dispatchTask(tr.cancelCtx, task, matchTimeout)
 	timerScope.Stop()
 	tr.scope.ExponentialHistogram(metrics.AsyncMatchLatencyPerTaskListHistogram, time.Since(asyncMatchStart))
-	cancel()
 
 	if err == nil {
 		e.EventName = "Dispatched Buffered Task"

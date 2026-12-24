@@ -656,7 +656,7 @@ func TestRateLimitErrorsFromTasklistDispatch(t *testing.T) {
 	config.EnableTasklistIsolation = func(domain string) bool { return true }
 	tlm := createTestTaskListManagerWithConfig(t, logger, controller, config, clock.NewMockedTimeSource())
 
-	tlm.taskReader.dispatchTask = func(ctx context.Context, task *InternalTask) error {
+	tlm.taskReader.dispatchTask = func(ctx context.Context, task *InternalTask, _ time.Duration) error {
 		return ErrTasklistThrottled
 	}
 	tlm.taskReader.getIsolationGroupForTask = func(ctx context.Context, info *persistence.TaskInfo) (string, time.Duration) {
@@ -684,7 +684,7 @@ func TestMisconfiguredZoneDoesNotBlock(t *testing.T) {
 	dispatched := make(map[string]int)
 
 	// record dispatched isolation group
-	tlm.taskReader.dispatchTask = func(ctx context.Context, task *InternalTask) error {
+	tlm.taskReader.dispatchTask = func(ctx context.Context, task *InternalTask, _ time.Duration) error {
 		dispatched[task.isolationGroup] = dispatched[task.isolationGroup] + 1
 		return nil
 	}
@@ -1830,6 +1830,7 @@ func TestManagerStart_NonRootPartition(t *testing.T) {
 }
 
 func TestDispatchTask(t *testing.T) {
+	const matchTimeout = 3 * time.Second
 	testCases := []struct {
 		name                        string
 		mockSetup                   func(matcher *MockTaskMatcher, taskCompleter *MockTaskCompleter, ctx context.Context, task *InternalTask)
@@ -1840,7 +1841,7 @@ func TestDispatchTask(t *testing.T) {
 		{
 			name: "active cluster - disabled StandByTaskCompletion - task sent to MustOffer and no error returned",
 			mockSetup: func(matcher *MockTaskMatcher, taskCompleter *MockTaskCompleter, ctx context.Context, task *InternalTask) {
-				matcher.EXPECT().MustOffer(ctx, task).Return(nil).Times(1)
+				matcher.EXPECT().MustOffer(ctx, task, matchTimeout).Return(nil).Times(1)
 			},
 			activeClusterName: cluster.TestCurrentClusterName,
 			err:               nil,
@@ -1848,7 +1849,7 @@ func TestDispatchTask(t *testing.T) {
 		{
 			name: "active cluster - disabled StandByTaskCompletion - task sent to MustOffer and error returned",
 			mockSetup: func(matcher *MockTaskMatcher, taskCompleter *MockTaskCompleter, ctx context.Context, task *InternalTask) {
-				matcher.EXPECT().MustOffer(ctx, task).Return(errors.New("no-task-completion-must-offer-error")).Times(1)
+				matcher.EXPECT().MustOffer(ctx, task, matchTimeout).Return(errors.New("no-task-completion-must-offer-error")).Times(1)
 			},
 			activeClusterName: cluster.TestCurrentClusterName,
 			err:               errors.New("no-task-completion-must-offer-error"),
@@ -1856,7 +1857,7 @@ func TestDispatchTask(t *testing.T) {
 		{
 			name: "active cluster - enabled StandByTaskCompletion - task sent to MustOffer and no error returned",
 			mockSetup: func(matcher *MockTaskMatcher, taskCompleter *MockTaskCompleter, ctx context.Context, task *InternalTask) {
-				matcher.EXPECT().MustOffer(ctx, task).Return(nil).Times(1)
+				matcher.EXPECT().MustOffer(ctx, task, matchTimeout).Return(nil).Times(1)
 			},
 			enableStandByTaskCompletion: true,
 			activeClusterName:           cluster.TestCurrentClusterName,
@@ -1865,7 +1866,7 @@ func TestDispatchTask(t *testing.T) {
 		{
 			name: "active cluster - enabled StandByTaskCompletion - task sent to MustOffer and error returned",
 			mockSetup: func(matcher *MockTaskMatcher, taskCompleter *MockTaskCompleter, ctx context.Context, task *InternalTask) {
-				matcher.EXPECT().MustOffer(ctx, task).Return(errors.New("task-completion-must-offer-error")).Times(1)
+				matcher.EXPECT().MustOffer(ctx, task, matchTimeout).Return(errors.New("task-completion-must-offer-error")).Times(1)
 			},
 			enableStandByTaskCompletion: true,
 			activeClusterName:           cluster.TestCurrentClusterName,
@@ -1874,7 +1875,7 @@ func TestDispatchTask(t *testing.T) {
 		{
 			name: "standby cluster - disabled StandByTaskCompletion - task sent to MustOffer and no error returned",
 			mockSetup: func(matcher *MockTaskMatcher, taskCompleter *MockTaskCompleter, ctx context.Context, task *InternalTask) {
-				matcher.EXPECT().MustOffer(ctx, task).Return(nil).Times(1)
+				matcher.EXPECT().MustOffer(ctx, task, matchTimeout).Return(nil).Times(1)
 			},
 			activeClusterName: cluster.TestAlternativeClusterName,
 			err:               nil,
@@ -1882,7 +1883,7 @@ func TestDispatchTask(t *testing.T) {
 		{
 			name: "standby cluster - disabled StandByTaskCompletion - task sent to MustOffer and error returned",
 			mockSetup: func(matcher *MockTaskMatcher, taskCompleter *MockTaskCompleter, ctx context.Context, task *InternalTask) {
-				matcher.EXPECT().MustOffer(ctx, task).Return(errors.New("no-task-completion-must-offer-error")).Times(1)
+				matcher.EXPECT().MustOffer(ctx, task, matchTimeout).Return(errors.New("no-task-completion-must-offer-error")).Times(1)
 			},
 			activeClusterName: cluster.TestAlternativeClusterName,
 			err:               errors.New("no-task-completion-must-offer-error"),
@@ -1948,7 +1949,7 @@ func TestDispatchTask(t *testing.T) {
 			ctx := context.Background()
 			tc.mockSetup(taskMatcher, taskCompleter, ctx, task)
 
-			err := tlm.DispatchTask(ctx, task)
+			err := tlm.DispatchTask(ctx, task, matchTimeout)
 
 			if tc.err != nil {
 				assert.Error(t, err)
