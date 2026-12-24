@@ -75,6 +75,8 @@ func (t *visibilityTaskExecutor) Execute(task Task) (ExecuteResponse, error) {
 		return executeResponse, t.processRecordWorkflowStartedOrUpsert(ctx, visibilityTask, false)
 	case *persistence.RecordWorkflowClosedTask:
 		return executeResponse, t.processRecordWorkflowClosed(ctx, visibilityTask)
+	case *persistence.DeleteWorkflowVisibilityTask:
+		return executeResponse, t.processDeleteWorkflowVisibility(ctx, visibilityTask)
 	default:
 		return executeResponse, errUnknownVisibilityTask
 	}
@@ -203,6 +205,26 @@ func (t *visibilityTaskExecutor) processRecordWorkflowClosed(
 	return t.recordWorkflowClosed(ctx, task, record)
 }
 
+// processDeleteWorkflowVisibility deletes the visibility record of a workflow whose retention has expired.
+// The workflow is already deleted, so it doesn't load mutable state. The task ID is used as the record version,
+// and it is allocated after every other visibility task of the run, so the delete is never applied before them.
+func (t *visibilityTaskExecutor) processDeleteWorkflowVisibility(
+	ctx context.Context,
+	task *persistence.DeleteWorkflowVisibilityTask,
+) error {
+	domainName, err := t.shard.GetDomainCache().GetDomainName(task.DomainID)
+	if err != nil {
+		return err
+	}
+	return t.visibilityMgr.DeleteWorkflowExecution(ctx, &persistence.VisibilityDeleteWorkflowExecutionRequest{
+		DomainID:   task.DomainID,
+		Domain:     domainName,
+		WorkflowID: task.WorkflowID,
+		RunID:      task.RunID,
+		TaskID:     task.TaskID,
+	})
+}
+
 func getVisibilityTaskMetricsScope(taskType int) metrics.ScopeIdx {
 	switch taskType {
 	case persistence.TransferTaskTypeRecordWorkflowStarted:
@@ -211,6 +233,8 @@ func getVisibilityTaskMetricsScope(taskType int) metrics.ScopeIdx {
 		return metrics.VisibilityTaskUpsertWorkflowSearchAttributesScope
 	case persistence.TransferTaskTypeRecordWorkflowClosed:
 		return metrics.VisibilityTaskRecordWorkflowClosedScope
+	case persistence.TransferTaskTypeDeleteWorkflowVisibility:
+		return metrics.VisibilityTaskDeleteWorkflowVisibilityScope
 	default:
 		return metrics.VisibilityQueueProcessorV2Scope
 	}

@@ -185,6 +185,10 @@ func (s *taskSerializerImpl) serializeTransferTask(task persistence.Task) (persi
 		info.ScheduleID = t.InitiatedID
 		info.SemaphoreName = t.SemaphoreName
 		info.TaskList = t.TaskList
+	case *persistence.DeleteWorkflowVisibilityTask:
+		info.DomainID = MustParseUUID(t.DomainID)
+		info.WorkflowID = t.WorkflowID
+		info.RunID = MustParseUUID(t.RunID)
 	default:
 		return persistence.DataBlob{}, &types.InternalServiceError{
 			Message: fmt.Sprintf("Unknown transfer type: %v", task.GetTaskType()),
@@ -313,6 +317,11 @@ func (s *taskSerializerImpl) deserializeTransferTask(blob *persistence.DataBlob)
 			SemaphoreName:      info.GetSemaphoreName(),
 			TaskList:           info.GetTaskList(),
 		}
+	case persistence.TransferTaskTypeDeleteWorkflowVisibility:
+		task = &persistence.DeleteWorkflowVisibilityTask{
+			WorkflowIdentifier: workflowIdentifier,
+			TaskData:           taskData,
+		}
 	default:
 		return nil, fmt.Errorf("unknown transfer task type: %v", info.GetTaskType())
 	}
@@ -341,6 +350,8 @@ func (s *taskSerializerImpl) deserializeVisibilityTask(blob *persistence.DataBlo
 		t.TaskCategory = persistence.HistoryTaskCategoryVisibility
 	case *persistence.RecordWorkflowClosedTask:
 		t.TaskCategory = persistence.HistoryTaskCategoryVisibility
+	case *persistence.DeleteWorkflowVisibilityTask:
+		// always in the visibility queue
 	default:
 		return nil, fmt.Errorf("unknown visibility task type: %v", task.GetTaskType())
 	}
@@ -351,7 +362,8 @@ func isVisibilityTaskType(taskType int) bool {
 	switch taskType {
 	case persistence.TransferTaskTypeRecordWorkflowStarted,
 		persistence.TransferTaskTypeUpsertWorkflowSearchAttributes,
-		persistence.TransferTaskTypeRecordWorkflowClosed:
+		persistence.TransferTaskTypeRecordWorkflowClosed,
+		persistence.TransferTaskTypeDeleteWorkflowVisibility:
 		return true
 	default:
 		return false

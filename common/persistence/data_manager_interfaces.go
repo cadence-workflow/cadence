@@ -315,6 +315,9 @@ const (
 	TransferTaskTypeApplyParentClosePolicy // Deprecated: this is related to cross-cluster tasks
 	TransferTaskTypeAcquireSemaphore
 	TransferTaskTypeReleaseSemaphore
+	// TransferTaskTypeDeleteWorkflowVisibility deletes the visibility record when the workflow's retention expires.
+	// It is only used in the visibility queue, which shares the transfer task types.
+	TransferTaskTypeDeleteWorkflowVisibility
 )
 
 // Types of replication tasks
@@ -2732,6 +2735,11 @@ func (t *TransferTaskInfo) ToTask() (Task, error) {
 			InitiatedID:        t.ScheduleID,
 			SemaphoreName:      t.SemaphoreName,
 			TaskList:           t.TaskList,
+		}, nil
+	case TransferTaskTypeDeleteWorkflowVisibility:
+		return &DeleteWorkflowVisibilityTask{
+			WorkflowIdentifier: workflowIdentifier,
+			TaskData:           taskData,
 		}, nil
 	default:
 		return nil, fmt.Errorf("unknown task type: %d", t.TaskType)
