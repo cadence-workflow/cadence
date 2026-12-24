@@ -28,6 +28,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -242,6 +243,72 @@ func TestDispatchSingleTaskFromBuffer(t *testing.T) {
 	}
 }
 
+func TestAsyncDispatchAfterRateLimitWait(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		isolated   bool
+		cancelWait bool
+		poll       bool
+	}{
+		{name: "full dispatch timeout after token grant"},
+		{name: "poller arrives after token grant", poll: true},
+		{name: "shutdown interrupts token wait", cancelWait: true},
+		{name: "isolated task keeps its original deadline", isolated: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ts := clock.NewRealTimeSource()
+				cfg := defaultConfig()
+				// Stay on the local path: the shared forwarder channel is outside the synctest bubble.
+				cfg.LocalTaskWaitTime = dynamicproperties.GetDurationPropertyFnFilteredByTaskListInfo(time.Minute)
+				manager := createTestTaskListManagerWithConfig(t, testlogger.New(t), gomock.NewController(t), cfg, ts)
+				reader := manager.taskReader
+				defer reader.cancelFunc()
+				manager.limiter.backing = clock.NewRatelimiter(0.167, 1)
+				require.True(t, manager.limiter.Allow()) // next token takes almost six seconds
+				task := newTask(ts)
+				if tc.isolated {
+					reader.getIsolationGroupForTask = func(context.Context, *persistence.TaskInfo) (string, time.Duration) {
+						return defaultIsolationGroup, time.Second
+					}
+				} else {
+					task.PartitionConfig = nil
+				}
+
+				start := time.Now()
+				if tc.cancelWait {
+					time.AfterFunc(time.Second, reader.cancelFunc)
+				}
+				if tc.poll {
+					time.AfterFunc(7*time.Second, func() {
+						ctx, cancel := context.WithTimeout(reader.cancelCtx, time.Second)
+						defer cancel()
+						got, err := manager.matcher.Poll(ctx, "")
+						if assert.NoError(t, err) && assert.NotNil(t, got) {
+							assert.Same(t, task, got.Event.TaskInfo)
+						}
+					})
+				}
+				stop, done := reader.dispatchSingleTaskFromBuffer(task)
+				require.Equal(t, tc.cancelWait, stop)
+				require.Equal(t, tc.cancelWait || tc.poll, done)
+				switch {
+				case tc.isolated:
+					// Isolation still shares one deadline across waiting and matching.
+					require.Equal(t, reader.getDispatchTimeout(0.167, time.Second), time.Since(start))
+				case tc.cancelWait:
+					require.Equal(t, time.Second, time.Since(start))
+				case tc.poll:
+					require.Equal(t, 7*time.Second, time.Since(start))
+				default:
+					// No poller: retry after the token wait plus the full dispatch window.
+					require.WithinDuration(t, start.Add(6*time.Second+defaultAsyncDispatchTimeout), time.Now(), 20*time.Millisecond)
+				}
+			})
+		})
+	}
+}
+
 func TestGetDispatchTimeout(t *testing.T) {
 	testCases := []struct {
 		name              string
@@ -268,7 +335,7 @@ func TestGetDispatchTimeout(t *testing.T) {
 			expected:          defaultAsyncDispatchTimeout,
 		},
 		{
-			name:              "no isolation - low dispatch rps extends timeout",
+			name:              "isolated task without an isolation timeout - low dispatch rps extends timeout",
 			isolationDuration: noIsolationTimeout,
 			dispatchRps:       0.1,
 			// rate is divided by 4 isolation groups (plus default buffer) and only one task gets dispatched per 10 seconds
