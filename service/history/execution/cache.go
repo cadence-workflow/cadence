@@ -24,6 +24,7 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"time"
 
@@ -101,6 +102,10 @@ type (
 var (
 	// NoopReleaseFn is an no-op implementation for the ReleaseFunc type
 	NoopReleaseFn ReleaseFunc = func(err error) {}
+
+	// ErrLockNotNeeded is the cancel cause of a context whose caller no longer needs the lock that it waits for.
+	// The cache does not count this as a failure to get the lock.
+	ErrLockNotNeeded = errors.New("workflow lock is no longer needed")
 )
 
 const (
@@ -297,8 +302,10 @@ func (c *cacheImpl) getOrCreateWorkflowExecutionInternal(
 	if err := workflowCtx.Lock(ctx); err != nil {
 		// ctx is done before lock can be acquired
 		c.Release(key)
-		c.cacheMetricsScope(scope).IncCounter(metrics.CacheFailures)
-		c.metricsClient.IncCounter(scope, metrics.AcquireLockFailedCounter)
+		if !errors.Is(context.Cause(ctx), ErrLockNotNeeded) {
+			c.cacheMetricsScope(scope).IncCounter(metrics.CacheFailures)
+			c.metricsClient.IncCounter(scope, metrics.AcquireLockFailedCounter)
+		}
 		return nil, nil, err
 	}
 	return workflowCtx, releaseFunc, nil
