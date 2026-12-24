@@ -193,6 +193,68 @@ func TestIsContextTimeoutError(t *testing.T) {
 	require.False(t, IsContextTimeoutError(ctx.Err()))
 }
 
+func TestStartWorkflowBackoffLimits(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for name, request := range map[string]*types.StartWorkflowExecutionRequest{
+		"first run beyond the limit": {
+			FirstRunAtTimeStamp: Int64Ptr(now.Add((math.MaxInt32 + 1) * time.Second).UnixNano()),
+		},
+		"delay plus cron": {
+			DelayStartSeconds: Int32Ptr(math.MaxInt32 - 1),
+			CronSchedule:      "@hourly",
+		},
+		"delay plus maximum jitter": {
+			DelayStartSeconds:  Int32Ptr(math.MaxInt32 - 1),
+			JitterStartSeconds: Int32Ptr(2),
+		},
+		"cron plus maximum jitter": {
+			CronSchedule:       "@every 2147483647s",
+			JitterStartSeconds: Int32Ptr(1),
+		},
+		"cron beyond the limit": {
+			CronSchedule: "@every 2147483648s",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result, err := CreateHistoryStartWorkflowRequest("domain", request, now, nil)
+			require.ErrorAs(t, err, new(*types.BadRequestError))
+			assert.Nil(t, result)
+		})
+	}
+
+	t.Run("first run at the limit overrides delay and jitter", func(t *testing.T) {
+		result, err := CreateHistoryStartWorkflowRequest("domain", &types.StartWorkflowExecutionRequest{
+			FirstRunAtTimeStamp: Int64Ptr(now.Add(math.MaxInt32 * time.Second).UnixNano()),
+			DelayStartSeconds:   Int32Ptr(math.MaxInt32),
+			JitterStartSeconds:  Int32Ptr(1),
+			CronSchedule:        "@hourly",
+		}, now, nil)
+		require.NoError(t, err)
+		assert.Equal(t, int32(math.MaxInt32), result.GetFirstDecisionTaskBackoffSeconds())
+	})
+
+	t.Run("full jitter range", func(t *testing.T) {
+		result, err := CreateHistoryStartWorkflowRequest("domain", &types.StartWorkflowExecutionRequest{
+			JitterStartSeconds: Int32Ptr(math.MaxInt32),
+		}, now, nil)
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, result.GetFirstDecisionTaskBackoffSeconds(), int32(0))
+	})
+}
+
+func TestStartWorkflowLongRetryExpiration(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 1234567, time.UTC)
+	result, err := CreateHistoryStartWorkflowRequest("domain", &types.StartWorkflowExecutionRequest{
+		DelayStartSeconds: Int32Ptr(2_000_000_000),
+		RetryPolicy: &types.RetryPolicy{
+			ExpirationIntervalInSeconds: 1_000_000_000,
+		},
+	}, now, nil)
+	require.NoError(t, err)
+	want := now.Add(3_000_000_000 * time.Second).Round(time.Millisecond)
+	assert.Equal(t, want.UnixNano(), result.GetExpirationTimestamp())
+}
+
 func TestCreateHistoryStartWorkflowRequest_ExpirationTimeWithCron(t *testing.T) {
 	domainID := uuid.New()
 	request := &types.StartWorkflowExecutionRequest{

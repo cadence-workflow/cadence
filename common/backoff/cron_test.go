@@ -22,6 +22,7 @@ package backoff
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 	"strconv"
 	"testing"
@@ -32,6 +33,16 @@ import (
 
 	"github.com/uber/cadence/common/types"
 )
+
+func TestCronBackoffWithMaximumJitter(t *testing.T) {
+	schedule, err := ValidateSchedule("@hourly")
+	require.NoError(t, err)
+	now := time.Unix(0, 0)
+	delay, err := GetBackoffForNextSchedule(schedule, now, now, math.MaxInt32, types.CronOverlapPolicySkipped)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, delay, time.Hour)
+	assert.LessOrEqual(t, delay, time.Hour+math.MaxInt32*time.Second)
+}
 
 func TestCron(t *testing.T) {
 	var crontests = []struct {

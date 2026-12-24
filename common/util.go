@@ -523,41 +523,39 @@ func CreateHistoryStartWorkflowRequest(
 	}
 
 	delayStartSeconds := startRequest.GetDelayStartSeconds()
-	jitterStartSeconds := startRequest.GetJitterStartSeconds()
 	firstRunAtTimestamp := startRequest.GetFirstRunAtTimeStamp()
 
-	firstDecisionTaskBackoffSeconds := delayStartSeconds
+	backoffSeconds := int64(delayStartSeconds)
+	var jitterSeconds int64
 
-	// if the user specified a timestamp for the first run, we will use that as the start time,
-	// ignoring the delayStartSeconds, jitterStartSeconds, and cronSchedule
-	// The following condition guarantees two things:
-	// - The logic is only triggered when the user specifies a first run timestamp
-	// - AND that timestamp is only triggered ONCE hence not interfering with other scheduling logic
+	// A future first run takes precedence over delay, jitter and cron. Once
+	// that timestamp has passed, subsequent runs use the normal schedule.
 	if firstRunAtTimestamp > now.UnixNano() {
-		firstDecisionTaskBackoffSeconds = int32((firstRunAtTimestamp - now.UnixNano()) / int64(time.Second))
+		backoffSeconds = int64(time.Unix(0, firstRunAtTimestamp).Sub(now) / time.Second)
 	} else {
+		jitterSeconds = int64(startRequest.GetJitterStartSeconds())
 		if len(startRequest.GetCronSchedule()) > 0 {
 			delayedStartTime := now.Add(time.Second * time.Duration(delayStartSeconds))
-			var err error
-			firstDecisionTaskBackoffSeconds, err = backoff.GetBackoffForNextScheduleInSeconds(
-				startRequest.GetCronSchedule(), delayedStartTime, delayedStartTime, jitterStartSeconds, startRequest.GetCronOverlapPolicy())
+			cronSeconds, err := backoff.GetBackoffForNextScheduleInSeconds(
+				startRequest.GetCronSchedule(), delayedStartTime, delayedStartTime, 0, startRequest.GetCronOverlapPolicy())
 			if err != nil {
 				return nil, err
 			}
-
-			// backoff seconds was calculated based on delayed start time, so we need to
-			// add the delayStartSeconds to that backoff.
-			firstDecisionTaskBackoffSeconds += delayStartSeconds
-		} else if jitterStartSeconds > 0 {
-			// Add a random jitter to start time, if requested.
-			firstDecisionTaskBackoffSeconds += rand.Int31n(jitterStartSeconds + 1)
+			backoffSeconds += int64(cronSeconds)
 		}
 	}
 
-	histRequest.FirstDecisionTaskBackoffSeconds = Int32Ptr(firstDecisionTaskBackoffSeconds)
+	// Check the entire jitter range so acceptance never depends on a random draw.
+	if backoffSeconds < 0 || jitterSeconds < 0 || backoffSeconds+jitterSeconds > math.MaxInt32 {
+		return nil, &types.BadRequestError{Message: fmt.Sprintf("First decision task backoff must be between 0 and %d seconds", math.MaxInt32)}
+	}
+	if jitterSeconds > 0 {
+		backoffSeconds += rand.Int63n(jitterSeconds + 1)
+	}
+	histRequest.FirstDecisionTaskBackoffSeconds = Int32Ptr(int32(backoffSeconds))
 
 	if startRequest.RetryPolicy != nil && startRequest.RetryPolicy.GetExpirationIntervalInSeconds() > 0 {
-		expirationInSeconds := startRequest.RetryPolicy.GetExpirationIntervalInSeconds() + firstDecisionTaskBackoffSeconds
+		expirationInSeconds := int64(startRequest.RetryPolicy.GetExpirationIntervalInSeconds()) + backoffSeconds
 		// expirationTime calculates from first decision task schedule to the end of the workflow
 		deadline := now.Add(time.Duration(expirationInSeconds) * time.Second)
 		histRequest.ExpirationTimestamp = Int64Ptr(deadline.Round(time.Millisecond).UnixNano())
