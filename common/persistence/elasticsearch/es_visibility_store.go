@@ -29,6 +29,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cch123/elasticsql"
@@ -57,6 +58,9 @@ type (
 		producer messaging.Producer
 		logger   log.Logger
 		config   *service.Config
+		// wildcardCaseInsensitive caches whether the cluster accepts the
+		// case_insensitive option of wildcard queries. See wildcardDSL.
+		wildcardCaseInsensitive atomic.Int32
 	}
 )
 
@@ -440,7 +444,7 @@ func (v *esVisibilityStore) ListWorkflowExecutions(
 
 	resp, err := v.esClient.SearchByQuery(ctx, &es.SearchByQueryRequest{
 		Index:           v.index,
-		Query:           queryDSL,
+		Query:           v.wildcardDSL(ctx, queryDSL),
 		NextPageToken:   request.NextPageToken,
 		PageSize:        request.PageSize,
 		Filter:          nil,
@@ -476,7 +480,7 @@ func (v *esVisibilityStore) ScanWorkflowExecutions(
 
 	scanRequest := &es.ScanByQueryRequest{
 		Index:         v.index,
-		Query:         queryDSL,
+		Query:         v.wildcardDSL(ctx, queryDSL),
 		NextPageToken: request.NextPageToken,
 		PageSize:      request.PageSize,
 	}
@@ -501,7 +505,7 @@ func (v *esVisibilityStore) CountWorkflowExecutions(
 		return nil, &types.BadRequestError{Message: fmt.Sprintf("Error when parse query: %v", err)}
 	}
 
-	count, err := v.esClient.CountByQuery(ctx, v.index, queryDSL)
+	count, err := v.esClient.CountByQuery(ctx, v.index, v.wildcardDSL(ctx, queryDSL))
 	if err != nil {
 		return nil, &types.InternalServiceError{
 			Message: fmt.Sprintf("CountWorkflowExecutions failed. Error: %v", err),
@@ -510,6 +514,83 @@ func (v *esVisibilityStore) CountWorkflowExecutions(
 
 	response := &p.CountWorkflowExecutionsResponse{Count: count}
 	return response, nil
+}
+
+const (
+	wildcardCaseInsensitiveUnknown int32 = iota
+	wildcardCaseInsensitiveSupported
+	wildcardCaseInsensitiveUnsupported
+
+	// wildcardCaseInsensitiveProbe matches no document. It is only used to
+	// find out whether the cluster accepts the case_insensitive option. Keep it
+	// a bare wildcard query: inside a bool query, Elasticsearch 7.x reports a
+	// generic parse error and nests the reason that wildcardDSL looks for.
+	wildcardCaseInsensitiveProbe = `{"query":{"wildcard":{"WorkflowID":{"value":"cadence-case-insensitive-probe","case_insensitive":true}}}}`
+)
+
+// wildcardDSL returns dsl as it can be sent to the cluster. LIKE comparisons
+// are sent as wildcard queries with the case_insensitive option, which
+// Elasticsearch added in 7.10 (OpenSearch has it since 1.0). Older versions,
+// including the 6.x and 7.9 versions that the client config cannot tell apart
+// from newer ones, reject the whole request. The first query that uses the
+// option checks once whether the cluster accepts it; if it does not, LIKE
+// queries are sent without the option and match case-sensitively.
+func (v *esVisibilityStore) wildcardDSL(ctx context.Context, dsl string) string {
+	if !strings.Contains(dsl, `"case_insensitive"`) {
+		return dsl
+	}
+	switch v.wildcardCaseInsensitive.Load() {
+	case wildcardCaseInsensitiveSupported:
+		return dsl
+	case wildcardCaseInsensitiveUnsupported:
+		return removeWildcardCaseInsensitive(dsl)
+	}
+	_, err := v.esClient.CountByQuery(ctx, v.index, wildcardCaseInsensitiveProbe)
+	switch {
+	case err == nil:
+		v.wildcardCaseInsensitive.Store(wildcardCaseInsensitiveSupported)
+		return dsl
+	case strings.Contains(err.Error(), "does not support [case_insensitive]"):
+		if v.wildcardCaseInsensitive.Swap(wildcardCaseInsensitiveUnsupported) != wildcardCaseInsensitiveUnsupported {
+			v.logger.Warn("Elasticsearch does not support case-insensitive wildcard queries (added in 7.10), LIKE queries will be case-sensitive", tag.Error(err))
+		}
+		return removeWildcardCaseInsensitive(dsl)
+	default:
+		// Unrelated failure: keep the query unchanged and check again next time.
+		return dsl
+	}
+}
+
+// removeWildcardCaseInsensitive removes the case_insensitive option from every
+// wildcard query in dsl. It returns dsl unchanged if there is none.
+func removeWildcardCaseInsensitive(dsl string) string {
+	if !strings.Contains(dsl, `"case_insensitive"`) {
+		return dsl
+	}
+	root, err := fastjson.Parse(dsl)
+	if err != nil {
+		return dsl
+	}
+	var walk func(v *fastjson.Value)
+	walk = func(v *fastjson.Value) {
+		switch v.Type() {
+		case fastjson.TypeObject:
+			v.GetObject().Visit(func(key []byte, child *fastjson.Value) {
+				if string(key) == "wildcard" && child.Type() == fastjson.TypeObject {
+					child.GetObject().Visit(func(_ []byte, field *fastjson.Value) {
+						field.Del("case_insensitive")
+					})
+				}
+				walk(child)
+			})
+		case fastjson.TypeArray:
+			for _, item := range v.GetArray() {
+				walk(item)
+			}
+		}
+	}
+	walk(root)
+	return root.String()
 }
 
 const (
