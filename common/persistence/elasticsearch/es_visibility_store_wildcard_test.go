@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
 	"testing"
 
 	"github.com/olivere/elastic/v7"
@@ -20,19 +21,20 @@ import (
 	"github.com/uber/cadence/common/service"
 )
 
+// errCaseInsensitiveUnsupported is the error Elasticsearch 6.x and 7.0-7.9 return for the probe query.
+var errCaseInsensitiveUnsupported = &elastic.Error{
+	Status: http.StatusBadRequest,
+	Details: &elastic.ErrorDetails{
+		Type:   "parsing_exception",
+		Reason: "[wildcard] query does not support [case_insensitive]",
+	},
+}
+
 func TestLikeQueryCaseInsensitiveSupport(t *testing.T) {
 	const (
 		domainID = "test-domain"
 		likeSQL  = "WorkflowID LIKE 'order%'"
 	)
-	// The error Elasticsearch 6.x and 7.0-7.9 return for the probe query.
-	unsupported := &elastic.Error{
-		Status: http.StatusBadRequest,
-		Details: &elastic.ErrorDetails{
-			Type:   "parsing_exception",
-			Reason: "[wildcard] query does not support [case_insensitive]",
-		},
-	}
 	// Only the option is checked, not the exact wildcard value.
 	const wildcard = `{"wildcard":{"WorkflowID":{"value":"order*`
 
@@ -99,7 +101,7 @@ func TestLikeQueryCaseInsensitiveSupport(t *testing.T) {
 			wantState:           wildcardCaseInsensitiveSupported,
 		},
 		"cluster rejects case_insensitive": {
-			probeErr:  unsupported,
+			probeErr:  errCaseInsensitiveUnsupported,
 			probes:    1,
 			wantState: wildcardCaseInsensitiveUnsupported,
 		},
@@ -135,6 +137,32 @@ func TestLikeQueryCaseInsensitiveSupport(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestWildcardDSLConcurrentUse(t *testing.T) {
+	const (
+		dsl  = `{"query":{"bool":{"must":[{"wildcard":{"WorkflowID":{"value":"order*","case_insensitive":true}}}]}}}`
+		want = `{"query":{"bool":{"must":[{"wildcard":{"WorkflowID":{"value":"order*"}}}]}}}`
+	)
+	ctrl := gomock.NewController(t)
+	mockClient := client.NewMockClient(ctrl)
+	// Requests that arrive before the first probe returns may each probe once.
+	mockClient.EXPECT().Count(gomock.Any(), testIndex, wildcardCaseInsensitiveProbe).
+		Return(int64(0), errCaseInsensitiveUnsupported).MinTimes(1)
+	store := newWildcardTestStore(t, mockClient)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				assert.Equal(t, want, store.wildcardDSL(context.Background(), dsl))
+			}
+		}()
+	}
+	wg.Wait()
+	assert.Equal(t, wildcardCaseInsensitiveUnsupported, store.wildcardCaseInsensitive.Load())
 }
 
 func TestQueryWithoutLikeDoesNotProbe(t *testing.T) {
