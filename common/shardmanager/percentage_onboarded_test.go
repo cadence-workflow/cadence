@@ -97,3 +97,15 @@ func TestPercentageOnboarded_ReadsDynamicConfigOnEveryCall(t *testing.T) {
 	assert.Equal(t, 30, percentageOnboarded.Current())
 	assert.True(t, percentageOnboarded.Enabled())
 }
+
+func TestPercentageOnboarded_ShardCount(t *testing.T) {
+	percentageOnboarded := NewPercentageOnboarded(
+		metrics.NewNoopMetricsClient(),
+		metrics.ShardManagerOnboardingScope,
+		dynamicproperties.GetIntPropertyFn(0),
+		16384,
+	)
+
+	assert.Equal(t, 16384, percentageOnboarded.ShardCount())
+	assert.Equal(t, 0, PercentageOnboarded{}.ShardCount(), "the zero value has no shards")
+}
