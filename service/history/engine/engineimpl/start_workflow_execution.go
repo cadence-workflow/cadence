@@ -114,11 +114,36 @@ func (e *historyEngineImpl) startWorkflowHelper(
 	childCtx, childCancel := e.newChildContext(ctx)
 	defer childCancel()
 
+	// nil if the request does not take part in the sharing of an open run
+	var waiter *startWaiter
+	if e.canShareOpenRun(domain, startRequest, sigWithStartArg != nil) {
+		childCtx, waiter = e.startWaiters.join(childCtx, domainID, request)
+		// this call only removes the waiter if the wait panics, normally the call after the wait already did it
+		defer waiter.leave()
+	}
+
 	_, currentRelease, err := e.executionCache.GetOrCreateCurrentWorkflowExecution(
 		childCtx,
 		domainID,
 		workflowID,
 	)
+	// leave also records which starts are still waiting. Only they can get the result of the checks below, so it must
+	// be called right after the wait.
+	if openRun := waiter.leave(); openRun != nil {
+		if err == nil {
+			// the lock and the open run came at the same time
+			currentRelease(nil)
+		}
+		e.metricsClient.Scope(metricsScope, metrics.DomainTag(domain)).IncCounter(metrics.WorkflowStartCoalescedCounter)
+		return nil, nil, nil, e.applyWorkflowIDReusePolicyHelper(
+			openRun.StartRequestID,
+			openRun.RunID,
+			openRun.State,
+			openRun.CloseStatus,
+			types.WorkflowExecution{WorkflowID: workflowID},
+			request.GetWorkflowIDReusePolicy(),
+		)
+	}
 	if err != nil {
 		if err == context.DeadlineExceeded {
 			return nil, nil, nil, workflow.ErrConcurrentStartRequest
@@ -449,6 +474,7 @@ func (e *historyEngineImpl) startWorkflowHelper(
 				*workflowExecution,
 				startRequest.StartRequest.GetWorkflowIDReusePolicy(),
 			); err != nil {
+				waiter.shareOpenRun(t)
 				return nil, workflowExecution, historyBlob, err
 			}
 		}
@@ -485,6 +511,29 @@ func (e *historyEngineImpl) startWorkflowHelper(
 	return &types.StartWorkflowExecutionResponse{
 		RunID: workflowExecution.RunID,
 	}, workflowExecution, historyBlob, nil
+}
+
+// canShareOpenRun returns true if the start can get an open run from another start, or give it to the waiting ones.
+// These are the starts that always fail with "already started" when another request started the open run.
+func (e *historyEngineImpl) canShareOpenRun(
+	domain string,
+	startRequest *types.HistoryStartWorkflowExecutionRequest,
+	isSignalWithStart bool,
+) bool {
+	if !e.config.EnableConcurrentStartCoalescing(domain) {
+		return false
+	}
+	// With strong idempotency, a retry of a request that started an older run succeeds with that run. Only the write of
+	// the new run finds the older request, so each request must do its own write.
+	if e.config.EnableStrongIdempotency(domain) {
+		return false
+	}
+	// a child start can adopt or replace the open run
+	isChildStart := startRequest.ParentExecutionInfo != nil
+
+	return !isSignalWithStart &&
+		!isChildStart &&
+		startRequest.StartRequest.GetWorkflowIDReusePolicy() == types.WorkflowIDReusePolicyAllowDuplicate
 }
 
 func (e *historyEngineImpl) handleCreateWorkflowExecutionFailureCleanup(

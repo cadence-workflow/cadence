@@ -78,6 +78,7 @@ func NewTestContext(
 		},
 		remoteClusterCurrentTime: make(map[string]time.Time),
 		eventsCache:              eventsCache,
+		closeCallback:            func(int, *historyShardsItem) {},
 	}
 	shard.executionManager = newNotifyingExecutionManager(resource.ExecutionMgr, newTaskNotifier(
 		shard.shardID, shard.config, shard.logger,

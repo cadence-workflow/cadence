@@ -28,9 +28,11 @@ import (
 	"testing"
 
 	"github.com/pborman/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	"github.com/uber-go/tally"
 	"go.uber.org/mock/gomock"
 
 	"github.com/uber/cadence/common"
@@ -38,6 +40,7 @@ import (
 	"github.com/uber/cadence/common/definition"
 	"github.com/uber/cadence/common/dynamicconfig/dynamicproperties"
 	"github.com/uber/cadence/common/log/tag"
+	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/mocks"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/types"
@@ -558,4 +561,48 @@ func (s *historyCacheSuite) TestGetOrCreateWorkflowExecutionWithTimeout() {
 	s.Nil(release)
 	s.Error(err)
 	s.Equal(context.DeadlineExceeded, err)
+}
+
+func TestGetOrCreateCurrentWorkflowExecution_LockFailureMetric(t *testing.T) {
+	tests := []struct {
+		name         string
+		cancelCause  error
+		wantFailures int64
+	}{
+		{
+			name:         "not counted when the caller no longer needs the lock",
+			cancelCause:  ErrLockNotNeeded,
+			wantFailures: 0,
+		},
+		{
+			name:         "counted when the caller is canceled",
+			cancelCause:  context.Canceled,
+			wantFailures: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockShard := shard.NewTestContext(t, gomock.NewController(t), &persistence.ShardInfo{RangeID: 1}, config.NewForTest())
+			scope := tally.NewTestScope("", nil)
+			c := NewCache(mockShard).(*cacheImpl)
+			c.metricsClient = metrics.NewClient(scope, metrics.History, metrics.MigrationConfig{})
+
+			_, release, err := c.GetOrCreateCurrentWorkflowExecution(context.Background(), constants.TestDomainID, constants.TestWorkflowID)
+			require.NoError(t, err)
+			defer release(nil)
+
+			ctx, cancel := context.WithCancelCause(context.Background())
+			cancel(tt.cancelCause)
+			_, _, err = c.GetOrCreateCurrentWorkflowExecution(ctx, constants.TestDomainID, constants.TestWorkflowID)
+			require.ErrorIs(t, err, context.Canceled)
+
+			failures := int64(0)
+			for _, counter := range scope.Snapshot().Counters() {
+				if counter.Name() == "acquire_lock_failed" {
+					failures += counter.Value()
+				}
+			}
+			assert.Equal(t, tt.wantFailures, failures)
+		})
+	}
 }
