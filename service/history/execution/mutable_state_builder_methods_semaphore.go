@@ -277,6 +277,8 @@ func (e *mutableStateBuilder) ReplicateSemaphoreAcquireFailedEvent(
 }
 
 // AddSemaphoreReleasedEvent releases the hold started by initiatedEventID. It refuses a missing hold.
+// It first deletes the hold's buffered events, which would otherwise land after the release, where
+// replay can't apply them.
 func (e *mutableStateBuilder) AddSemaphoreReleasedEvent(
 	decisionCompletedEventID int64,
 	initiatedEventID int64,
@@ -296,11 +298,46 @@ func (e *mutableStateBuilder) AddSemaphoreReleasedEvent(
 		return nil, e.createCallerError(opTag)
 	}
 
+	e.clearBufferedSemaphoreEvents(initiatedEventID)
 	event := e.hBuilder.AddSemaphoreReleasedEvent(decisionCompletedEventID, initiatedEventID, int32(semaphoreInfo.TokenID))
 	if err := e.ReplicateSemaphoreReleasedEvent(event); err != nil {
 		return nil, err
 	}
 	return event, nil
+}
+
+// clearBufferedSemaphoreEvents deletes the hold's buffered SemaphoreAcquired and SemaphoreTokenLost
+// events. A hold can lose its token and get a new one during a decision task, so there can be several.
+func (e *mutableStateBuilder) clearBufferedSemaphoreEvents(
+	initiatedEventID int64,
+) {
+
+	e.bufferedEvents = clearSemaphoreEvents(e.bufferedEvents, initiatedEventID)
+	e.updateBufferedEvents = clearSemaphoreEvents(e.updateBufferedEvents, initiatedEventID)
+	e.hBuilder.history = clearSemaphoreEvents(e.hBuilder.history, initiatedEventID)
+}
+
+// clearSemaphoreEvents returns events without the hold's SemaphoreAcquired and SemaphoreTokenLost events.
+func clearSemaphoreEvents(
+	events []*types.HistoryEvent,
+	initiatedEventID int64,
+) []*types.HistoryEvent {
+
+	kept := events[:0]
+	for _, event := range events {
+		switch event.GetEventType() {
+		case types.EventTypeSemaphoreAcquired:
+			if event.GetSemaphoreAcquiredEventAttributes().GetInitiatedEventID() == initiatedEventID {
+				continue
+			}
+		case types.EventTypeSemaphoreTokenLost:
+			if event.GetSemaphoreTokenLostEventAttributes().GetInitiatedEventID() == initiatedEventID {
+				continue
+			}
+		}
+		kept = append(kept, event)
+	}
+	return kept
 }
 
 // ReplicateSemaphoreReleasedEvent ends the hold the released token belonged to, and adds the
