@@ -843,6 +843,7 @@ func (s *ESVisibilitySuite) TestListWorkflowExecutionsWithLike() {
 	ctx, cancel := context.WithTimeout(context.Background(), testContextTimeout)
 	defer cancel()
 
+	s.mockESClient.On("CountByQuery", mock.Anything, testIndex, wildcardCaseInsensitiveProbe).Return(int64(0), nil).Once()
 	_, err := s.visibilityStore.ListWorkflowExecutions(ctx, request)
 	s.NoError(err)
 }
