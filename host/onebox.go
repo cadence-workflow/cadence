@@ -73,6 +73,8 @@ import (
 	"github.com/uber/cadence/common/types"
 	"github.com/uber/cadence/service/frontend"
 	"github.com/uber/cadence/service/history"
+	historyResource "github.com/uber/cadence/service/history/resource"
+	"github.com/uber/cadence/service/history/simulation"
 	"github.com/uber/cadence/service/matching"
 	"github.com/uber/cadence/service/worker"
 	"github.com/uber/cadence/service/worker/archiver"
@@ -94,6 +96,11 @@ type Cadence interface {
 	GetMatchingClients() []matchingClient.Client
 	GetDomainCaches() []cache.DomainCache
 	GetExecutionManager() persistence.ExecutionManager
+	// StopHistoryHost stops the history host at index. The host must be running.
+	StopHistoryHost(index int)
+	// StartHistoryHost starts the stopped history host at index again. GetHistoryClient and GetDomainCaches still
+	// use the host instances created when the cluster started.
+	StartHistoryHost(index int)
 }
 
 type (
@@ -139,6 +146,8 @@ type (
 		asyncWFQueues                    map[string]config.AsyncWorkflowQueueProvider
 		timeSource                       clock.TimeSource
 		dynamicClient                    dynamicconfig.Client
+		// rings are shared by all services, so a history host that stops or starts is seen by all of them
+		rings map[string]*simpleHashring
 
 		// dynamicconfig overrides per service
 		frontendDynCfgOverrides map[dynamicproperties.Key]interface{}
@@ -184,10 +193,38 @@ type (
 		// without changing the number of workflows. Defaults to 0.
 		NumWorkflowSleeps int
 
+		// WorkflowLeftoverTimer, when set, is the length of a timer each workflow starts and never waits for.
+		// It fires after the workflow closed, so it runs as a no-op. Defaults to 0 (no timer).
+		WorkflowLeftoverTimer time.Duration
+
 		// SleepAfterAllWorkflows is how long the test waits after all workflows complete.
 		// This allows pending timer tasks (e.g. workflow timeout timers) to be processed
 		// before the simulation ends. Defaults to 120 seconds.
 		SleepAfterAllWorkflows time.Duration
+
+		// WorkflowTimeout is the execution timeout of each workflow. Defaults to 120 seconds.
+		WorkflowTimeout time.Duration
+
+		// Chaos stops and starts history hosts while workflows run, so that shards move between hosts.
+		Chaos HistoryChaosConfig
+	}
+
+	// HistoryChaosConfig describes the history host stop/start schedule. Chaos is off when Duration is 0.
+	HistoryChaosConfig struct {
+		// Seed builds the schedule, so the same seed always gives the same actions.
+		// The HISTORY_SIMULATION_CHAOS_SEED environment variable overrides it.
+		Seed uint64
+		// Duration is how long the schedule runs. At the end every stopped host is started again.
+		Duration time.Duration
+		// ActionInterval is the average time between two actions.
+		ActionInterval time.Duration
+		// ActionJitter is the fraction of ActionInterval, in [0, 1], that each gap varies by.
+		ActionJitter float64
+		// MinHostsUp is the number of history hosts that are always running.
+		MinHostsUp int
+		// BounceRatio is the fraction of stops, in [0, 1], that are bounces: the host starts again as soon as
+		// it has stopped, and stops again a few seconds later, like a host in a crash loop.
+		BounceRatio float64
 	}
 
 	MatchingConfig struct {
@@ -398,6 +435,7 @@ func (c *cadenceImpl) Start() error {
 	if c.enableWorker() {
 		hosts[service.Worker] = []membership.HostInfo{c.WorkerServiceHost()}
 	}
+	c.rings = newSimpleHashrings(hosts)
 
 	// create cadence-system domain, this must be created before starting
 	// the services - so directly use the metadataManager to create this
@@ -407,20 +445,20 @@ func (c *cadenceImpl) Start() error {
 
 	var startWG sync.WaitGroup
 	startWG.Add(1)
-	go c.startHistory(hosts, &startWG)
+	go c.startHistory(&startWG)
 	startWG.Wait()
 
 	startWG.Add(1)
-	go c.startMatching(hosts, &startWG)
+	go c.startMatching(&startWG)
 	startWG.Wait()
 
 	startWG.Add(1)
-	go c.startFrontend(hosts, &startWG)
+	go c.startFrontend(&startWG)
 	startWG.Wait()
 
 	if c.enableWorker() {
 		startWG.Add(1)
-		go c.startWorker(hosts, &startWG)
+		go c.startWorker(&startWG)
 		startWG.Wait()
 	}
 
@@ -695,7 +733,7 @@ func newTaskListDifferentiator(params *resource.Params) *matchingClient.TaskList
 	)
 }
 
-func (c *cadenceImpl) startFrontend(hosts map[string][]membership.HostInfo, startWG *sync.WaitGroup) {
+func (c *cadenceImpl) startFrontend(startWG *sync.WaitGroup) {
 	params := new(resource.Params)
 	setOperationalDefaults(params)
 	params.ClusterRedirectionPolicy = &config.ClusterRedirectionPolicy{}
@@ -708,7 +746,7 @@ func (c *cadenceImpl) startFrontend(hosts map[string][]membership.HostInfo, star
 	params.MetricScope = tally.NewTestScope(service.Frontend, make(map[string]string))
 	params.MetricsClient = metrics.NewClient(params.MetricScope, service.GetMetricsServiceIdx(params.Name, c.logger), metrics.MigrationConfig{} /* default, only used in test setups */)
 	params.RPCFactory = c.newRPCFactory(service.Frontend, c.FrontendHost(), params.MetricsClient)
-	params.MembershipResolver = newMembershipResolver(params.Name, hosts, c.FrontendHost())
+	params.MembershipResolver = newMembershipResolver(params.Name, c.rings, c.FrontendHost())
 	params.ClusterMetadata = c.clusterMetadata
 	params.MessagingClient = c.messagingClient
 	params.DynamicConfig = newIntegrationConfigClient(c.dynamicClient, c.frontendDynCfgOverrides)
@@ -789,81 +827,119 @@ func (c *cadenceImpl) startFrontend(hosts map[string][]membership.HostInfo, star
 	c.shutdownWG.Done()
 }
 
-func (c *cadenceImpl) startHistory(hosts map[string][]membership.HostInfo, startWG *sync.WaitGroup) {
-	pprofPorts := c.HistoryPProfPorts()
-	historyHosts := c.HistoryHosts()
-	for i, hostport := range historyHosts {
-		params := new(resource.Params)
-		setOperationalDefaults(params)
-		params.Name = service.History
-		params.Logger = c.logger
-		params.ZapLogger = c.zapLogger
-		params.ThrottledLogger = c.logger
-		params.TimeSource = c.timeSource
-		params.PProfInitializer = newPProfInitializerImpl(c.logger, pprofPorts[i])
-		params.MetricScope = tally.NewTestScope(service.History, make(map[string]string))
-		params.MetricsClient = metrics.NewClient(params.MetricScope, service.GetMetricsServiceIdx(params.Name, c.logger), metrics.MigrationConfig{} /* default, only used in test setups */)
-		params.RPCFactory = c.newRPCFactory(service.History, hostport, params.MetricsClient)
-		params.MembershipResolver = newMembershipResolver(params.Name, hosts, hostport)
-		params.ClusterMetadata = c.clusterMetadata
-		params.MessagingClient = c.messagingClient
-		integrationClient := newIntegrationConfigClient(c.dynamicClient, c.historyDynCfgOverrides)
-		c.overrideHistoryDynamicConfig(integrationClient)
-		params.DynamicConfig = integrationClient
-		params.DynamicCollection = dynamicconfig.NewCollection(
-			params.DynamicConfig,
-			c.logger,
-			dynamicproperties.ClusterNameFilter(c.clusterMetadata.GetCurrentClusterName()),
-		)
-		params.OperationalDynamicConfig = dynamicconfig.NewCollection(
-			params.OperationalConfigStore,
-			c.logger,
-			dynamicproperties.ClusterNameFilter(c.clusterMetadata.GetCurrentClusterName()),
-		)
-		params.PublicClient = newPublicClient(params.RPCFactory.GetDispatcher())
-		params.ArchivalMetadata = c.archiverMetadata
-		params.ArchiverProvider = c.archiverProvider
-		params.ESConfig = c.esConfig
-		params.ESClient = c.esClient
-		params.PinotConfig = c.pinotConfig
-		params.GetIsolationGroups = getFromDynamicConfig(params)
-		params.TaskListDifferentiator = newTaskListDifferentiator(params)
+// newHistoryService creates the history service of host i. It is used at cluster start and when a stopped host starts again.
+func (c *cadenceImpl) newHistoryService(i int) historyResource.Resource {
+	hostport := c.HistoryHosts()[i]
+	params := new(resource.Params)
+	setOperationalDefaults(params)
+	params.Name = service.History
+	// simulation events name their host by HostName, so each in-process host needs its own
+	params.HostName = hostport.Identity()
+	params.Logger = c.logger
+	params.ZapLogger = c.zapLogger
+	params.ThrottledLogger = c.logger
+	params.TimeSource = c.timeSource
+	params.PProfInitializer = newPProfInitializerImpl(c.logger, c.HistoryPProfPorts()[i])
+	params.MetricScope = tally.NewTestScope(service.History, make(map[string]string))
+	params.MetricsClient = metrics.NewClient(params.MetricScope, service.GetMetricsServiceIdx(params.Name, c.logger), metrics.MigrationConfig{} /* default, only used in test setups */)
+	params.RPCFactory = c.newRPCFactory(service.History, hostport, params.MetricsClient)
+	params.MembershipResolver = newMembershipResolver(params.Name, c.rings, hostport)
+	params.ClusterMetadata = c.clusterMetadata
+	params.MessagingClient = c.messagingClient
+	integrationClient := newIntegrationConfigClient(c.dynamicClient, c.historyDynCfgOverrides)
+	c.overrideHistoryDynamicConfig(integrationClient)
+	params.DynamicConfig = integrationClient
+	params.DynamicCollection = dynamicconfig.NewCollection(
+		params.DynamicConfig,
+		c.logger,
+		dynamicproperties.ClusterNameFilter(c.clusterMetadata.GetCurrentClusterName()),
+	)
+	params.OperationalDynamicConfig = dynamicconfig.NewCollection(
+		params.OperationalConfigStore,
+		c.logger,
+		dynamicproperties.ClusterNameFilter(c.clusterMetadata.GetCurrentClusterName()),
+	)
+	params.PublicClient = newPublicClient(params.RPCFactory.GetDispatcher())
+	params.ArchivalMetadata = c.archiverMetadata
+	params.ArchiverProvider = c.archiverProvider
+	params.ESConfig = c.esConfig
+	params.ESClient = c.esClient
+	params.PinotConfig = c.pinotConfig
+	params.GetIsolationGroups = getFromDynamicConfig(params)
+	params.TaskListDifferentiator = newTaskListDifferentiator(params)
 
-		var err error
-		params.PersistenceConfig, err = copyPersistenceConfig(c.persistenceConfig)
-		if err != nil {
-			c.logger.Fatal("Failed to copy persistence config for history", tag.Error(err))
+	var err error
+	params.PersistenceConfig, err = copyPersistenceConfig(c.persistenceConfig)
+	if err != nil {
+		c.logger.Fatal("Failed to copy persistence config for history", tag.Error(err))
+	}
+
+	if c.pinotConfig != nil {
+		pinotDataStoreName := "pinot-visibility"
+		params.PersistenceConfig.AdvancedVisibilityStore = pinotDataStoreName
+		params.PersistenceConfig.DataStores[pinotDataStoreName] = config.DataStore{
+			Pinot:         c.pinotConfig,
+			ElasticSearch: c.esConfig,
 		}
+		params.DynamicConfig.UpdateValue(dynamicproperties.WriteVisibilityStoreName, constants.VisibilityModePinot)
+	} else if c.esConfig != nil {
+		esDataStoreName := "es-visibility"
+		params.PersistenceConfig.AdvancedVisibilityStore = esDataStoreName
+		params.PersistenceConfig.DataStores[esDataStoreName] = config.DataStore{
+			ElasticSearch: c.esConfig,
+		}
+	}
 
-		if c.pinotConfig != nil {
-			pinotDataStoreName := "pinot-visibility"
-			params.PersistenceConfig.AdvancedVisibilityStore = pinotDataStoreName
-			params.PersistenceConfig.DataStores[pinotDataStoreName] = config.DataStore{
-				Pinot:         c.pinotConfig,
-				ElasticSearch: c.esConfig,
+	historyService, err := history.NewService(params)
+	if err != nil {
+		params.Logger.Fatal("unable to start history service", tag.Error(err))
+	}
+
+	if c.mockAdminClient != nil {
+		clientBean := historyService.GetClientBean()
+		if clientBean != nil {
+			for serviceName, client := range c.mockAdminClient {
+				clientBean.SetRemoteAdminClient(serviceName, client)
 			}
-			params.DynamicConfig.UpdateValue(dynamicproperties.WriteVisibilityStoreName, constants.VisibilityModePinot)
-		} else if c.esConfig != nil {
-			esDataStoreName := "es-visibility"
-			params.PersistenceConfig.AdvancedVisibilityStore = esDataStoreName
-			params.PersistenceConfig.DataStores[esDataStoreName] = config.DataStore{
-				ElasticSearch: c.esConfig,
-			}
 		}
+	}
 
-		historyService, err := history.NewService(params)
-		if err != nil {
-			params.Logger.Fatal("unable to start history service", tag.Error(err))
-		}
+	return historyService
+}
 
-		if c.mockAdminClient != nil {
-			clientBean := historyService.GetClientBean()
-			if clientBean != nil {
-				for serviceName, client := range c.mockAdminClient {
-					clientBean.SetRemoteAdminClient(serviceName, client)
-				}
-			}
+func (c *cadenceImpl) StopHistoryHost(index int) {
+	simulation.LogEvents(simulation.E{EventName: simulation.EventNameHistoryHostStopping, Host: c.HistoryHosts()[index].Identity()})
+	// Stop first leaves the ring, so the other hosts take the shards while this host may still run them.
+	c.historyServices[index].Stop()
+}
+
+func (c *cadenceImpl) StartHistoryHost(index int) {
+	historyService := c.newHistoryService(index)
+	c.historyServices[index] = historyService
+	go historyService.Start()
+
+	// Health answers only after the handler has started, which is after the host joined the ring.
+	// A Stop before that panics, because the handler has no shard controller yet.
+	host := c.HistoryHosts()[index]
+	health := apiv1.NewMetaAPIYARPCClient(historyService.GetDispatcher().ClientConfig(testOutboundName(service.History)))
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_, err := health.Health(ctx, &apiv1.HealthRequest{})
+		cancel()
+		if err == nil {
+			break
 		}
+		// the call fails while the gRPC inbound is not listening yet, so retry until the deadline
+		if time.Now().After(deadline) {
+			c.logger.Fatal("History host did not start", tag.Address(host.GetAddress()), tag.Error(err))
+		}
+	}
+	simulation.LogEvents(simulation.E{EventName: simulation.EventNameHistoryHostStarted, Host: host.Identity()})
+}
+
+func (c *cadenceImpl) startHistory(startWG *sync.WaitGroup) {
+	for i := range c.HistoryHosts() {
+		historyService := c.newHistoryService(i)
 
 		// TODO: this is not correct when there are multiple history hosts as later client will overwrite previous ones.
 		// However current interface for getting history client doesn't specify which client it needs and the tests that use this API
@@ -883,7 +959,7 @@ func (c *cadenceImpl) startHistory(hosts map[string][]membership.HostInfo, start
 	c.shutdownWG.Done()
 }
 
-func (c *cadenceImpl) startMatching(hosts map[string][]membership.HostInfo, startWG *sync.WaitGroup) {
+func (c *cadenceImpl) startMatching(startWG *sync.WaitGroup) {
 	pprofPorts := c.MatchingPProfPorts()
 	promPorts := c.MatchingPrometheusPorts()
 	for i, hostport := range c.MatchingHosts() {
@@ -906,7 +982,7 @@ func (c *cadenceImpl) startMatching(hosts map[string][]membership.HostInfo, star
 		params.MetricScope = metricsCfg.NewScope(c.logger, service.Matching)
 		params.MetricsClient = metrics.NewClient(params.MetricScope, service.GetMetricsServiceIdx(params.Name, c.logger), metrics.MigrationConfig{} /* default, only used in test setups */)
 		params.RPCFactory = c.newRPCFactory(service.Matching, hostport, params.MetricsClient)
-		params.MembershipResolver = newMembershipResolver(params.Name, hosts, hostport)
+		params.MembershipResolver = newMembershipResolver(params.Name, c.rings, hostport)
 		params.ClusterMetadata = c.clusterMetadata
 		params.DynamicConfig = newIntegrationConfigClient(c.dynamicClient, c.matchingDynCfgOverrides)
 		params.DynamicCollection = dynamicconfig.NewCollection(
@@ -974,7 +1050,7 @@ func (c *cadenceImpl) startMatching(hosts map[string][]membership.HostInfo, star
 	c.shutdownWG.Done()
 }
 
-func (c *cadenceImpl) startWorker(hosts map[string][]membership.HostInfo, startWG *sync.WaitGroup) {
+func (c *cadenceImpl) startWorker(startWG *sync.WaitGroup) {
 	defer c.shutdownWG.Done()
 
 	params := new(resource.Params)
@@ -988,7 +1064,7 @@ func (c *cadenceImpl) startWorker(hosts map[string][]membership.HostInfo, startW
 	params.MetricScope = tally.NewTestScope(service.Worker, make(map[string]string))
 	params.MetricsClient = metrics.NewClient(params.MetricScope, service.GetMetricsServiceIdx(params.Name, c.logger), metrics.MigrationConfig{} /* default, only used in test setups */)
 	params.RPCFactory = c.newRPCFactory(service.Worker, c.WorkerServiceHost(), params.MetricsClient)
-	params.MembershipResolver = newMembershipResolver(params.Name, hosts, c.WorkerServiceHost())
+	params.MembershipResolver = newMembershipResolver(params.Name, c.rings, c.WorkerServiceHost())
 	params.ClusterMetadata = c.clusterMetadata
 	params.DynamicConfig = newIntegrationConfigClient(c.dynamicClient, c.workerDynCfgOverrides)
 	params.DynamicCollection = dynamicconfig.NewCollection(
@@ -1269,8 +1345,9 @@ func copyPersistenceConfig(pConfig config.Persistence) (config.Persistence, erro
 	return pConfig, nil
 }
 
-func newMembershipResolver(serviceName string, hosts map[string][]membership.HostInfo, currentHost membership.HostInfo) membership.Resolver {
-	return NewSimpleResolver(serviceName, hosts, currentHost)
+// newMembershipResolver returns the resolver of one in-process host over the rings shared by the whole cluster.
+func newMembershipResolver(serviceName string, rings map[string]*simpleHashring, currentHost membership.HostInfo) membership.Resolver {
+	return newSharedRingResolver(serviceName, rings, currentHost)
 }
 
 func newPProfInitializerImpl(logger log.Logger, port int) common.PProfInitializer {

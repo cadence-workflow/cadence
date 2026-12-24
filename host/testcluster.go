@@ -375,6 +375,9 @@ func (n *noopDomainAuditManager) GetDomainAuditLogs(ctx context.Context, request
 func setupShards(testBase *persistencetests.TestBase, numHistoryShards int, logger log.Logger) {
 	// shard 0 is always created, we create additional shards if needed
 	for shardID := 1; shardID < numHistoryShards; shardID++ {
+		if shardID == testBase.ShardInfo.ShardID {
+			continue // testBase.Setup created it
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), defaultTestPersistenceTimeout)
 		err := testBase.CreateShard(ctx, shardID, "", 0)
 		if err != nil {
@@ -484,4 +487,14 @@ func (tc *TestCluster) GetMatchingClients() []MatchingClient {
 // GetExecutionManager returns the execution manager from the test cluster
 func (tc *TestCluster) GetExecutionManager() persistence.ExecutionManager {
 	return tc.host.GetExecutionManager()
+}
+
+// StopHistoryHost stops the history host at index. Its shards move to the other history hosts.
+func (tc *TestCluster) StopHistoryHost(index int) {
+	tc.host.StopHistoryHost(index)
+}
+
+// StartHistoryHost starts the stopped history host at index again. It takes shards back from the other hosts.
+func (tc *TestCluster) StartHistoryHost(index int) {
+	tc.host.StartHistoryHost(index)
 }
