@@ -33,6 +33,7 @@ import (
 
 	"github.com/cch123/elasticsql"
 	"github.com/valyala/fastjson"
+	"github.com/xwb1989/sqlparser"
 
 	"github.com/uber/cadence/.gen/go/indexer"
 	workflow "github.com/uber/cadence/.gen/go/shared"
@@ -639,20 +640,18 @@ func getCustomizedDSLFromSQL(sql string, domainID string) (*fastjson.Value, erro
 
 // processSQLWithLike handles SQL queries that contain LIKE clauses
 func processSQLWithLike(sql string, domainID string) (*fastjson.Value, error) {
-	likeClauses, strippedSQL := extractLikeClauses(sql)
+	likeClauses, strippedSQL, err := extractLikeClauses(sql)
+	if err != nil {
+		return nil, err
+	}
 
-	// Step 1: Convert with elasticsql for the non-LIKE portion
-	dslStr, _, err := elasticsql.Convert(strippedSQL)
+	dsl, err := processSQLWithoutLike(strippedSQL, domainID)
 	if err != nil {
 		return nil, err
 	}
-	dsl, err := fastjson.Parse(dslStr)
-	if err != nil {
-		return nil, err
-	}
-	// Step 2: Replace dummy nodes with wildcard queries in-place
-	dsl = replaceDummyWithWildcard(dsl, likeClauses)
-	return applyStandardProcessing(dsl, domainID)
+	// Insert encoded wildcard values last so standard value processing leaves
+	// their JSON escapes intact.
+	return replaceDummyWithWildcard(dsl, likeClauses), nil
 }
 
 // processSQLWithoutLike handles SQL queries without LIKE clauses
@@ -1059,28 +1058,71 @@ func cleanDSL(input string) string {
 	return result
 }
 
-type likeClause struct {
-	Field   string
-	Pattern string
+// Use the same SQL parser as the frontend to decode quoted attribute names and
+// string literals before replacing LIKE comparisons with indexed placeholders.
+func extractLikeClauses(sql string) ([]*fastjson.Value, string, error) {
+	stmt, err := sqlparser.Parse(sql)
+	if err != nil {
+		return nil, "", err
+	}
+	var clauses []*fastjson.Value
+	err = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
+		cmp, ok := node.(*sqlparser.ComparisonExpr)
+		if !ok || cmp.Operator != sqlparser.LikeStr {
+			return true, nil
+		}
+		column, ok := cmp.Left.(*sqlparser.ColName)
+		pattern, literal := cmp.Right.(*sqlparser.SQLVal)
+		if !ok || !literal || pattern.Type != sqlparser.StrVal || len(pattern.Val) == 0 || cmp.Escape != nil {
+			// Leave other expressions to elasticsql, as for non-LIKE comparisons.
+			return false, nil
+		}
+		field := column.Name.String()
+		if !column.Qualifier.IsEmpty() {
+			field = column.Qualifier.Name.String() + "." + field
+		}
+		wildcard, err := wildcardQuery(field, string(pattern.Val))
+		if err != nil {
+			return false, err
+		}
+		i := len(clauses)
+		clauses = append(clauses, wildcard)
+		cmp.Operator = sqlparser.EqualStr
+		cmp.Left = &sqlparser.ColName{Name: sqlparser.NewColIdent(fmt.Sprintf("__dummy_field_%d__", i))}
+		cmp.Right = sqlparser.NewStrVal([]byte(fmt.Sprintf("__dummy_value_%d__", i)))
+		return false, nil
+	}, stmt)
+	if err != nil {
+		return nil, "", err
+	}
+	return clauses, sqlparser.String(stmt), nil
 }
 
-func extractLikeClauses(sql string) ([]likeClause, string) {
-	var clauses []likeClause
-	re := regexp.MustCompile(`(?i)([\w\.]+)\s+LIKE\s+'([^']+)'`)
-	strippedSQL := sql
+// likeToWildcard escapes characters that are special in an Elasticsearch
+// wildcard query, then maps the SQL LIKE wildcards to their equivalents.
+var likeToWildcard = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `%`, `*`, `_`, `?`)
 
-	matches := re.FindAllStringSubmatch(sql, -1)
-	for i, match := range matches {
-		clauses = append(clauses, likeClause{
-			Field:   match[1],
-			Pattern: match[2],
-		})
-		// Replace each LIKE clause with a uniquely-indexed dummy so we can
-		// correlate them later when walking the DSL tree.
-		replacement := fmt.Sprintf(`__dummy_field_%d__ = '__dummy_value_%d__'`, i, i)
-		strippedSQL = strings.Replace(strippedSQL, match[0], replacement, 1)
+func wildcardQuery(field, pattern string) (*fastjson.Value, error) {
+	if strings.TrimSpace(pattern) == "" {
+		return skipNode, nil
 	}
-	return clauses, strippedSQL
+	// Cadence uses prefix matching by default. An explicit % controls where
+	// the wildcard belongs, so a suffix pattern must not gain a trailing *.
+	if !strings.Contains(pattern, "%") {
+		pattern += "%"
+	}
+	value := likeToWildcard.Replace(pattern)
+	type wildcard struct {
+		Value           string `json:"value"`
+		CaseInsensitive bool   `json:"case_insensitive"`
+	}
+	data, err := json.Marshal(map[string]map[string]wildcard{
+		"wildcard": {field: {Value: value, CaseInsensitive: true}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return fastjson.ParseBytes(data)
 }
 
 // skipNode is a sentinel returned by the walk function to signal that a node
@@ -1091,7 +1133,7 @@ var skipNode = &fastjson.Value{}
 // match_phrase nodes (produced by elasticsql from our indexed dummy expressions)
 // with the corresponding wildcard queries in-place.
 // Dummies whose LIKE pattern is whitespace-only are removed from their parent array entirely.
-func replaceDummyWithWildcard(dsl *fastjson.Value, likes []likeClause) *fastjson.Value {
+func replaceDummyWithWildcard(dsl *fastjson.Value, likes []*fastjson.Value) *fastjson.Value {
 	dummyRe := dummyFieldRegex
 
 	var walk func(v *fastjson.Value) *fastjson.Value
@@ -1111,14 +1153,7 @@ func replaceDummyWithWildcard(dsl *fastjson.Value, likes []likeClause) *fastjson
 				if m := dummyRe.FindStringSubmatch(dummyKey); m != nil {
 					idx, _ := strconv.Atoi(m[1])
 					if idx < len(likes) {
-						clause := likes[idx]
-						wildcardValue := strings.ReplaceAll(clause.Pattern, "%", "*")
-						wildcardValue = strings.ReplaceAll(wildcardValue, "_", "?")
-						if strings.TrimSpace(wildcardValue) == "" {
-							return skipNode
-						}
-						wildcard := fmt.Sprintf(`{"wildcard":{"%s":{"value":"%s*","case_insensitive":true}}}`, clause.Field, wildcardValue)
-						return fastjson.MustParse(wildcard)
+						return likes[idx]
 					}
 				}
 			}
@@ -1154,11 +1189,12 @@ func replaceDummyWithWildcard(dsl *fastjson.Value, likes []likeClause) *fastjson
 				return v
 			}
 			// Rebuild the array without the removed elements
-			parts := make([]string, len(kept))
+			var arena fastjson.Arena
+			result := arena.NewArray()
 			for i, k := range kept {
-				parts[i] = k.String()
+				result.SetArrayItem(i, k)
 			}
-			return fastjson.MustParse("[" + strings.Join(parts, ",") + "]")
+			return result
 		}
 		return v
 	}
