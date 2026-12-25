@@ -131,6 +131,12 @@ func (s *taskSuite) TestExecute_Success() {
 		Scope:        metrics.NoopScope,
 		IsActiveTask: true,
 	}, nil).Times(1)
+	// the Execute History Task simulation event reads these only after the task ran without error
+	s.mockTaskInfo.EXPECT().GetWorkflowID().Return(constants.TestWorkflowID).Times(1)
+	s.mockTaskInfo.EXPECT().GetRunID().Return(constants.TestRunID).Times(1)
+	s.mockTaskInfo.EXPECT().GetTaskCategory().Return(persistence.HistoryTaskCategoryTransfer).Times(1)
+	s.mockTaskInfo.EXPECT().GetTaskType().Return(persistence.TransferTaskTypeDecisionTask).Times(1)
+	s.mockTaskInfo.EXPECT().GetTaskKey().Return(persistence.NewImmediateTaskKey(1)).Times(1)
 
 	err := task.Execute()
 	s.NoError(err)

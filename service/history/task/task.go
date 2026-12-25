@@ -40,6 +40,7 @@ import (
 	"github.com/uber/cadence/common/types"
 	"github.com/uber/cadence/service/history/execution"
 	"github.com/uber/cadence/service/history/shard"
+	"github.com/uber/cadence/service/history/simulation"
 )
 
 // redispatchError is the error indicating that the timer / transfer task should be redispatched and retried.
@@ -211,6 +212,22 @@ func (t *taskImpl) Execute() error {
 		taskListTaggedScope.ExponentialHistogram(metrics.TaskProcessingLatencyPerTaskListHistogram, processingLatency)
 	}()
 	executeResponse, err := t.taskExecutor.Execute(t)
+	if err == nil {
+		// After the executor, so that a failed task, for example on a host that lost the shard, does not count as run.
+		simulation.LogEvents(simulation.E{
+			EventName:  simulation.EventNameExecuteHistoryTask,
+			Host:       t.shard.GetConfig().HostName,
+			ShardID:    t.shard.GetShardID(),
+			DomainID:   t.GetDomainID(),
+			WorkflowID: t.GetWorkflowID(),
+			RunID:      t.GetRunID(),
+			Payload: map[string]any{
+				"task_category": t.GetTaskCategory().Name(),
+				"task_type":     t.GetTaskType(),
+				"task_key":      t.GetTaskKey(),
+			},
+		})
+	}
 	t.scope = executeResponse.Scope
 	taskListTaggedScope = t.scope.Tagged(common.GetTaskListTag(t.GetOriginalTaskList(), t.GetOriginalTaskListKind()))
 	if t.GetAttempt() == 0 {

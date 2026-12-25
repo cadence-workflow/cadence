@@ -37,7 +37,6 @@ import (
 	"github.com/uber/cadence/service/history/config"
 	"github.com/uber/cadence/service/history/execution"
 	"github.com/uber/cadence/service/history/shard"
-	"github.com/uber/cadence/service/history/simulation"
 	"github.com/uber/cadence/service/worker/archiver"
 )
 
@@ -104,19 +103,6 @@ func NewTransferStandbyTaskExecutor(
 }
 
 func (t *transferStandbyTaskExecutor) Execute(task Task) (ExecuteResponse, error) {
-	simulation.LogEvents(simulation.E{
-		EventName:  simulation.EventNameExecuteHistoryTask,
-		Host:       t.shard.GetConfig().HostName,
-		ShardID:    t.shard.GetShardID(),
-		DomainID:   task.GetDomainID(),
-		WorkflowID: task.GetWorkflowID(),
-		RunID:      task.GetRunID(),
-		Payload: map[string]any{
-			"task_category": persistence.HistoryTaskCategoryTransfer.Name(),
-			"task_type":     task.GetTaskType(),
-			"task_key":      task.GetTaskKey(),
-		},
-	})
 	scope := getOrCreateDomainTaggedScope(t.shard, GetTransferTaskMetricsScope(task.GetTaskType(), false), task.GetDomainID(), t.logger)
 	executeResponse := ExecuteResponse{
 		Scope:        scope,
