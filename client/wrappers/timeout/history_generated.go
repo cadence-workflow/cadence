@@ -39,6 +39,12 @@ func (c *historyClient) CloseShard(ctx context.Context, cp1 *types.CloseShardReq
 	return c.client.CloseShard(ctx, cp1, p1...)
 }
 
+func (c *historyClient) CompleteImportWorkflowExecution(ctx context.Context, hp1 *types.HistoryCompleteImportWorkflowExecutionRequest, p1 ...yarpc.CallOption) (cp1 *types.CompleteImportWorkflowExecutionResponse, err error) {
+	ctx, cancel := createContext(ctx, c.timeout)
+	defer cancel()
+	return c.client.CompleteImportWorkflowExecution(ctx, hp1, p1...)
+}
+
 func (c *historyClient) CountDLQMessages(ctx context.Context, cp1 *types.CountDLQMessagesRequest, p1 ...yarpc.CallOption) (hp1 *types.HistoryCountDLQMessagesResponse, err error) {
 	return c.client.CountDLQMessages(ctx, cp1, p1...)
 }
@@ -93,6 +99,12 @@ func (c *historyClient) GetMutableState(ctx context.Context, gp1 *types.GetMutab
 
 func (c *historyClient) GetReplicationMessages(ctx context.Context, gp1 *types.GetReplicationMessagesRequest, p1 ...yarpc.CallOption) (gp2 *types.GetReplicationMessagesResponse, err error) {
 	return c.client.GetReplicationMessages(ctx, gp1, p1...)
+}
+
+func (c *historyClient) ImportWorkflowExecution(ctx context.Context, hp1 *types.HistoryImportWorkflowExecutionRequest, p1 ...yarpc.CallOption) (ip1 *types.ImportWorkflowExecutionResponse, err error) {
+	ctx, cancel := createContext(ctx, c.timeout)
+	defer cancel()
+	return c.client.ImportWorkflowExecution(ctx, hp1, p1...)
 }
 
 func (c *historyClient) MergeDLQMessages(ctx context.Context, mp1 *types.MergeDLQMessagesRequest, p1 ...yarpc.CallOption) (mp2 *types.MergeDLQMessagesResponse, err error) {

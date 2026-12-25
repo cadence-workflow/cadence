@@ -46,6 +46,51 @@ func IsRunningOrImporting(mutableState MutableState) bool {
 		mutableState.GetExecutionInfo().State == persistence.WorkflowStatePreparing
 }
 
+// ImportReferenceReason tells why the imported run cannot continue without the source cluster.
+type ImportReferenceReason string
+
+const (
+	ImportReferenceParent               ImportReferenceReason = "the workflow has a parent workflow"
+	ImportReferencePendingChild         ImportReferenceReason = "the workflow has pending child workflows"
+	ImportReferencePendingSignal        ImportReferenceReason = "the workflow has pending signals to external workflows"
+	ImportReferencePendingCancelRequest ImportReferenceReason = "the workflow has pending cancel requests to external workflows"
+	ImportReferenceSemaphoreToken       ImportReferenceReason = "the workflow holds semaphore tokens"
+)
+
+// RefersToWorkflowsOnSourceCluster returns true, and the reason, when the imported run has a parent, or has
+// pending child workflows, signals or cancel requests that the source run started. These workflows are on the
+// source cluster, so the imported run cannot wait for them or send results to them. A semaphore token that the
+// source run holds is also refused, because Matching on the source cluster granted it.
+//
+// TODO: write SemaphoreTokenLost for each held token, as reset does, so that the imported run can acquire a token
+// again in this cluster. It needs a new import cause in the IDL.
+func RefersToWorkflowsOnSourceCluster(mutableState MutableState, importLastEventID int64) (bool, ImportReferenceReason) {
+	if mutableState.HasParentExecution() {
+		return true, ImportReferenceParent
+	}
+	for _, child := range mutableState.GetPendingChildExecutionInfos() {
+		if child.InitiatedID <= importLastEventID {
+			return true, ImportReferencePendingChild
+		}
+	}
+	for _, signal := range mutableState.GetPendingSignalExternalInfos() {
+		if signal.InitiatedID <= importLastEventID {
+			return true, ImportReferencePendingSignal
+		}
+	}
+	for _, cancel := range mutableState.GetPendingRequestCancelExternalInfos() {
+		if cancel.InitiatedID <= importLastEventID {
+			return true, ImportReferencePendingCancelRequest
+		}
+	}
+	for _, semaphore := range mutableState.GetPendingSemaphoreInfos() {
+		if semaphore.HasToken() && semaphore.InitiatedID <= importLastEventID {
+			return true, ImportReferenceSemaphoreToken
+		}
+	}
+	return false, ""
+}
+
 // IsImportAbortEvent returns true when the event is the terminate event that aborts an import.
 func IsImportAbortEvent(event *types.HistoryEvent) bool {
 	// a client can also send the import identity, so ImportHasCloseEvent also checks the event ID

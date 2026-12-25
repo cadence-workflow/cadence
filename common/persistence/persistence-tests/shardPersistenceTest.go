@@ -24,6 +24,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -100,6 +101,101 @@ func (s *ShardPersistenceSuite) TestGetShard() {
 	s.NotNil(err2)
 	s.IsType(&types.EntityNotExistsError{}, err2)
 	s.T().Logf("GetShard failed with error: %v\n", err2)
+}
+
+// TestAcquireShard tests that AcquireShard fences the previous owner and returns the last state it persisted
+func (s *ShardPersistenceSuite) TestAcquireShard() {
+	ctx, cancel := context.WithTimeout(context.Background(), testContextTimeout)
+	defer cancel()
+
+	shardID := 35
+	previousOwner := "test_acquire_shard_previous_owner"
+	rangeID := int64(150)
+	s.NoError(s.CreateShard(ctx, shardID, previousOwner, rangeID))
+
+	// the previous owner persists its timer ack level right before the shard is acquired
+	shardInfo, err := s.GetShard(ctx, shardID)
+	s.NoError(err)
+	persistedTimerAckLevel := timestampConvertor(time.Now().Add(-time.Minute))
+	previousOwnerInfo := shardInfo.ToNilSafeCopy()
+	previousOwnerInfo.TimerAckLevel = persistedTimerAckLevel
+	previousOwnerInfo.ClusterTimerAckLevel = map[string]time.Time{cluster.TestCurrentClusterName: persistedTimerAckLevel}
+	s.NoError(s.UpdateShard(ctx, previousOwnerInfo, rangeID))
+
+	acquired, err := s.AcquireShard(ctx, shardID, rangeID)
+	s.NoError(err)
+	s.Equal(shardID, acquired.ShardID)
+	s.Equal(rangeID+1, acquired.RangeID)
+	// only the range ID changes, the rest of the shard info is what the previous owner persisted
+	s.Equal(previousOwner, acquired.Owner)
+	s.EqualTimes(persistedTimerAckLevel, acquired.TimerAckLevel)
+
+	// the previous owner can no longer persist
+	stalePersist := previousOwnerInfo.ToNilSafeCopy()
+	stalePersist.TimerAckLevel = persistedTimerAckLevel.Add(time.Minute)
+	stalePersist.ClusterTimerAckLevel = map[string]time.Time{cluster.TestCurrentClusterName: stalePersist.TimerAckLevel}
+	err = s.UpdateShard(ctx, stalePersist, rangeID)
+	s.IsType(&p.ShardOwnershipLostError{}, err)
+
+	shardInfo, err = s.GetShard(ctx, shardID)
+	s.NoError(err)
+	s.Equal(rangeID+1, shardInfo.RangeID)
+	s.EqualTimes(persistedTimerAckLevel, shardInfo.TimerAckLevel)
+
+	// acquiring again from the same range fails
+	_, err = s.AcquireShard(ctx, shardID, rangeID)
+	s.IsType(&p.ShardOwnershipLostError{}, err)
+
+	// the new owner can persist with the acquired range ID
+	newOwnerInfo := acquired.ToNilSafeCopy()
+	newOwnerInfo.Owner = "test_acquire_shard_new_owner"
+	newOwnerInfo.StolenSinceRenew = 1
+	s.NoError(s.UpdateShard(ctx, newOwnerInfo, rangeID+1))
+
+	shardInfo, err = s.GetShard(ctx, shardID)
+	s.NoError(err)
+	s.Equal(rangeID+1, shardInfo.RangeID)
+	s.Equal(newOwnerInfo.Owner, shardInfo.Owner)
+	s.Equal(1, shardInfo.StolenSinceRenew)
+	s.EqualTimes(persistedTimerAckLevel, shardInfo.TimerAckLevel)
+}
+
+// TestAcquireShardConcurrent tests that only one of concurrent AcquireShard calls from the same range succeeds
+func (s *ShardPersistenceSuite) TestAcquireShardConcurrent() {
+	ctx, cancel := context.WithTimeout(context.Background(), testContextTimeout)
+	defer cancel()
+
+	shardID := 36
+	rangeID := int64(160)
+	s.NoError(s.CreateShard(ctx, shardID, "test_acquire_shard_concurrent", rangeID))
+
+	const concurrency = 5
+	errs := make(chan error, concurrency)
+	var wg sync.WaitGroup
+	for i := 0; i < concurrency; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := s.AcquireShard(ctx, shardID, rangeID)
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+
+	succeeded := 0
+	for err := range errs {
+		if err == nil {
+			succeeded++
+			continue
+		}
+		s.T().Logf("AcquireShard failed with error: %v", err)
+	}
+	s.Equal(1, succeeded)
+
+	shardInfo, err := s.GetShard(ctx, shardID)
+	s.NoError(err)
+	s.Equal(rangeID+1, shardInfo.RangeID)
 }
 
 // TestUpdateShard test

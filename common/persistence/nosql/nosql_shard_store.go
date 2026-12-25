@@ -197,6 +197,35 @@ func (sh *nosqlShardStore) UpdateShard(
 	return nil
 }
 
+// AcquireShard fences the shard by changing only the range_id column, and then reads the shard row.
+// The two steps are not atomic. After the fence, writes conditioned on the previous range ID fail,
+// so the row can only change if another host acquires the shard again, and the range ID check
+// after the read detects that.
+// The shard column keeps the previous range ID until the next UpdateShard. GetShard already handles a
+// range ID in the shard column that is lower than the range_id column.
+func (sh *nosqlShardStore) AcquireShard(
+	ctx context.Context,
+	request *persistence.InternalAcquireShardRequest,
+) (*persistence.InternalAcquireShardResponse, error) {
+	rangeID := request.PreviousRangeID + 1
+	if err := sh.updateRangeID(ctx, request.ShardID, rangeID, request.PreviousRangeID); err != nil {
+		return nil, err
+	}
+
+	resp, err := sh.GetShard(ctx, &persistence.InternalGetShardRequest{ShardID: request.ShardID})
+	if err != nil {
+		return nil, err
+	}
+	if resp.ShardInfo.RangeID != rangeID {
+		return nil, &persistence.ShardOwnershipLostError{
+			ShardID: request.ShardID,
+			Msg: fmt.Sprintf("Shard was acquired by another host after it was fenced. acquired_range_id: %v, actual_range_id: %v",
+				rangeID, resp.ShardInfo.RangeID),
+		}
+	}
+	return &persistence.InternalAcquireShardResponse{ShardInfo: resp.ShardInfo}, nil
+}
+
 func (sh *nosqlShardStore) shardInfoToShardsRow(s *persistence.InternalShardInfo) (*nosqlplugin.ShardRow, error) {
 	var markerData []byte
 	markerEncoding := string(constants.EncodingTypeEmpty)

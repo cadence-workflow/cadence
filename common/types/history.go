@@ -1299,6 +1299,50 @@ func (v *ReplicateWorkflowPreparingEndedRequest) GetVersionHistory() (o *Version
 	return
 }
 
+// HistoryImportWorkflowExecutionRequest is an internal type
+type HistoryImportWorkflowExecutionRequest struct {
+	DomainUUID string                          `json:"domainUUID,omitempty"`
+	Request    *ImportWorkflowExecutionRequest `json:"request,omitempty"`
+}
+
+// GetDomainUUID is an internal getter
+func (v *HistoryImportWorkflowExecutionRequest) GetDomainUUID() (o string) {
+	if v != nil {
+		return v.DomainUUID
+	}
+	return
+}
+
+// GetRequest is an internal getter
+func (v *HistoryImportWorkflowExecutionRequest) GetRequest() (o *ImportWorkflowExecutionRequest) {
+	if v != nil && v.Request != nil {
+		return v.Request
+	}
+	return
+}
+
+// HistoryCompleteImportWorkflowExecutionRequest is an internal type
+type HistoryCompleteImportWorkflowExecutionRequest struct {
+	DomainUUID string                                  `json:"domainUUID,omitempty"`
+	Request    *CompleteImportWorkflowExecutionRequest `json:"request,omitempty"`
+}
+
+// GetDomainUUID is an internal getter
+func (v *HistoryCompleteImportWorkflowExecutionRequest) GetDomainUUID() (o string) {
+	if v != nil {
+		return v.DomainUUID
+	}
+	return
+}
+
+// GetRequest is an internal getter
+func (v *HistoryCompleteImportWorkflowExecutionRequest) GetRequest() (o *CompleteImportWorkflowExecutionRequest) {
+	if v != nil && v.Request != nil {
+		return v.Request
+	}
+	return
+}
+
 // SyncShardStatusRequest is an internal type (TBD...)
 type SyncShardStatusRequest struct {
 	SourceCluster string `json:"sourceCluster,omitempty"`

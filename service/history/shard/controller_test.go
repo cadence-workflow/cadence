@@ -113,13 +113,37 @@ func (s *controllerSuite) TestAcquireShardSuccess() {
 			myShards = append(myShards, shardID)
 			s.mockHistoryEngine.EXPECT().Start().Return().Times(1)
 			s.mockMembershipResolver.EXPECT().Lookup(service.History, string(rune(shardID))).Return(s.hostInfo, nil).Times(2)
-			s.mockEngineFactory.EXPECT().CreateEngine(gomock.Any()).Return(s.mockHistoryEngine).Times(1)
+			s.mockEngineFactory.EXPECT().CreateEngine(gomock.Any()).DoAndReturn(func(shardContext Context) engine.Engine {
+				// the range renew on acquire writes the loaded shard info back under the new range
+				s.Equal(currentClusterTimerAck, shardContext.GetPersistedTimerAckLevel())
+				return s.mockHistoryEngine
+			}).Times(1)
 			s.mockShardManager.On("GetShard", mock.Anything, &persistence.GetShardRequest{ShardID: shardID}).Return(
 				&persistence.GetShardResponse{
 					ShardInfo: &persistence.ShardInfo{
 						ShardID:             shardID,
 						Owner:               s.hostInfo.Identity(),
 						RangeID:             5,
+						ReplicationAckLevel: replicationAck,
+						TransferAckLevel:    currentClusterTransferAck,
+						TimerAckLevel:       currentClusterTimerAck,
+						ClusterTransferAckLevel: map[string]int64{
+							cluster.TestCurrentClusterName:     currentClusterTransferAck,
+							cluster.TestAlternativeClusterName: alternativeClusterTransferAck,
+						},
+						ClusterTimerAckLevel: map[string]time.Time{
+							cluster.TestCurrentClusterName:     currentClusterTimerAck,
+							cluster.TestAlternativeClusterName: alternativeClusterTimerAck,
+						},
+						ClusterReplicationLevel: map[string]int64{},
+					},
+				}, nil).Once()
+			s.mockShardManager.On("AcquireShard", mock.Anything, &persistence.AcquireShardRequest{ShardID: shardID, PreviousRangeID: 5}).Return(
+				&persistence.AcquireShardResponse{
+					ShardInfo: &persistence.ShardInfo{
+						ShardID:             shardID,
+						Owner:               s.hostInfo.Identity(),
+						RangeID:             6,
 						ReplicationAckLevel: replicationAck,
 						TransferAckLevel:    currentClusterTransferAck,
 						TimerAckLevel:       currentClusterTimerAck,
@@ -161,7 +185,7 @@ func (s *controllerSuite) TestAcquireShardSuccess() {
 					ReplicationDLQAckLevel:  map[string]int64{},
 					QueueStates:             map[int32]*types.QueueState{},
 				},
-				PreviousRangeID: 5,
+				PreviousRangeID: 6,
 			}).Return(nil).Once()
 		} else {
 			ownerHost := fmt.Sprintf("test-acquire-shard-host-%v", hostID)
@@ -221,6 +245,26 @@ func (s *controllerSuite) TestAcquireShardsConcurrently() {
 						ClusterReplicationLevel: map[string]int64{},
 					},
 				}, nil).Once()
+			s.mockShardManager.On("AcquireShard", mock.Anything, &persistence.AcquireShardRequest{ShardID: shardID, PreviousRangeID: 5}).Return(
+				&persistence.AcquireShardResponse{
+					ShardInfo: &persistence.ShardInfo{
+						ShardID:             shardID,
+						Owner:               s.hostInfo.Identity(),
+						RangeID:             6,
+						ReplicationAckLevel: replicationAck,
+						TransferAckLevel:    currentClusterTransferAck,
+						TimerAckLevel:       currentClusterTimerAck,
+						ClusterTransferAckLevel: map[string]int64{
+							cluster.TestCurrentClusterName:     currentClusterTransferAck,
+							cluster.TestAlternativeClusterName: alternativeClusterTransferAck,
+						},
+						ClusterTimerAckLevel: map[string]time.Time{
+							cluster.TestCurrentClusterName:     currentClusterTimerAck,
+							cluster.TestAlternativeClusterName: alternativeClusterTimerAck,
+						},
+						ClusterReplicationLevel: map[string]int64{},
+					},
+				}, nil).Once()
 			s.mockShardManager.On("UpdateShard", mock.Anything, &persistence.UpdateShardRequest{
 				ShardInfo: &persistence.ShardInfo{
 					ShardID:             shardID,
@@ -248,7 +292,7 @@ func (s *controllerSuite) TestAcquireShardsConcurrently() {
 					ReplicationDLQAckLevel:  map[string]int64{},
 					QueueStates:             map[int32]*types.QueueState{},
 				},
-				PreviousRangeID: 5,
+				PreviousRangeID: 6,
 			}).Return(nil).Once()
 		} else {
 			ownerHost := fmt.Sprintf("test-acquire-shard-host-%v", hostID)
@@ -317,6 +361,26 @@ func (s *controllerSuite) TestAcquireShardRenewSuccess() {
 					ClusterReplicationLevel: map[string]int64{},
 				},
 			}, nil).Once()
+		s.mockShardManager.On("AcquireShard", mock.Anything, &persistence.AcquireShardRequest{ShardID: shardID, PreviousRangeID: 5}).Return(
+			&persistence.AcquireShardResponse{
+				ShardInfo: &persistence.ShardInfo{
+					ShardID:             shardID,
+					Owner:               s.hostInfo.Identity(),
+					RangeID:             6,
+					ReplicationAckLevel: replicationAck,
+					TransferAckLevel:    currentClusterTransferAck,
+					TimerAckLevel:       currentClusterTimerAck,
+					ClusterTransferAckLevel: map[string]int64{
+						cluster.TestCurrentClusterName:     currentClusterTransferAck,
+						cluster.TestAlternativeClusterName: alternativeClusterTransferAck,
+					},
+					ClusterTimerAckLevel: map[string]time.Time{
+						cluster.TestCurrentClusterName:     currentClusterTimerAck,
+						cluster.TestAlternativeClusterName: alternativeClusterTimerAck,
+					},
+					ClusterReplicationLevel: map[string]int64{},
+				},
+			}, nil).Once()
 		s.mockShardManager.On("UpdateShard", mock.Anything, &persistence.UpdateShardRequest{
 			ShardInfo: &persistence.ShardInfo{
 				ShardID:             shardID,
@@ -344,7 +408,7 @@ func (s *controllerSuite) TestAcquireShardRenewSuccess() {
 				ReplicationDLQAckLevel:  map[string]int64{},
 				QueueStates:             map[int32]*types.QueueState{},
 			},
-			PreviousRangeID: 5,
+			PreviousRangeID: 6,
 		}).Return(nil).Once()
 	}
 
@@ -400,6 +464,26 @@ func (s *controllerSuite) TestAcquireShardRenewLookupFailed() {
 					ClusterReplicationLevel: map[string]int64{},
 				},
 			}, nil).Once()
+		s.mockShardManager.On("AcquireShard", mock.Anything, &persistence.AcquireShardRequest{ShardID: shardID, PreviousRangeID: 5}).Return(
+			&persistence.AcquireShardResponse{
+				ShardInfo: &persistence.ShardInfo{
+					ShardID:             shardID,
+					Owner:               s.hostInfo.Identity(),
+					RangeID:             6,
+					ReplicationAckLevel: replicationAck,
+					TransferAckLevel:    currentClusterTransferAck,
+					TimerAckLevel:       currentClusterTimerAck,
+					ClusterTransferAckLevel: map[string]int64{
+						cluster.TestCurrentClusterName:     currentClusterTransferAck,
+						cluster.TestAlternativeClusterName: alternativeClusterTransferAck,
+					},
+					ClusterTimerAckLevel: map[string]time.Time{
+						cluster.TestCurrentClusterName:     currentClusterTimerAck,
+						cluster.TestAlternativeClusterName: alternativeClusterTimerAck,
+					},
+					ClusterReplicationLevel: map[string]int64{},
+				},
+			}, nil).Once()
 		s.mockShardManager.On("UpdateShard", mock.Anything, &persistence.UpdateShardRequest{
 			ShardInfo: &persistence.ShardInfo{
 				ShardID:             shardID,
@@ -427,7 +511,7 @@ func (s *controllerSuite) TestAcquireShardRenewLookupFailed() {
 				ReplicationDLQAckLevel:  map[string]int64{},
 				QueueStates:             map[int32]*types.QueueState{},
 			},
-			PreviousRangeID: 5,
+			PreviousRangeID: 6,
 		}).Return(nil).Once()
 	}
 
@@ -625,6 +709,26 @@ func (s *controllerSuite) setupMocksForAcquireShard(shardID int, mockEngine *eng
 				ClusterReplicationLevel: map[string]int64{},
 			},
 		}, nil).Once()
+	s.mockShardManager.On("AcquireShard", mock.Anything, &persistence.AcquireShardRequest{ShardID: shardID, PreviousRangeID: currentRangeID}).Return(
+		&persistence.AcquireShardResponse{
+			ShardInfo: &persistence.ShardInfo{
+				ShardID:             shardID,
+				Owner:               s.hostInfo.Identity(),
+				RangeID:             newRangeID,
+				ReplicationAckLevel: replicationAck,
+				TransferAckLevel:    currentClusterTransferAck,
+				TimerAckLevel:       currentClusterTimerAck,
+				ClusterTransferAckLevel: map[string]int64{
+					cluster.TestCurrentClusterName:     currentClusterTransferAck,
+					cluster.TestAlternativeClusterName: alternativeClusterTransferAck,
+				},
+				ClusterTimerAckLevel: map[string]time.Time{
+					cluster.TestCurrentClusterName:     currentClusterTimerAck,
+					cluster.TestAlternativeClusterName: alternativeClusterTimerAck,
+				},
+				ClusterReplicationLevel: map[string]int64{},
+			},
+		}, nil).Once()
 	s.mockShardManager.On("UpdateShard", mock.Anything, &persistence.UpdateShardRequest{
 		ShardInfo: &persistence.ShardInfo{
 			ShardID:             shardID,
@@ -652,6 +756,6 @@ func (s *controllerSuite) setupMocksForAcquireShard(shardID int, mockEngine *eng
 			ReplicationDLQAckLevel:  map[string]int64{},
 			QueueStates:             map[int32]*types.QueueState{},
 		},
-		PreviousRangeID: currentRangeID,
+		PreviousRangeID: newRangeID,
 	}).Return(nil).Once()
 }

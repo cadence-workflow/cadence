@@ -4189,3 +4189,147 @@ func TestNewVisibilityTaskProcessor(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, submitted)
 }
+
+func TestImportAndCompleteImportWorkflowExecution(t *testing.T) {
+	importRequest := &types.HistoryImportWorkflowExecutionRequest{
+		DomainUUID: testDomainID,
+		Request:    &types.ImportWorkflowExecutionRequest{WorkflowID: testWorkflowID},
+	}
+	importResponse := &types.ImportWorkflowExecutionResponse{NextEventID: 2}
+	completeRequest := &types.HistoryCompleteImportWorkflowExecutionRequest{
+		DomainUUID: testDomainID,
+		Request:    &types.CompleteImportWorkflowExecutionRequest{WorkflowID: testWorkflowID},
+	}
+	completeResponse := &types.CompleteImportWorkflowExecutionResponse{
+		Execution: &types.WorkflowExecution{WorkflowID: testWorkflowID, RunID: testValidUUID},
+	}
+	errEngine := errors.New("engine error")
+
+	// calls the import method or the complete import method
+	type call func(h *handlerImpl, domainID string) (interface{}, error)
+	callImport := func(h *handlerImpl, domainID string) (interface{}, error) {
+		request := *importRequest
+		request.DomainUUID = domainID
+		return h.ImportWorkflowExecution(context.Background(), &request)
+	}
+	callComplete := func(h *handlerImpl, domainID string) (interface{}, error) {
+		request := *completeRequest
+		request.DomainUUID = domainID
+		return h.CompleteImportWorkflowExecution(context.Background(), &request)
+	}
+	expectImport := func(eng *engine.MockEngine, err error) {
+		if err != nil {
+			eng.EXPECT().ImportWorkflowExecution(gomock.Any(), importRequest).Return(nil, err)
+			return
+		}
+		eng.EXPECT().ImportWorkflowExecution(gomock.Any(), importRequest).Return(importResponse, nil)
+	}
+	expectComplete := func(eng *engine.MockEngine, err error) {
+		if err != nil {
+			eng.EXPECT().CompleteImportWorkflowExecution(gomock.Any(), completeRequest).Return(nil, err)
+			return
+		}
+		eng.EXPECT().CompleteImportWorkflowExecution(gomock.Any(), completeRequest).Return(completeResponse, nil)
+	}
+
+	methods := []struct {
+		name         string
+		call         call
+		expectEngine func(eng *engine.MockEngine, err error)
+		response     interface{}
+	}{
+		{name: "ImportWorkflowExecution", call: callImport, expectEngine: expectImport, response: importResponse},
+		{name: "CompleteImportWorkflowExecution", call: callComplete, expectEngine: expectComplete, response: completeResponse},
+	}
+
+	tests := []struct {
+		name         string
+		domainID     string
+		shuttingDown bool
+		setup        func(limiter *quotas.MockLimiter, controller *shard.MockController, eng *engine.MockEngine, expectEngine func(*engine.MockEngine, error))
+		wantErr      error
+	}{
+		{
+			name:         "Invalid: shutting down",
+			domainID:     testDomainID,
+			shuttingDown: true,
+			setup: func(*quotas.MockLimiter, *shard.MockController, *engine.MockEngine, func(*engine.MockEngine, error)) {
+			},
+			wantErr: constants.ErrShuttingDown,
+		},
+		{
+			name: "Invalid: empty domain ID",
+			setup: func(*quotas.MockLimiter, *shard.MockController, *engine.MockEngine, func(*engine.MockEngine, error)) {
+			},
+			wantErr: constants.ErrDomainNotSet,
+		},
+		{
+			name:     "Invalid: rate limit exceeded",
+			domainID: testDomainID,
+			setup: func(limiter *quotas.MockLimiter, _ *shard.MockController, _ *engine.MockEngine, _ func(*engine.MockEngine, error)) {
+				limiter.EXPECT().Allow().Return(false)
+			},
+			wantErr: constants.ErrHistoryHostThrottle,
+		},
+		{
+			name:     "Invalid: engine lookup error is returned",
+			domainID: testDomainID,
+			setup: func(limiter *quotas.MockLimiter, controller *shard.MockController, _ *engine.MockEngine, _ func(*engine.MockEngine, error)) {
+				limiter.EXPECT().Allow().Return(true)
+				controller.EXPECT().GetEngine(testWorkflowID).Return(nil, errEngine)
+			},
+			wantErr: errEngine,
+		},
+		{
+			name:     "Invalid: engine error is returned",
+			domainID: testDomainID,
+			setup: func(limiter *quotas.MockLimiter, controller *shard.MockController, eng *engine.MockEngine, expectEngine func(*engine.MockEngine, error)) {
+				limiter.EXPECT().Allow().Return(true)
+				controller.EXPECT().GetEngine(testWorkflowID).Return(eng, nil)
+				expectEngine(eng, errEngine)
+			},
+			wantErr: errEngine,
+		},
+		{
+			name:     "Valid: engine response is returned",
+			domainID: testDomainID,
+			setup: func(limiter *quotas.MockLimiter, controller *shard.MockController, eng *engine.MockEngine, expectEngine func(*engine.MockEngine, error)) {
+				limiter.EXPECT().Allow().Return(true)
+				controller.EXPECT().GetEngine(testWorkflowID).Return(eng, nil)
+				expectEngine(eng, nil)
+			},
+		},
+	}
+
+	for _, method := range methods {
+		for _, tc := range tests {
+			t.Run(method.name+"/"+tc.name, func(t *testing.T) {
+				ctrl := gomock.NewController(t)
+				res := resource.NewMockResource(ctrl)
+				res.EXPECT().GetMetricsClient().Return(metrics.NewNoopMetricsClient()).AnyTimes()
+				res.EXPECT().GetLogger().Return(testlogger.New(t)).AnyTimes()
+				limiter := quotas.NewMockLimiter(ctrl)
+				controller := shard.NewMockController(ctrl)
+				eng := engine.NewMockEngine(ctrl)
+				tc.setup(limiter, controller, eng, method.expectEngine)
+				h := &handlerImpl{
+					Resource:    res,
+					controller:  controller,
+					rateLimiter: limiter,
+				}
+				if tc.shuttingDown {
+					h.prepareToShutDown()
+				}
+
+				resp, err := method.call(h, tc.domainID)
+				if tc.wantErr != nil {
+					assert.Equal(t, tc.wantErr, err)
+					assert.Nil(t, resp)
+					return
+				}
+				assert.NoError(t, err)
+				assert.Equal(t, method.response, resp)
+			})
+		}
+	}
+}

@@ -382,6 +382,20 @@ func (mr *MockContextMockRecorder) GetMetricsClient() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetMetricsClient", reflect.TypeOf((*MockContext)(nil).GetMetricsClient))
 }
 
+// GetPersistedTimerAckLevel mocks base method.
+func (m *MockContext) GetPersistedTimerAckLevel() time.Time {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetPersistedTimerAckLevel")
+	ret0, _ := ret[0].(time.Time)
+	return ret0
+}
+
+// GetPersistedTimerAckLevel indicates an expected call of GetPersistedTimerAckLevel.
+func (mr *MockContextMockRecorder) GetPersistedTimerAckLevel() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPersistedTimerAckLevel", reflect.TypeOf((*MockContext)(nil).GetPersistedTimerAckLevel))
+}
+
 // GetQueueAckLevel mocks base method.
 func (m *MockContext) GetQueueAckLevel(category persistence.HistoryTaskCategory) persistence.HistoryTaskKey {
 	m.ctrl.T.Helper()

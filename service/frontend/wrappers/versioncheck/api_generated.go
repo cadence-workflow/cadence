@@ -41,6 +41,14 @@ func (h *versionCheckHandler) BackfillSchedule(ctx context.Context, bp1 *types.B
 	return h.frontendHandler.BackfillSchedule(ctx, bp1)
 }
 
+func (h *versionCheckHandler) CompleteImportWorkflowExecution(ctx context.Context, cp1 *types.CompleteImportWorkflowExecutionRequest) (cp2 *types.CompleteImportWorkflowExecutionResponse, err error) {
+	err = h.versionChecker.ClientSupported(ctx, h.config.EnableClientVersionCheck())
+	if err != nil {
+		return
+	}
+	return h.frontendHandler.CompleteImportWorkflowExecution(ctx, cp1)
+}
+
 func (h *versionCheckHandler) CountWorkflowExecutions(ctx context.Context, cp1 *types.CountWorkflowExecutionsRequest) (cp2 *types.CountWorkflowExecutionsResponse, err error) {
 	err = h.versionChecker.ClientSupported(ctx, h.config.EnableClientVersionCheck())
 	if err != nil {
@@ -179,6 +187,14 @@ func (h *versionCheckHandler) GetWorkflowExecutionHistory(ctx context.Context, g
 
 func (h *versionCheckHandler) Health(ctx context.Context) (hp1 *types.HealthStatus, err error) {
 	return h.frontendHandler.Health(ctx)
+}
+
+func (h *versionCheckHandler) ImportWorkflowExecution(ctx context.Context, ip1 *types.ImportWorkflowExecutionRequest) (ip2 *types.ImportWorkflowExecutionResponse, err error) {
+	err = h.versionChecker.ClientSupported(ctx, h.config.EnableClientVersionCheck())
+	if err != nil {
+		return
+	}
+	return h.frontendHandler.ImportWorkflowExecution(ctx, ip1)
 }
 
 func (h *versionCheckHandler) ListArchivedWorkflowExecutions(ctx context.Context, lp1 *types.ListArchivedWorkflowExecutionsRequest) (lp2 *types.ListArchivedWorkflowExecutionsResponse, err error) {

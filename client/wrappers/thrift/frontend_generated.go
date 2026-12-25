@@ -17,6 +17,11 @@ func (g frontendClient) BackfillSchedule(ctx context.Context, bp1 *types.Backfil
 	return nil, thrift.ToError(&types.BadRequestError{Message: "Feature not supported on TChannel"})
 }
 
+func (g frontendClient) CompleteImportWorkflowExecution(ctx context.Context, cp1 *types.CompleteImportWorkflowExecutionRequest, p1 ...yarpc.CallOption) (cp2 *types.CompleteImportWorkflowExecutionResponse, err error) {
+	response, err := g.c.CompleteImportWorkflowExecution(ctx, thrift.FromCompleteImportWorkflowExecutionRequest(cp1), p1...)
+	return thrift.ToCompleteImportWorkflowExecutionResponse(response), thrift.ToError(err)
+}
+
 func (g frontendClient) CountWorkflowExecutions(ctx context.Context, cp1 *types.CountWorkflowExecutionsRequest, p1 ...yarpc.CallOption) (cp2 *types.CountWorkflowExecutionsResponse, err error) {
 	response, err := g.c.CountWorkflowExecutions(ctx, thrift.FromCountWorkflowExecutionsRequest(cp1), p1...)
 	return thrift.ToCountWorkflowExecutionsResponse(response), thrift.ToError(err)
@@ -101,6 +106,11 @@ func (g frontendClient) GetTaskListsByDomain(ctx context.Context, gp1 *types.Get
 func (g frontendClient) GetWorkflowExecutionHistory(ctx context.Context, gp1 *types.GetWorkflowExecutionHistoryRequest, p1 ...yarpc.CallOption) (gp2 *types.GetWorkflowExecutionHistoryResponse, err error) {
 	response, err := g.c.GetWorkflowExecutionHistory(ctx, thrift.FromGetWorkflowExecutionHistoryRequest(gp1), p1...)
 	return thrift.ToGetWorkflowExecutionHistoryResponse(response), thrift.ToError(err)
+}
+
+func (g frontendClient) ImportWorkflowExecution(ctx context.Context, ip1 *types.ImportWorkflowExecutionRequest, p1 ...yarpc.CallOption) (ip2 *types.ImportWorkflowExecutionResponse, err error) {
+	response, err := g.c.ImportWorkflowExecution(ctx, thrift.FromImportWorkflowExecutionRequest(ip1), p1...)
+	return thrift.ToImportWorkflowExecutionResponse(response), thrift.ToError(err)
 }
 
 func (g frontendClient) ListArchivedWorkflowExecutions(ctx context.Context, lp1 *types.ListArchivedWorkflowExecutionsRequest, p1 ...yarpc.CallOption) (lp2 *types.ListArchivedWorkflowExecutionsResponse, err error) {

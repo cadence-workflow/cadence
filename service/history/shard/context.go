@@ -92,6 +92,9 @@ type (
 		UpdateQueueClusterAckLevel(category persistence.HistoryTaskCategory, cluster string, ackLevel persistence.HistoryTaskKey) error
 		GetQueueState(category persistence.HistoryTaskCategory) (*types.QueueState, error)
 		UpdateQueueState(category persistence.HistoryTaskCategory, state *types.QueueState) error
+		// GetPersistedTimerAckLevel returns the timer ack level in the last shard info this host wrote
+		// under its own range ID. Zero until the first such write.
+		GetPersistedTimerAckLevel() time.Time
 
 		GetTransferProcessingQueueStates(cluster string) []*types.ProcessingQueueState
 		UpdateTransferProcessingQueueStates(cluster string, states []*types.ProcessingQueueState) error
@@ -151,6 +154,7 @@ type (
 		// before the shard lock, never the reverse.
 		asyncEnqueueMu               sync.Mutex
 		lastUpdated                  time.Time
+		persistedTimerAckLevel       time.Time
 		shardInfo                    *persistence.ShardInfo
 		taskSequenceNumber           int64
 		maxTaskSequenceNumber        int64
@@ -479,6 +483,17 @@ func (s *contextImpl) UpdateQueueState(category persistence.HistoryTaskCategory,
 	return s.updateShardInfoLocked()
 }
 
+func (s *contextImpl) GetPersistedTimerAckLevel() time.Time {
+	s.RLock()
+	defer s.RUnlock()
+	return s.persistedTimerAckLevel
+}
+
+// recordPersistedTimerAckLevelLocked must be called only after the shard info was written successfully.
+func (s *contextImpl) recordPersistedTimerAckLevelLocked(written *persistence.ShardInfo) {
+	s.persistedTimerAckLevel = written.TimerAckLevel
+}
+
 func (s *contextImpl) GetTransferProcessingQueueStates(cluster string) []*types.ProcessingQueueState {
 	s.RLock()
 	defer s.RUnlock()
@@ -747,7 +762,7 @@ func (s *contextImpl) createWorkflowExecutionLocked(
 			// will either see that write, or know for certain that it failed.
 			// This allows the callers to reliably check the outcome by performing
 			// a read.
-			err1 := s.renewRangeLocked(false)
+			err1 := s.renewRangeLocked()
 			if err1 != nil {
 				// At this point we have no choice but to unload the shard, so that it
 				// gets a new RangeID when it's reloaded.
@@ -860,7 +875,7 @@ func (s *contextImpl) updateWorkflowExecutionLocked(
 			// will either see that write, or know for certain that it failed.
 			// This allows the callers to reliably check the outcome by performing
 			// a read.
-			err1 := s.renewRangeLocked(false)
+			err1 := s.renewRangeLocked()
 			if err1 != nil {
 				// At this point we have no choice but to unload the shard, so that it
 				// gets a new RangeID when it's reloaded.
@@ -981,7 +996,7 @@ func (s *contextImpl) conflictResolveWorkflowExecutionLocked(
 			// will either see that write, or know for certain that it failed.
 			// This allows the callers to reliably check the outcome by performing
 			// a read.
-			err1 := s.renewRangeLocked(false)
+			err1 := s.renewRangeLocked()
 			if err1 != nil {
 				// At this point we have no choice but to unload the shard, so that it
 				// gets a new RangeID when it's reloaded.
@@ -1138,15 +1153,15 @@ func (s *contextImpl) updateRangeIfNeededLocked() error {
 		return nil
 	}
 
-	return s.renewRangeLocked(false)
+	return s.renewRangeLocked()
 }
 
-func (s *contextImpl) renewRangeLocked(isStealing bool) error {
+// renewRangeLocked moves the shard to the next range while this host owns it. It writes the whole
+// in-memory shard info, which is safe because the owner's in-memory state is newer than the
+// persisted one. It must not be used to take a shard from another host; use acquireRangeLocked for that.
+func (s *contextImpl) renewRangeLocked() error {
 	updatedShardInfo := s.shardInfo.ToNilSafeCopy()
 	updatedShardInfo.RangeID++
-	if isStealing {
-		updatedShardInfo.StolenSinceRenew++
-	}
 
 	var err error
 	if err := s.closedError(); err != nil {
@@ -1180,18 +1195,45 @@ func (s *contextImpl) renewRangeLocked(isStealing bool) error {
 		return err
 	}
 
-	// Range is successfully updated in cassandra now update shard context to reflect new range
-	s.taskSequenceNumber = updatedShardInfo.RangeID << s.config.RangeSizeBits
-	s.maxTaskSequenceNumber = (updatedShardInfo.RangeID + 1) << s.config.RangeSizeBits
+	s.setRangeLocked(updatedShardInfo)
+	s.recordPersistedTimerAckLevelLocked(updatedShardInfo)
+	return nil
+}
+
+// useAcquiredRangeLocked starts using the range acquired by acquireShard, and persists the shard info.
+// s.shardInfo must be the shard info returned by ShardManager.AcquireShard, with Owner and StolenSinceRenew
+// updated. AcquireShard only changes the range ID, so this write records the new owner and stolen count.
+// It is fenced by the acquired range ID.
+func (s *contextImpl) useAcquiredRangeLocked() error {
+	s.setRangeLocked(s.shardInfo)
+	// This write is part of acquiring the shard, so it must not change lastUpdated. Otherwise the first
+	// shard info update after the acquire, such as a new queue ack level, would be throttled for
+	// ShardUpdateMinInterval, and lastUpdated is also used for the shard acquisition latency metric.
+	lastUpdated := s.lastUpdated
+	err := s.forceUpdateShardInfoLocked()
+	s.lastUpdated = lastUpdated
+	if err != nil {
+		s.logger.Error("Failed to persist acquired shard.",
+			tag.StoreOperationUpdateShard,
+			tag.Error(err),
+			tag.ShardRangeID(s.shardInfo.RangeID))
+		return err
+	}
+	return nil
+}
+
+// setRangeLocked updates the shard context to use the range of shardInfo after it is persisted
+func (s *contextImpl) setRangeLocked(shardInfo *persistence.ShardInfo) {
+	s.taskSequenceNumber = shardInfo.RangeID << s.config.RangeSizeBits
+	s.maxTaskSequenceNumber = (shardInfo.RangeID + 1) << s.config.RangeSizeBits
 	s.immediateTaskMaxReadLevel = s.taskSequenceNumber - 1
-	atomic.StoreInt64(&s.rangeID, updatedShardInfo.RangeID)
-	s.shardInfo = updatedShardInfo
+	atomic.StoreInt64(&s.rangeID, shardInfo.RangeID)
+	s.shardInfo = shardInfo
 
 	s.logger.Info("Range updated for shardID",
 		tag.ShardRangeID(s.shardInfo.RangeID),
 		tag.Number(s.taskSequenceNumber),
 		tag.NextNumber(s.maxTaskSequenceNumber))
-	return nil
 }
 
 func (s *contextImpl) updateMaxReadLevelLocked(rl int64) {
@@ -1241,6 +1283,7 @@ func (s *contextImpl) persistShardInfoLocked(
 		}
 	} else {
 		s.lastUpdated = now
+		s.recordPersistedTimerAckLevelLocked(updatedShardInfo)
 	}
 
 	return err
@@ -1893,9 +1936,29 @@ func acquireShard(
 		return nil, err
 	}
 
+	// Fence the previous owner first by changing only the range ID, and then use the shard info read
+	// after the fence. Writing the shard info read above together with the new range ID could overwrite
+	// a state the previous owner persisted in between, such as a higher timer ack level, and the previous
+	// owner may already have deleted timer tasks below that ack level.
+	// AcquireShard is not retried: if it timed out after the range ID changed, a retry from the same range
+	// fails anyway, and the shard controller acquires the shard again from the new range.
+	acquireResp, err := shardItem.GetShardManager().AcquireShard(context.Background(), &persistence.AcquireShardRequest{
+		ShardID:         shardItem.shardID,
+		PreviousRangeID: shardInfo.RangeID,
+	})
+	if err != nil {
+		shardItem.logger.Error("Fail to acquire shard.",
+			tag.StoreOperationAcquireShard,
+			tag.Error(err),
+			tag.PreviousShardRangeID(shardInfo.RangeID))
+		return nil, err
+	}
+	shardInfo = acquireResp.ShardInfo
+
 	updatedShardInfo := shardInfo.ToNilSafeCopy()
 	ownershipChanged := shardInfo.Owner != shardItem.GetHostInfo().Identity()
 	updatedShardInfo.Owner = shardItem.GetHostInfo().Identity()
+	updatedShardInfo.StolenSinceRenew++
 
 	// initialize the cluster current time to be the same as ack level
 	remoteClusterCurrentTime := make(map[string]time.Time)
@@ -1958,9 +2021,8 @@ func acquireShard(
 
 	context.logger.Debug(fmt.Sprintf("Global event cache mode: %v", context.config.EventsCacheGlobalEnable()))
 
-	err1 := context.renewRangeLocked(true)
-	if err1 != nil {
-		return nil, err1
+	if err := context.useAcquiredRangeLocked(); err != nil {
+		return nil, err
 	}
 
 	return context, nil

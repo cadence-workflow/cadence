@@ -198,7 +198,7 @@ type (
 		notifyTasksFromWorkflowMutationFn     func(*persistence.WorkflowMutation, events.PersistedBlobs, bool)
 		emitSessionUpdateStatsFn              func(string, *persistence.MutableStateUpdateSessionStats)
 		emitWorkflowHistoryStatsFn            func(string, int, int)
-		emitWorkflowCompletionStatsFn         func(string, string, string, string, string, *types.HistoryEvent)
+		emitWorkflowCompletionStatsFn         func(string, string, string, string, string, bool, *types.HistoryEvent)
 		mergeContinueAsNewReplicationTasksFn  func(persistence.UpdateWorkflowMode, *persistence.WorkflowMutation, *persistence.WorkflowSnapshot) error
 		updateWorkflowExecutionEventReapplyFn func(persistence.UpdateWorkflowMode, []*persistence.WorkflowEvents, []*persistence.WorkflowEvents) error
 		conflictResolveEventReapplyFn         func(persistence.ConflictResolveWorkflowMode, []*persistence.WorkflowEvents, []*persistence.WorkflowEvents) error
@@ -258,8 +258,8 @@ func NewContext(
 		emitWorkflowHistoryStatsFn: func(domainName string, historySize int, eventCount int) {
 			emitWorkflowHistoryStats(shard.GetMetricsClient(), domainName, historySize, eventCount)
 		},
-		emitWorkflowCompletionStatsFn: func(domainName, workflowType, workflowID, runID, taskList string, event *types.HistoryEvent) {
-			emitWorkflowCompletionStats(shard.GetMetricsClient(), logger.Helper(), domainName, workflowType, workflowID, runID, taskList, event)
+		emitWorkflowCompletionStatsFn: func(domainName, workflowType, workflowID, runID, taskList string, isActive bool, event *types.HistoryEvent) {
+			emitWorkflowCompletionStats(shard.GetMetricsClient(), logger.Helper(), domainName, workflowType, workflowID, runID, taskList, isActive, event)
 		},
 		emitWorkflowExecutionStatsFn: func(domainName string, stats *persistence.MutableStateStats, historySize int64) {
 			emitWorkflowExecutionStats(shard.GetMetricsClient(), domainName, stats, historySize)
@@ -513,7 +513,8 @@ func (c *contextImpl) ConflictResolveWorkflowExecution(
 		}
 	}()
 
-	resetWorkflow, resetWorkflowEventsSeq, err := resetMutableState.CloseTransactionAsSnapshot(now, TransactionPolicyPassive)
+	resetWorkflowPolicy := TransactionPolicyPassive
+	resetWorkflow, resetWorkflowEventsSeq, err := resetMutableState.CloseTransactionAsSnapshot(now, resetWorkflowPolicy)
 	if err != nil {
 		return err
 	}
@@ -659,7 +660,8 @@ func (c *contextImpl) ConflictResolveWorkflowExecution(
 		if event, err := resetMutableState.GetCompletionEvent(ctx); err == nil {
 			workflowType := resetWorkflow.ExecutionInfo.WorkflowTypeName
 			taskList := resetWorkflow.ExecutionInfo.TaskList
-			c.emitWorkflowCompletionStatsFn(domain, workflowType, c.workflowExecution.GetWorkflowID(), c.workflowExecution.GetRunID(), taskList, event)
+			isActive := resetWorkflowPolicy == TransactionPolicyActive
+			c.emitWorkflowCompletionStatsFn(domain, workflowType, c.workflowExecution.GetWorkflowID(), c.workflowExecution.GetRunID(), taskList, isActive, event)
 		}
 	}
 	return nil
@@ -931,7 +933,8 @@ func (c *contextImpl) UpdateWorkflowExecutionWithNew(
 		if event, err := c.mutableState.GetCompletionEvent(ctx); err == nil {
 			workflowType := currentWorkflow.ExecutionInfo.WorkflowTypeName
 			taskList := currentWorkflow.ExecutionInfo.TaskList
-			c.emitWorkflowCompletionStatsFn(domain, workflowType, c.workflowExecution.GetWorkflowID(), c.workflowExecution.GetRunID(), taskList, event)
+			isActive := currentWorkflowTransactionPolicy == TransactionPolicyActive
+			c.emitWorkflowCompletionStatsFn(domain, workflowType, c.workflowExecution.GetWorkflowID(), c.workflowExecution.GetRunID(), taskList, isActive, event)
 		}
 	}
 
@@ -1039,12 +1042,25 @@ func mergeContinueAsNewReplicationTasks(
 		return nil
 	}
 
-	// the end of an import of a run that continued as new has no new run and no history replication task.
-	// An import never creates a new run, so the imported history has the continue as new event, and the
-	// transaction that ends the import has only the WorkflowPreparingEnded replication task.
-	if newWorkflowSnapshot == nil &&
-		!hasHistoryReplicationTask(currentWorkflowMutation.TasksByCategory[persistence.HistoryTaskCategoryReplication]) {
+	// the end of an import of a run that continued as new has no history replication task. An import never
+	// creates the new run of a continue as new, so the imported history has the continue as new event, and the
+	// transaction that ends the import has only the WorkflowPreparingEnded replication task. A new run in the
+	// same transaction is a new import that replaces the current run, so its replication task stays with it
+	currentReplicationTasks := currentWorkflowMutation.TasksByCategory[persistence.HistoryTaskCategoryReplication]
+	if !hasHistoryReplicationTask(currentReplicationTasks) &&
+		(newWorkflowSnapshot == nil || hasWorkflowPreparingEndedTask(currentReplicationTasks)) {
 		logger.Debug("mergeContinueAsNewReplicationTasks: no history replication task and no new workflow",
+			tag.WorkflowDomainID(currentWorkflowMutation.ExecutionInfo.DomainID),
+			tag.WorkflowID(currentWorkflowMutation.ExecutionInfo.WorkflowID),
+			tag.WorkflowRunID(currentWorkflowMutation.ExecutionInfo.RunID),
+		)
+		return nil
+	}
+
+	// an import page with the continue as new event has a history replication task but no new run, because an
+	// import never creates the new run
+	if newWorkflowSnapshot == nil && currentWorkflowMutation.ExecutionInfo.ImportInProgress {
+		logger.Debug("mergeContinueAsNewReplicationTasks: import in progress and no new workflow",
 			tag.WorkflowDomainID(currentWorkflowMutation.ExecutionInfo.DomainID),
 			tag.WorkflowID(currentWorkflowMutation.ExecutionInfo.WorkflowID),
 			tag.WorkflowRunID(currentWorkflowMutation.ExecutionInfo.RunID),
@@ -1090,6 +1106,15 @@ func mergeContinueAsNewReplicationTasks(
 func hasHistoryReplicationTask(replicationTasks []persistence.Task) bool {
 	for _, replicationTask := range replicationTasks {
 		if _, ok := replicationTask.(*persistence.HistoryReplicationTask); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func hasWorkflowPreparingEndedTask(replicationTasks []persistence.Task) bool {
+	for _, replicationTask := range replicationTasks {
+		if _, ok := replicationTask.(*persistence.WorkflowPreparingEndedTask); ok {
 			return true
 		}
 	}

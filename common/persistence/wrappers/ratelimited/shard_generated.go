@@ -32,6 +32,14 @@ func NewShardManager(
 	}
 }
 
+func (c *ratelimitedShardManager) AcquireShard(ctx context.Context, request *_sourcePersistence.AcquireShardRequest) (ap1 *_sourcePersistence.AcquireShardResponse, err error) {
+	if !c.callerBypass.AllowLimiter(ctx, c.rateLimiter) {
+		err = ErrPersistenceLimitExceeded
+		return
+	}
+	return c.wrapped.AcquireShard(ctx, request)
+}
+
 func (c *ratelimitedShardManager) Close() {
 	c.wrapped.Close()
 	return

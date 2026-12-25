@@ -50,6 +50,10 @@ var (
 	ToHistoryGetFailoverInfoRequest                      = ToGetFailoverInfoRequest
 	FromHistoryGetFailoverInfoResponse                   = FromGetFailoverInfoResponse
 	ToHistoryGetFailoverInfoResponse                     = ToGetFailoverInfoResponse
+	FromHistoryImportWorkflowExecutionResponse           = FromImportWorkflowExecutionResponse
+	ToHistoryImportWorkflowExecutionResponse             = ToImportWorkflowExecutionResponse
+	FromHistoryCompleteImportWorkflowExecutionResponse   = FromCompleteImportWorkflowExecutionResponse
+	ToHistoryCompleteImportWorkflowExecutionResponse     = ToCompleteImportWorkflowExecutionResponse
 	FromHistoryGetReplicationMessagesRequest             = FromAdminGetReplicationMessagesRequest
 	ToHistoryGetReplicationMessagesRequest               = ToAdminGetReplicationMessagesRequest
 	FromHistoryGetReplicationMessagesResponse            = FromAdminGetReplicationMessagesResponse
@@ -1287,6 +1291,50 @@ func ToHistoryTerminateWorkflowExecutionRequest(t *history.TerminateWorkflowExec
 		TerminateRequest:          ToTerminateWorkflowExecutionRequest(t.TerminateRequest),
 		ExternalWorkflowExecution: ToWorkflowExecution(t.ExternalWorkflowExecution),
 		ChildWorkflowOnly:         t.GetChildWorkflowOnly(),
+	}
+}
+
+// FromHistoryImportWorkflowExecutionRequest converts internal HistoryImportWorkflowExecutionRequest type to thrift
+func FromHistoryImportWorkflowExecutionRequest(t *types.HistoryImportWorkflowExecutionRequest) *history.ImportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &history.ImportWorkflowExecutionRequest{
+		DomainUUID: &t.DomainUUID,
+		Request:    FromImportWorkflowExecutionRequest(t.Request),
+	}
+}
+
+// ToHistoryImportWorkflowExecutionRequest converts thrift ImportWorkflowExecutionRequest type to internal
+func ToHistoryImportWorkflowExecutionRequest(t *history.ImportWorkflowExecutionRequest) *types.HistoryImportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &types.HistoryImportWorkflowExecutionRequest{
+		DomainUUID: t.GetDomainUUID(),
+		Request:    ToImportWorkflowExecutionRequest(t.Request),
+	}
+}
+
+// FromHistoryCompleteImportWorkflowExecutionRequest converts internal HistoryCompleteImportWorkflowExecutionRequest type to thrift
+func FromHistoryCompleteImportWorkflowExecutionRequest(t *types.HistoryCompleteImportWorkflowExecutionRequest) *history.CompleteImportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &history.CompleteImportWorkflowExecutionRequest{
+		DomainUUID: &t.DomainUUID,
+		Request:    FromCompleteImportWorkflowExecutionRequest(t.Request),
+	}
+}
+
+// ToHistoryCompleteImportWorkflowExecutionRequest converts thrift CompleteImportWorkflowExecutionRequest type to internal
+func ToHistoryCompleteImportWorkflowExecutionRequest(t *history.CompleteImportWorkflowExecutionRequest) *types.HistoryCompleteImportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &types.HistoryCompleteImportWorkflowExecutionRequest{
+		DomainUUID: t.GetDomainUUID(),
+		Request:    ToCompleteImportWorkflowExecutionRequest(t.Request),
 	}
 }
 

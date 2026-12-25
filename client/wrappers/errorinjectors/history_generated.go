@@ -60,6 +60,26 @@ func (c *historyClient) CloseShard(ctx context.Context, cp1 *types.CloseShardReq
 	return
 }
 
+func (c *historyClient) CompleteImportWorkflowExecution(ctx context.Context, hp1 *types.HistoryCompleteImportWorkflowExecutionRequest, p1 ...yarpc.CallOption) (cp1 *types.CompleteImportWorkflowExecutionResponse, err error) {
+	fakeErr := c.fakeErrFn(c.errorRate)
+	var forwardCall bool
+	if forwardCall = c.forwardCallFn(fakeErr); forwardCall {
+		cp1, err = c.client.CompleteImportWorkflowExecution(ctx, hp1, p1...)
+	}
+
+	if fakeErr != nil {
+		c.logger.Error(msgHistoryInjectedFakeErr,
+			tag.HistoryClientOperationCompleteImportWorkflowExecution,
+			tag.Error(fakeErr),
+			tag.Bool(forwardCall),
+			tag.ClientError(err),
+		)
+		err = fakeErr
+		return
+	}
+	return
+}
+
 func (c *historyClient) CountDLQMessages(ctx context.Context, cp1 *types.CountDLQMessagesRequest, p1 ...yarpc.CallOption) (hp1 *types.HistoryCountDLQMessagesResponse, err error) {
 	fakeErr := c.fakeErrFn(c.errorRate)
 	var forwardCall bool
@@ -270,6 +290,26 @@ func (c *historyClient) GetReplicationMessages(ctx context.Context, gp1 *types.G
 	if fakeErr != nil {
 		c.logger.Error(msgHistoryInjectedFakeErr,
 			tag.HistoryClientOperationGetReplicationMessages,
+			tag.Error(fakeErr),
+			tag.Bool(forwardCall),
+			tag.ClientError(err),
+		)
+		err = fakeErr
+		return
+	}
+	return
+}
+
+func (c *historyClient) ImportWorkflowExecution(ctx context.Context, hp1 *types.HistoryImportWorkflowExecutionRequest, p1 ...yarpc.CallOption) (ip1 *types.ImportWorkflowExecutionResponse, err error) {
+	fakeErr := c.fakeErrFn(c.errorRate)
+	var forwardCall bool
+	if forwardCall = c.forwardCallFn(fakeErr); forwardCall {
+		ip1, err = c.client.ImportWorkflowExecution(ctx, hp1, p1...)
+	}
+
+	if fakeErr != nil {
+		c.logger.Error(msgHistoryInjectedFakeErr,
+			tag.HistoryClientOperationImportWorkflowExecution,
 			tag.Error(fakeErr),
 			tag.Bool(forwardCall),
 			tag.ClientError(err),

@@ -41,6 +41,7 @@ const (
 	targetCluster             = "target_cluster"
 	activeCluster             = "active_cluster"
 	isActiveActiveDomain      = "is_active_active_domain"
+	isActiveCluster           = "is_active_cluster"
 	taskList                  = "tasklist"
 	taskListType              = "tasklistType"
 	taskListRootPartition     = "tasklist_root_partition"
@@ -197,6 +198,11 @@ func ActiveClusterTag(value string) Tag {
 // IsActiveActiveDomainTag returns a new is active active domain tag.
 func IsActiveActiveDomainTag(value bool) Tag {
 	return simpleMetric{key: isActiveActiveDomain, value: strconv.FormatBool(value)}
+}
+
+// IsActiveClusterTag returns a new tag that says whether the current cluster is active for the workflow.
+func IsActiveClusterTag(value bool) Tag {
+	return simpleMetric{key: isActiveCluster, value: strconv.FormatBool(value)}
 }
 
 // SemaphoreNameTag returns a new semaphore tag.

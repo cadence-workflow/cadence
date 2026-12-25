@@ -2026,7 +2026,10 @@ func (e *mutableStateBuilder) updateWithLastWriteEvent(
 
 	e.GetExecutionInfo().LastEventTaskID = lastEvent.TaskID
 
-	if e.versionHistories != nil {
+	// skip the version history update for an import in progress. The state builder applied the imported
+	// events and already added them to the version history, so an update with the last event here fails
+	// with a lower event ID error
+	if e.versionHistories != nil && !e.GetExecutionInfo().ImportInProgress {
 		currentVersionHistory, err := e.versionHistories.GetCurrentVersionHistory()
 		if err != nil {
 			return err

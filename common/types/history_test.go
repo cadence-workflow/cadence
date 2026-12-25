@@ -1422,6 +1422,34 @@ func TestReplicateWorkflowPreparingEndedRequest_Getters(t *testing.T) {
 	assert.Nil(t, nilStruct.GetVersionHistory())
 }
 
+func TestHistoryImportWorkflowExecutionRequest_Getters(t *testing.T) {
+	request := &ImportWorkflowExecutionRequest{WorkflowID: "workflow-id"}
+	testStruct := &HistoryImportWorkflowExecutionRequest{
+		DomainUUID: domainUUID,
+		Request:    request,
+	}
+	assert.Equal(t, domainUUID, testStruct.GetDomainUUID())
+	assert.Equal(t, request, testStruct.GetRequest())
+
+	var nilStruct *HistoryImportWorkflowExecutionRequest
+	assert.Equal(t, "", nilStruct.GetDomainUUID())
+	assert.Nil(t, nilStruct.GetRequest())
+}
+
+func TestHistoryCompleteImportWorkflowExecutionRequest_Getters(t *testing.T) {
+	request := &CompleteImportWorkflowExecutionRequest{WorkflowID: "workflow-id"}
+	testStruct := &HistoryCompleteImportWorkflowExecutionRequest{
+		DomainUUID: domainUUID,
+		Request:    request,
+	}
+	assert.Equal(t, domainUUID, testStruct.GetDomainUUID())
+	assert.Equal(t, request, testStruct.GetRequest())
+
+	var nilStruct *HistoryCompleteImportWorkflowExecutionRequest
+	assert.Equal(t, "", nilStruct.GetDomainUUID())
+	assert.Nil(t, nilStruct.GetRequest())
+}
+
 func TestSyncShardStatusRequest_GetSourceCluster(t *testing.T) {
 	testStruct := SyncShardStatusRequest{
 		SourceCluster: sourceCluster,

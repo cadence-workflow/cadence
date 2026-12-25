@@ -3245,3 +3245,66 @@ func TestExportWorkflowExecutionResponseFuzz(t *testing.T) {
 		testutils.WithCustomFuncs(testutils.EncodingTypeFuzzer),
 	)
 }
+
+func TestWorkflowExportData(t *testing.T) {
+	for _, item := range []*types.WorkflowExportData{nil, {}, &testdata.WorkflowExportData} {
+		assert.Equal(t, item, ToWorkflowExportData(FromWorkflowExportData(item)))
+	}
+}
+
+func TestWorkflowExportDataFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromWorkflowExportData, ToWorkflowExportData,
+		testutils.WithCustomFuncs(testutils.EncodingTypeFuzzer),
+	)
+}
+
+func TestImportWorkflowStartParameters(t *testing.T) {
+	for _, item := range []*types.ImportWorkflowStartParameters{nil, {}, &testdata.ImportWorkflowStartParameters} {
+		assert.Equal(t, item, ToImportWorkflowStartParameters(FromImportWorkflowStartParameters(item)))
+	}
+}
+
+func TestImportWorkflowExecutionRequest(t *testing.T) {
+	for _, item := range []*types.ImportWorkflowExecutionRequest{nil, {}, &testdata.ImportWorkflowExecutionRequest} {
+		assert.Equal(t, item, ToImportWorkflowExecutionRequest(FromImportWorkflowExecutionRequest(item)))
+	}
+}
+
+func TestImportWorkflowExecutionResponse(t *testing.T) {
+	for _, item := range []*types.ImportWorkflowExecutionResponse{nil, {}, &testdata.ImportWorkflowExecutionResponse} {
+		assert.Equal(t, item, ToImportWorkflowExecutionResponse(FromImportWorkflowExecutionResponse(item)))
+	}
+}
+
+func TestCompleteImportWorkflowExecutionRequest(t *testing.T) {
+	for _, item := range []*types.CompleteImportWorkflowExecutionRequest{nil, {}, &testdata.CompleteImportWorkflowExecutionRequest} {
+		assert.Equal(t, item, ToCompleteImportWorkflowExecutionRequest(FromCompleteImportWorkflowExecutionRequest(item)))
+	}
+}
+
+func TestCompleteImportWorkflowExecutionResponse(t *testing.T) {
+	for _, item := range []*types.CompleteImportWorkflowExecutionResponse{nil, {}, &testdata.CompleteImportWorkflowExecutionResponse} {
+		assert.Equal(t, item, ToCompleteImportWorkflowExecutionResponse(FromCompleteImportWorkflowExecutionResponse(item)))
+	}
+}
+
+func TestImportWorkflowExecutionRequestFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromImportWorkflowExecutionRequest, ToImportWorkflowExecutionRequest,
+		testutils.WithCustomFuncs(
+			testutils.EncodingTypeFuzzer,
+			WorkflowIDReusePolicyFuzzer,
+		),
+	)
+}
+
+func TestImportWorkflowExecutionResponseFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromImportWorkflowExecutionResponse, ToImportWorkflowExecutionResponse)
+}
+
+func TestCompleteImportWorkflowExecutionRequestFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromCompleteImportWorkflowExecutionRequest, ToCompleteImportWorkflowExecutionRequest)
+}
+
+func TestCompleteImportWorkflowExecutionResponseFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromCompleteImportWorkflowExecutionResponse, ToCompleteImportWorkflowExecutionResponse)
+}

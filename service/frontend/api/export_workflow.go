@@ -15,8 +15,6 @@ import (
 	"github.com/uber/cadence/service/frontend/validate"
 )
 
-const exportVersion = 1
-
 type exportContinuationToken struct {
 	BranchToken []byte                   `json:"branchToken"`
 	MaxEventID  int64                    `json:"maxEventID"`
@@ -144,7 +142,7 @@ func (wh *WorkflowHandler) ExportWorkflowExecution(
 		Execution:      token.Execution,
 		HistoryBatches: blobs,
 		NextPageToken:  nextPageToken,
-		Version:        exportVersion,
+		Version:        constants.ExportVersion,
 	}, nil
 }
 
@@ -278,7 +276,7 @@ func (wh *WorkflowHandler) readExportStopEvent(
 			if err != nil {
 				return 0, err
 			}
-			if len(events) > 0 && isExportStopEvent(events[len(events)-1]) {
+			if len(events) > 0 && events[len(events)-1].IsExportStopEvent() {
 				stopEventID = events[len(events)-1].ID
 			}
 		}
@@ -291,7 +289,7 @@ func (wh *WorkflowHandler) readExportStopEvent(
 
 // findExportLastEventInPage returns true when the last batch of a page has the last event of the export.
 // It returns an error when the batch has the event but the event does not end the batch, or when an
-// export cannot stop at the event. The last event must be one of the events listed in isExportStopEvent.
+// export cannot stop at the event. The last event must be one of the events listed in IsExportStopEvent.
 func findExportLastEventInPage(blobs []*persistence.DataBlob, exportLastEventID int64) (bool, error) {
 	if len(blobs) > 0 {
 		events, err := persistence.NewPayloadSerializer().DeserializeBatchEvents(blobs[len(blobs)-1])
@@ -310,29 +308,9 @@ func findExportLastEventInPage(blobs []*persistence.DataBlob, exportLastEventID 
 	return false, nil
 }
 
-// isExportStopEvent returns true when an export can stop at the event: it ends a decision task, so
-// the imported workflow can schedule its next decision, or it closes the workflow. A close event is
-// always the last event of the history, so a stop at it exports the whole run.
-func isExportStopEvent(event *types.HistoryEvent) bool {
-	switch event.GetEventType() {
-	case types.EventTypeDecisionTaskStarted,
-		types.EventTypeDecisionTaskTimedOut,
-		types.EventTypeDecisionTaskFailed,
-		types.EventTypeWorkflowExecutionCompleted,
-		types.EventTypeWorkflowExecutionFailed,
-		types.EventTypeWorkflowExecutionTimedOut,
-		types.EventTypeWorkflowExecutionCanceled,
-		types.EventTypeWorkflowExecutionTerminated,
-		types.EventTypeWorkflowExecutionContinuedAsNew:
-		return true
-	default:
-		return false
-	}
-}
-
 // checkExportLastEvent checks that an export can stop at its last event.
 func checkExportLastEvent(event *types.HistoryEvent) error {
-	if isExportStopEvent(event) {
+	if event.IsExportStopEvent() {
 		return nil
 	}
 	switch event.GetEventType() {

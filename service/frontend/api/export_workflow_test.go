@@ -195,7 +195,7 @@ func TestExportWorkflowExecution_FirstPage(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, execution, resp.Execution)
-			assert.Equal(t, int32(exportVersion), resp.Version)
+			assert.Equal(t, constants.ExportVersion, resp.Version)
 			require.Len(t, resp.HistoryBatches, len(tc.wantBatchIDs))
 			for i, blob := range resp.HistoryBatches {
 				assert.Equal(t, tc.wantBatchIDs[i], exportTestBatchIDs(t, blob))
@@ -251,7 +251,7 @@ func TestExportWorkflowExecution_RunningWorkflow(t *testing.T) {
 		[]*types.HistoryEvent{{ID: 11, EventType: types.EventTypeActivityTaskStarted.Ptr()}},
 	)
 
-	// these cases have no LastEventID in the request, so the export ends at the last event that isExportStopEvent
+	// these cases have no LastEventID in the request, so the export ends at the last event that IsExportStopEvent
 	// accepts and that ends its batch. wantLastEventID is that event.
 	// To find it, the server first does a tail read: it reads only the batches from PreviousStartedEventID, the
 	// started event of the last completed decision, to the end of the history, so a long history is not read in full.

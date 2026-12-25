@@ -3455,6 +3455,100 @@ func (s *ExecutionManagerSuite) TestTimerTasksRangeComplete() {
 	s.Empty(timerTasks2, "expected empty task list.")
 }
 
+// TestTimerTasksRangeCompleteFromMinimumKey checks that every store range-deletes timer tasks from
+// MinimumHistoryTaskKey, which the history timer queue uses as its delete lower bound.
+func (s *ExecutionManagerSuite) TestTimerTasksRangeCompleteFromMinimumKey() {
+	ctx, cancel := context.WithTimeout(context.Background(), testContextTimeout)
+	defer cancel()
+
+	domainID := "3c1c0e6a-6c3f-4a1e-9c39-9d2f1a0e7c55"
+	workflowExecution := types.WorkflowExecution{
+		WorkflowID: "timer-tasks-range-complete-from-minimum-key-test",
+		RunID:      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+	}
+	_, err := s.CreateWorkflowExecution(ctx, domainID, workflowExecution, "taskList", "wType", 20, 13, nil, 3, 0, 2, nil, nil)
+	s.NoError(err)
+	state, err := s.GetWorkflowExecutionInfo(ctx, domainID, workflowExecution)
+	s.NoError(err)
+	updatedInfo := copyWorkflowExecutionInfo(state.ExecutionInfo)
+	updatedInfo.NextEventID = int64(5)
+	updatedInfo.LastProcessedEvent = int64(2)
+	versionHistories := p.NewVersionHistories(p.NewVersionHistory([]byte{}, []*p.VersionHistoryItem{
+		{EventID: updatedInfo.NextEventID, Version: constants.EmptyVersion},
+	}))
+
+	// far below the timers other tests create at the current time, so the delete can't touch them
+	base := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	var tasks []p.Task
+	for i := 0; i < 6; i++ {
+		tasks = append(tasks, &p.UserTimerTask{
+			WorkflowIdentifier: p.WorkflowIdentifier{DomainID: domainID, WorkflowID: workflowExecution.WorkflowID, RunID: workflowExecution.RunID},
+			TaskData:           p.TaskData{VisibilityTimestamp: base.Add(time.Duration(i) * time.Second), TaskID: int64(i + 1)},
+			EventID:            int64(i + 1),
+		})
+	}
+	err = s.UpdateWorkflowExecution(ctx, updatedInfo, copyExecutionStats(state.ExecutionStats), versionHistories, []int64{int64(4)}, nil, int64(3), tasks, nil, nil, nil, nil)
+	s.NoError(err)
+
+	timerTaskIDs := func() []int64 {
+		resp, err := s.ExecutionManager.GetHistoryTasks(ctx, &p.GetHistoryTasksRequest{
+			ShardID:             common.IntPtr(s.ShardInfo.ShardID),
+			TaskCategory:        p.HistoryTaskCategoryTimer,
+			InclusiveMinTaskKey: p.NewHistoryTaskKey(base.Add(-time.Hour), 0),
+			ExclusiveMaxTaskKey: p.NewHistoryTaskKey(base.Add(time.Hour), 0),
+			PageSize:            100,
+		})
+		s.NoError(err)
+		var ids []int64
+		for _, task := range resp.Tasks {
+			if task.GetWorkflowID() == workflowExecution.WorkflowID {
+				ids = append(ids, task.GetTaskID())
+			}
+		}
+		return ids
+	}
+	// the same request the timer queue makes, with a page size of 2
+	rangeCompleteFromMinimumKey := func(exclusiveMaxTime time.Time) int {
+		resp, err := s.ExecutionManager.RangeCompleteHistoryTask(ctx, &p.RangeCompleteHistoryTaskRequest{
+			ShardID:             common.IntPtr(s.ShardInfo.ShardID),
+			TaskCategory:        p.HistoryTaskCategoryTimer,
+			InclusiveMinTaskKey: p.MinimumHistoryTaskKey,
+			ExclusiveMaxTaskKey: p.NewHistoryTaskKey(exclusiveMaxTime, 0),
+			PageSize:            2,
+		})
+		s.NoError(err)
+		return resp.TasksCompleted
+	}
+	s.Equal([]int64{1, 2, 3, 4, 5, 6}, timerTaskIDs())
+
+	// Delete the 5 tasks below the 6th one. SQL stores delete one page per query, the earliest tasks
+	// first. Cassandra deletes the whole range with one query.
+	completed := rangeCompleteFromMinimumKey(base.Add(5 * time.Second))
+	if completed == p.UnknownNumRowsAffected {
+		s.Equal([]int64{6}, timerTaskIDs())
+	} else {
+		s.Equal(2, completed)
+		s.True(p.HasMoreRowsToDelete(completed, 2))
+		s.Equal([]int64{3, 4, 5, 6}, timerTaskIDs())
+
+		// with a max of 2 delete batches per update, the timer queue stops here and task 5 stays
+		completed = rangeCompleteFromMinimumKey(base.Add(5 * time.Second))
+		s.Equal(2, completed)
+		s.True(p.HasMoreRowsToDelete(completed, 2))
+		s.Equal([]int64{5, 6}, timerTaskIDs())
+
+		// the next update deletes the rest
+		completed = rangeCompleteFromMinimumKey(base.Add(5 * time.Second))
+		s.Equal(1, completed)
+		s.False(p.HasMoreRowsToDelete(completed, 2))
+		s.Equal([]int64{6}, timerTaskIDs())
+	}
+
+	// other tests count every timer task in the shard
+	rangeCompleteFromMinimumKey(base.Add(time.Hour))
+	s.Empty(timerTaskIDs())
+}
+
 // TestWorkflowMutableStateActivities test
 func (s *ExecutionManagerSuite) TestWorkflowMutableStateActivities() {
 	ctx, cancel := context.WithTimeout(context.Background(), testContextTimeout)

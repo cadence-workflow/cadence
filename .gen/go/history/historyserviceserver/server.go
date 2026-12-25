@@ -24,6 +24,11 @@ type Interface interface {
 		Request *shared.CloseShardRequest,
 	) error
 
+	CompleteImportWorkflowExecution(
+		ctx context.Context,
+		CompleteImportRequest *history.CompleteImportWorkflowExecutionRequest,
+	) (*shared.CompleteImportWorkflowExecutionResponse, error)
+
 	DescribeHistoryHost(
 		ctx context.Context,
 		Request *shared.DescribeHistoryHostRequest,
@@ -68,6 +73,11 @@ type Interface interface {
 		ctx context.Context,
 		Request *replicator.GetReplicationMessagesRequest,
 	) (*replicator.GetReplicationMessagesResponse, error)
+
+	ImportWorkflowExecution(
+		ctx context.Context,
+		ImportRequest *history.ImportWorkflowExecutionRequest,
+	) (*shared.ImportWorkflowExecutionResponse, error)
 
 	MergeDLQMessages(
 		ctx context.Context,
@@ -264,6 +274,18 @@ func New(impl Interface, opts ...thrift.RegisterOption) []transport.Procedure {
 			},
 
 			thrift.Method{
+				Name: "CompleteImportWorkflowExecution",
+				HandlerSpec: thrift.HandlerSpec{
+
+					Type:   transport.Unary,
+					Unary:  thrift.UnaryHandler(h.CompleteImportWorkflowExecution),
+					NoWire: completeimportworkflowexecution_NoWireHandler{impl},
+				},
+				Signature:    "CompleteImportWorkflowExecution(CompleteImportRequest *history.CompleteImportWorkflowExecutionRequest) (*shared.CompleteImportWorkflowExecutionResponse)",
+				ThriftModule: history.ThriftModule,
+			},
+
+			thrift.Method{
 				Name: "DescribeHistoryHost",
 				HandlerSpec: thrift.HandlerSpec{
 
@@ -368,6 +390,18 @@ func New(impl Interface, opts ...thrift.RegisterOption) []transport.Procedure {
 					NoWire: getreplicationmessages_NoWireHandler{impl},
 				},
 				Signature:    "GetReplicationMessages(Request *replicator.GetReplicationMessagesRequest) (*replicator.GetReplicationMessagesResponse)",
+				ThriftModule: history.ThriftModule,
+			},
+
+			thrift.Method{
+				Name: "ImportWorkflowExecution",
+				HandlerSpec: thrift.HandlerSpec{
+
+					Type:   transport.Unary,
+					Unary:  thrift.UnaryHandler(h.ImportWorkflowExecution),
+					NoWire: importworkflowexecution_NoWireHandler{impl},
+				},
+				Signature:    "ImportWorkflowExecution(ImportRequest *history.ImportWorkflowExecutionRequest) (*shared.ImportWorkflowExecutionResponse)",
 				ThriftModule: history.ThriftModule,
 			},
 
@@ -781,7 +815,7 @@ func New(impl Interface, opts ...thrift.RegisterOption) []transport.Procedure {
 		},
 	}
 
-	procedures := make([]transport.Procedure, 0, 44)
+	procedures := make([]transport.Procedure, 0, 46)
 	procedures = append(procedures, thrift.BuildProcedures(service, opts...)...)
 	return procedures
 }
@@ -803,6 +837,36 @@ func (h handler) CloseShard(ctx context.Context, body wire.Value) (thrift.Respon
 
 	hadError := appErr != nil
 	result, err := history.HistoryService_CloseShard_Helper.WrapResponse(appErr)
+
+	var response thrift.Response
+	if err == nil {
+		response.IsApplicationError = hadError
+		response.Body = result
+		if namer, ok := appErr.(yarpcErrorNamer); ok {
+			response.ApplicationErrorName = namer.YARPCErrorName()
+		}
+		if extractor, ok := appErr.(yarpcErrorCoder); ok {
+			response.ApplicationErrorCode = extractor.YARPCErrorCode()
+		}
+		if appErr != nil {
+			response.ApplicationErrorDetails = appErr.Error()
+		}
+	}
+
+	return response, err
+}
+
+func (h handler) CompleteImportWorkflowExecution(ctx context.Context, body wire.Value) (thrift.Response, error) {
+	var args history.HistoryService_CompleteImportWorkflowExecution_Args
+	if err := args.FromWire(body); err != nil {
+		return thrift.Response{}, yarpcerrors.InvalidArgumentErrorf(
+			"could not decode Thrift request for service 'HistoryService' procedure 'CompleteImportWorkflowExecution': %w", err)
+	}
+
+	success, appErr := h.impl.CompleteImportWorkflowExecution(ctx, args.CompleteImportRequest)
+
+	hadError := appErr != nil
+	result, err := history.HistoryService_CompleteImportWorkflowExecution_Helper.WrapResponse(success, appErr)
 
 	var response thrift.Response
 	if err == nil {
@@ -1073,6 +1137,36 @@ func (h handler) GetReplicationMessages(ctx context.Context, body wire.Value) (t
 
 	hadError := appErr != nil
 	result, err := history.HistoryService_GetReplicationMessages_Helper.WrapResponse(success, appErr)
+
+	var response thrift.Response
+	if err == nil {
+		response.IsApplicationError = hadError
+		response.Body = result
+		if namer, ok := appErr.(yarpcErrorNamer); ok {
+			response.ApplicationErrorName = namer.YARPCErrorName()
+		}
+		if extractor, ok := appErr.(yarpcErrorCoder); ok {
+			response.ApplicationErrorCode = extractor.YARPCErrorCode()
+		}
+		if appErr != nil {
+			response.ApplicationErrorDetails = appErr.Error()
+		}
+	}
+
+	return response, err
+}
+
+func (h handler) ImportWorkflowExecution(ctx context.Context, body wire.Value) (thrift.Response, error) {
+	var args history.HistoryService_ImportWorkflowExecution_Args
+	if err := args.FromWire(body); err != nil {
+		return thrift.Response{}, yarpcerrors.InvalidArgumentErrorf(
+			"could not decode Thrift request for service 'HistoryService' procedure 'ImportWorkflowExecution': %w", err)
+	}
+
+	success, appErr := h.impl.ImportWorkflowExecution(ctx, args.ImportRequest)
+
+	hadError := appErr != nil
+	result, err := history.HistoryService_ImportWorkflowExecution_Helper.WrapResponse(success, appErr)
 
 	var response thrift.Response
 	if err == nil {
@@ -2149,6 +2243,43 @@ func (h closeshard_NoWireHandler) HandleNoWire(ctx context.Context, nwc *thrift.
 
 }
 
+type completeimportworkflowexecution_NoWireHandler struct{ impl Interface }
+
+func (h completeimportworkflowexecution_NoWireHandler) HandleNoWire(ctx context.Context, nwc *thrift.NoWireCall) (thrift.NoWireResponse, error) {
+	var (
+		args history.HistoryService_CompleteImportWorkflowExecution_Args
+		rw   stream.ResponseWriter
+		err  error
+	)
+
+	rw, err = nwc.RequestReader.ReadRequest(ctx, nwc.EnvelopeType, nwc.Reader, &args)
+	if err != nil {
+		return thrift.NoWireResponse{}, yarpcerrors.InvalidArgumentErrorf(
+			"could not decode (via no wire) Thrift request for service 'HistoryService' procedure 'CompleteImportWorkflowExecution': %w", err)
+	}
+
+	success, appErr := h.impl.CompleteImportWorkflowExecution(ctx, args.CompleteImportRequest)
+
+	hadError := appErr != nil
+	result, err := history.HistoryService_CompleteImportWorkflowExecution_Helper.WrapResponse(success, appErr)
+	response := thrift.NoWireResponse{ResponseWriter: rw}
+	if err == nil {
+		response.IsApplicationError = hadError
+		response.Body = result
+		if namer, ok := appErr.(yarpcErrorNamer); ok {
+			response.ApplicationErrorName = namer.YARPCErrorName()
+		}
+		if extractor, ok := appErr.(yarpcErrorCoder); ok {
+			response.ApplicationErrorCode = extractor.YARPCErrorCode()
+		}
+		if appErr != nil {
+			response.ApplicationErrorDetails = appErr.Error()
+		}
+	}
+	return response, err
+
+}
+
 type describehistoryhost_NoWireHandler struct{ impl Interface }
 
 func (h describehistoryhost_NoWireHandler) HandleNoWire(ctx context.Context, nwc *thrift.NoWireCall) (thrift.NoWireResponse, error) {
@@ -2464,6 +2595,43 @@ func (h getreplicationmessages_NoWireHandler) HandleNoWire(ctx context.Context, 
 
 	hadError := appErr != nil
 	result, err := history.HistoryService_GetReplicationMessages_Helper.WrapResponse(success, appErr)
+	response := thrift.NoWireResponse{ResponseWriter: rw}
+	if err == nil {
+		response.IsApplicationError = hadError
+		response.Body = result
+		if namer, ok := appErr.(yarpcErrorNamer); ok {
+			response.ApplicationErrorName = namer.YARPCErrorName()
+		}
+		if extractor, ok := appErr.(yarpcErrorCoder); ok {
+			response.ApplicationErrorCode = extractor.YARPCErrorCode()
+		}
+		if appErr != nil {
+			response.ApplicationErrorDetails = appErr.Error()
+		}
+	}
+	return response, err
+
+}
+
+type importworkflowexecution_NoWireHandler struct{ impl Interface }
+
+func (h importworkflowexecution_NoWireHandler) HandleNoWire(ctx context.Context, nwc *thrift.NoWireCall) (thrift.NoWireResponse, error) {
+	var (
+		args history.HistoryService_ImportWorkflowExecution_Args
+		rw   stream.ResponseWriter
+		err  error
+	)
+
+	rw, err = nwc.RequestReader.ReadRequest(ctx, nwc.EnvelopeType, nwc.Reader, &args)
+	if err != nil {
+		return thrift.NoWireResponse{}, yarpcerrors.InvalidArgumentErrorf(
+			"could not decode (via no wire) Thrift request for service 'HistoryService' procedure 'ImportWorkflowExecution': %w", err)
+	}
+
+	success, appErr := h.impl.ImportWorkflowExecution(ctx, args.ImportRequest)
+
+	hadError := appErr != nil
+	result, err := history.HistoryService_ImportWorkflowExecution_Helper.WrapResponse(success, appErr)
 	response := thrift.NoWireResponse{ResponseWriter: rw}
 	if err == nil {
 		response.IsApplicationError = hadError

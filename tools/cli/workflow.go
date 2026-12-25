@@ -363,6 +363,81 @@ func newWorkflowCommands() []*cli.Command {
 			Action: ResetInBatch,
 		},
 		{
+			Name:  "export",
+			Usage: "export the history of a workflow run to a file. Use the file to import a copy of the source run",
+			Flags: []cli.Flag{
+				&cli.StringFlag{
+					Name:     FlagWorkflowID,
+					Aliases:  []string{"wid", "w"},
+					Usage:    "WorkflowID",
+					Required: true,
+				},
+				&cli.StringFlag{
+					Name:    FlagRunID,
+					Aliases: []string{"rid", "r"},
+					Usage:   "RunID. Without it, the current run is exported",
+				},
+				&cli.StringFlag{
+					Name:     FlagOutputFilename,
+					Aliases:  []string{"of"},
+					Usage:    "Path of the export file",
+					Required: true,
+				},
+				&cli.IntFlag{
+					Name:  FlagPageSize,
+					Usage: "Maximum number of history batches in each export page. Without it, the server decides",
+				},
+				&cli.Int64Flag{
+					Name: FlagLastEventID,
+					Usage: "Last event ID to export. It must be the close event, or a decision task started, timed out or failed event at the end of its batch. " +
+						"Without it, the export has the full history, or for a running workflow, the history up to its last decision task",
+				},
+			},
+			Action: ExportWorkflow,
+		},
+		{
+			Name:  "import",
+			Usage: "import the history in an export file as a new run. The server creates the run ID",
+			Flags: []cli.Flag{
+				&cli.StringFlag{
+					Name:     FlagInputFile,
+					Aliases:  []string{"if"},
+					Usage:    "Path of the export file",
+					Required: true,
+				},
+				&cli.StringFlag{
+					Name:    FlagWorkflowID,
+					Aliases: []string{"wid", "w"},
+					Usage:   "WorkflowID of the new run. Without it, the workflow ID of the source run is used",
+				},
+				&cli.IntFlag{
+					Name:  FlagPageSize,
+					Usage: "Maximum number of history batches in each import request. Without it, a request has as many batches as the size limit allows",
+				},
+				&cli.BoolFlag{
+					Name:  FlagForce,
+					Usage: "Abort an import in progress of the same source run and start the import again",
+				},
+				&cli.IntFlag{
+					Name:    FlagWorkflowIDReusePolicy,
+					Aliases: []string{"wrp"},
+					Usage: "Policy for a current run with the same workflow ID. " +
+						"0: AllowDuplicateFailedOnly (default), 1: AllowDuplicate, 2: RejectDuplicate, 3: TerminateIfRunning",
+				},
+				&cli.StringFlag{
+					Name:    FlagTaskList,
+					Aliases: []string{"tl"},
+					Usage:   "Task list of the new run. Without it, the task list of the source run is used",
+				},
+				&cli.IntFlag{
+					Name:    FlagExecutionTimeout,
+					Aliases: []string{"et"},
+					Usage:   "Execution timeout of the new run in seconds, from the time of the import. Without it, the timeout of the source run is used",
+				},
+			},
+			Action: ImportWorkflow,
+		},
+		{
 			Name:        "batch",
 			Usage:       "batch operation on a list of workflows from query.",
 			Subcommands: newBatchCommands(),

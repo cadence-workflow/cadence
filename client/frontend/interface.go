@@ -95,6 +95,8 @@ type Client interface {
 	BackfillSchedule(context.Context, *types.BackfillScheduleRequest, ...yarpc.CallOption) (*types.BackfillScheduleResponse, error)
 	ListSchedules(context.Context, *types.ListSchedulesRequest, ...yarpc.CallOption) (*types.ListSchedulesResponse, error)
 	ExportWorkflowExecution(context.Context, *types.ExportWorkflowExecutionRequest, ...yarpc.CallOption) (*types.ExportWorkflowExecutionResponse, error)
+	ImportWorkflowExecution(context.Context, *types.ImportWorkflowExecutionRequest, ...yarpc.CallOption) (*types.ImportWorkflowExecutionResponse, error)
+	CompleteImportWorkflowExecution(context.Context, *types.CompleteImportWorkflowExecutionRequest, ...yarpc.CallOption) (*types.CompleteImportWorkflowExecutionResponse, error)
 
 	StartBatchOperation(context.Context, *types.StartBatchOperationRequest, ...yarpc.CallOption) (*types.StartBatchOperationResponse, error)
 	StopBatchOperation(context.Context, *types.StopBatchOperationRequest, ...yarpc.CallOption) (*types.StopBatchOperationResponse, error)

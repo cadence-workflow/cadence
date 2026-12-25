@@ -98,6 +98,14 @@ func TestForwardingPolicyV3ContainsV2(t *testing.T) {
 	}, diff, "v3 minus v2 must be exactly the two async start APIs")
 }
 
+func TestForwardingPolicyContainsImportAPIs(t *testing.T) {
+	// v2 and v3 contain v1, so a check of v1 covers all the lists
+	for _, api := range []string{"ImportWorkflowExecution", "CompleteImportWorkflowExecution"} {
+		_, ok := selectedAPIsForwardingRedirectionPolicyAPIAllowlist[api]
+		require.True(t, ok, "v1 does not contain %v", api)
+	}
+}
+
 func TestExportWorkflowExecutionRedirect(t *testing.T) {
 	domainName := "some random domain name"
 	req := &types.ExportWorkflowExecutionRequest{
@@ -148,6 +156,101 @@ func TestExportWorkflowExecutionRedirect(t *testing.T) {
 			got, err := handler.ExportWorkflowExecution(ctx, req)
 			require.NoError(t, err)
 			require.Equal(t, resp, got)
+		})
+	}
+}
+
+func TestImportWorkflowExecutionRedirect(t *testing.T) {
+	domainName := "some random domain name"
+	importReq := &types.ImportWorkflowExecutionRequest{
+		Domain:     domainName,
+		WorkflowID: "wf-1",
+	}
+	importResp := &types.ImportWorkflowExecutionResponse{NextEventID: 2}
+	completeReq := &types.CompleteImportWorkflowExecutionRequest{
+		Domain:     domainName,
+		WorkflowID: "wf-1",
+	}
+	completeResp := &types.CompleteImportWorkflowExecutionResponse{Execution: &types.WorkflowExecution{WorkflowID: "wf-1", RunID: "run-1"}}
+
+	tests := map[string]struct {
+		apiName       string
+		targetCluster string
+		setupMocks    func(ctx context.Context, frontendHandler *api.MockHandler, remoteClient *frontend.MockClient, callOptions []yarpc.CallOption)
+		call          func(ctx context.Context, handler *clusterRedirectionHandler) (interface{}, error)
+		want          interface{}
+	}{
+		"import: current cluster serves the request": {
+			apiName:       "ImportWorkflowExecution",
+			targetCluster: cluster.TestCurrentClusterName,
+			setupMocks: func(ctx context.Context, frontendHandler *api.MockHandler, _ *frontend.MockClient, _ []yarpc.CallOption) {
+				frontendHandler.EXPECT().ImportWorkflowExecution(ctx, importReq).Return(importResp, nil)
+			},
+			call: func(ctx context.Context, handler *clusterRedirectionHandler) (interface{}, error) {
+				return handler.ImportWorkflowExecution(ctx, importReq)
+			},
+			want: importResp,
+		},
+		"import: request is forwarded to the active cluster": {
+			apiName:       "ImportWorkflowExecution",
+			targetCluster: cluster.TestAlternativeClusterName,
+			setupMocks: func(ctx context.Context, _ *api.MockHandler, remoteClient *frontend.MockClient, callOptions []yarpc.CallOption) {
+				remoteClient.EXPECT().ImportWorkflowExecution(ctx, importReq, callOptions).Return(importResp, nil)
+			},
+			call: func(ctx context.Context, handler *clusterRedirectionHandler) (interface{}, error) {
+				return handler.ImportWorkflowExecution(ctx, importReq)
+			},
+			want: importResp,
+		},
+		"complete import: current cluster serves the request": {
+			apiName:       "CompleteImportWorkflowExecution",
+			targetCluster: cluster.TestCurrentClusterName,
+			setupMocks: func(ctx context.Context, frontendHandler *api.MockHandler, _ *frontend.MockClient, _ []yarpc.CallOption) {
+				frontendHandler.EXPECT().CompleteImportWorkflowExecution(ctx, completeReq).Return(completeResp, nil)
+			},
+			call: func(ctx context.Context, handler *clusterRedirectionHandler) (interface{}, error) {
+				return handler.CompleteImportWorkflowExecution(ctx, completeReq)
+			},
+			want: completeResp,
+		},
+		"complete import: request is forwarded to the active cluster": {
+			apiName:       "CompleteImportWorkflowExecution",
+			targetCluster: cluster.TestAlternativeClusterName,
+			setupMocks: func(ctx context.Context, _ *api.MockHandler, remoteClient *frontend.MockClient, callOptions []yarpc.CallOption) {
+				remoteClient.EXPECT().CompleteImportWorkflowExecution(ctx, completeReq, callOptions).Return(completeResp, nil)
+			},
+			call: func(ctx context.Context, handler *clusterRedirectionHandler) (interface{}, error) {
+				return handler.CompleteImportWorkflowExecution(ctx, completeReq)
+			},
+			want: completeResp,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			mockResource := resource.NewTest(t, ctrl, metrics.Frontend)
+			defer mockResource.Finish(t)
+			domainCacheEntry := cache.NewDomainCacheEntryForTest(&persistence.DomainInfo{Name: domainName}, &persistence.DomainConfig{}, true, nil, 0, nil, 0, 0, 0)
+			mockResource.DomainCache.EXPECT().GetDomain(domainName).Return(domainCacheEntry, nil)
+
+			cfg := frontendcfg.NewConfig(dynamicconfig.NewCollection(dynamicconfig.NewNopClient(), mockResource.GetLogger()), 0, false, "hostname", mockResource.GetLogger())
+			frontendHandler := api.NewMockHandler(ctrl)
+			policy := NewMockClusterRedirectionPolicy(ctrl)
+			handler := NewAPIHandler(frontendHandler, mockResource, cfg, config.ClusterRedirectionPolicy{}).(*clusterRedirectionHandler)
+			handler.redirectionPolicy = policy
+
+			ctx := context.Background()
+			// an import creates a new run, so the redirection uses the domain and no workflow execution
+			policy.EXPECT().Redirect(ctx, domainCacheEntry, nil, nil, tc.apiName, types.QueryConsistencyLevelEventual, gomock.Any()).
+				DoAndReturn(func(_ context.Context, _ *cache.DomainCacheEntry, _ *types.WorkflowExecution, _ *types.ActiveClusterSelectionPolicy, _ string, _ types.QueryConsistencyLevel, callFn func(targetDC string) error) error {
+					return callFn(tc.targetCluster)
+				})
+			tc.setupMocks(ctx, frontendHandler, mockResource.RemoteFrontendClient, handler.callOptions)
+
+			got, err := tc.call(ctx, handler)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
 		})
 	}
 }

@@ -437,7 +437,7 @@ func (s *contextTestSuite) TestRenewRangeLockedRetriesExceeded() {
 	someError := errors.New("some error")
 	s.mockShardManager.On("UpdateShard", mock.Anything, mock.Anything).Return(someError)
 
-	err := s.context.renewRangeLocked(false)
+	err := s.context.renewRangeLocked()
 	s.Error(err)
 }
 
@@ -1674,6 +1674,75 @@ func TestGetQueueState_Visibility(t *testing.T) {
 	}
 }
 
+func TestShardInfoWritesRecordPersistedTimerAckLevel(t *testing.T) {
+	writtenTimerAckLevel := time.Unix(200, 0)
+	previousTimerAckLevel := time.Unix(100, 0)
+	renew := func(s *contextImpl) error { return s.renewRangeLocked() }
+	persist := func(s *contextImpl) error { return s.persistShardInfoLocked(false) }
+
+	tests := map[string]struct {
+		write          func(s *contextImpl) error
+		updateShardErr error
+		want           time.Time
+	}{
+		"range renew succeeds": {
+			write: renew,
+			want:  writtenTimerAckLevel,
+		},
+		"range renew loses the shard": {
+			write:          renew,
+			updateShardErr: &persistence.ShardOwnershipLostError{ShardID: testShardID},
+			want:           previousTimerAckLevel,
+		},
+		"range renew times out": {
+			write:          renew,
+			updateShardErr: &persistence.TimeoutError{},
+			want:           previousTimerAckLevel,
+		},
+		"shard info save succeeds": {
+			write: persist,
+			want:  writtenTimerAckLevel,
+		},
+		"shard info save loses the shard": {
+			write:          persist,
+			updateShardErr: &persistence.ShardOwnershipLostError{ShardID: testShardID},
+			want:           previousTimerAckLevel,
+		},
+		"shard info save times out": {
+			write:          persist,
+			updateShardErr: &persistence.TimeoutError{},
+			want:           previousTimerAckLevel,
+		},
+		"shard info save skipped within the min interval": {
+			write: func(s *contextImpl) error {
+				s.lastUpdated = time.Now()
+				return s.persistShardInfoLocked(false)
+			},
+			want: previousTimerAckLevel,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			mockResource := resource.NewTest(t, gomock.NewController(t), metrics.History)
+			mockResource.ShardMgr.On("UpdateShard", mock.Anything, mock.Anything).Return(tc.updateShardErr).Maybe()
+			shardContext := &contextImpl{
+				Resource:               mockResource,
+				config:                 config.NewForTest(),
+				logger:                 testlogger.New(t),
+				closeCallback:          func(int, *historyShardsItem) {},
+				shardInfo:              (&persistence.ShardInfo{ShardID: testShardID, RangeID: testRangeID, TimerAckLevel: writtenTimerAckLevel}).ToNilSafeCopy(),
+				persistedTimerAckLevel: previousTimerAckLevel,
+			}
+
+			err := tc.write(shardContext)
+
+			assert.Equal(t, tc.updateShardErr, err)
+			assert.Equal(t, tc.want, shardContext.GetPersistedTimerAckLevel())
+		})
+	}
+}
+
 func TestCloseShard_AlreadyClosed(t *testing.T) {
 	closeTime := time.Unix(123, 456)
 
@@ -1737,7 +1806,7 @@ func TestShardClosedGuard(t *testing.T) {
 		{
 			name: "renewRangeLocked",
 			call: func() error {
-				return shardContext.renewRangeLocked(false)
+				return shardContext.renewRangeLocked()
 			},
 		},
 		{

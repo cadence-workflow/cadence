@@ -187,6 +187,8 @@ const (
 	PersistenceGetShardScope
 	// PersistenceUpdateShardScope tracks UpdateShard calls made by service to persistence layer
 	PersistenceUpdateShardScope
+	// PersistenceAcquireShardScope tracks AcquireShard calls made by service to persistence layer
+	PersistenceAcquireShardScope
 	// PersistenceCreateWorkflowExecutionScope tracks CreateWorkflowExecution calls made by service to persistence layer
 	PersistenceCreateWorkflowExecutionScope
 	// PersistenceGetWorkflowExecutionScope tracks GetWorkflowExecution calls made by service to persistence layer
@@ -434,6 +436,10 @@ const (
 	HistoryClientSyncActivityScope
 	// HistoryClientReplicateWorkflowPreparingEndedScope tracks RPC calls to history service
 	HistoryClientReplicateWorkflowPreparingEndedScope
+	// HistoryClientImportWorkflowExecutionScope tracks RPC calls to history service
+	HistoryClientImportWorkflowExecutionScope
+	// HistoryClientCompleteImportWorkflowExecutionScope tracks RPC calls to history service
+	HistoryClientCompleteImportWorkflowExecutionScope
 	// HistoryClientGetReplicationTasksScope tracks RPC calls to history service
 	HistoryClientGetReplicationTasksScope
 	// HistoryClientGetDLQReplicationTasksScope tracks RPC calls to history service
@@ -604,6 +610,10 @@ const (
 	FrontendClientListSchedulesScope
 	// FrontendClientExportWorkflowExecutionScope tracks RPC calls to frontend service
 	FrontendClientExportWorkflowExecutionScope
+	// FrontendClientImportWorkflowExecutionScope tracks RPC calls to frontend service
+	FrontendClientImportWorkflowExecutionScope
+	// FrontendClientCompleteImportWorkflowExecutionScope tracks RPC calls to frontend service
+	FrontendClientCompleteImportWorkflowExecutionScope
 	// FrontendClientStartBatchOperationScope tracks RPC calls to frontend service
 	FrontendClientStartBatchOperationScope
 	// FrontendClientStopBatchOperationScope tracks RPC calls to frontend service
@@ -738,6 +748,10 @@ const (
 	DCRedirectionDiagnoseWorkflowExecutionScope
 	// DCRedirectionExportWorkflowExecutionScope tracks RPC calls for dc redirection
 	DCRedirectionExportWorkflowExecutionScope
+	// DCRedirectionImportWorkflowExecutionScope tracks RPC calls for dc redirection
+	DCRedirectionImportWorkflowExecutionScope
+	// DCRedirectionCompleteImportWorkflowExecutionScope tracks RPC calls for dc redirection
+	DCRedirectionCompleteImportWorkflowExecutionScope
 	// DCRedirectionGetWorkflowExecutionHistoryScope tracks RPC calls for dc redirection
 	DCRedirectionGetWorkflowExecutionHistoryScope
 	// DCRedirectionGetWorkflowExecutionRawHistoryScope tracks RPC calls for dc redirection
@@ -1265,6 +1279,10 @@ const (
 	FrontendUpdateBatchOperationScope
 	// FrontendExportWorkflowExecutionScope is the metric scope for frontend.ExportWorkflowExecution
 	FrontendExportWorkflowExecutionScope
+	// FrontendImportWorkflowExecutionScope is the metric scope for frontend.ImportWorkflowExecution
+	FrontendImportWorkflowExecutionScope
+	// FrontendCompleteImportWorkflowExecutionScope is the metric scope for frontend.CompleteImportWorkflowExecution
+	FrontendCompleteImportWorkflowExecutionScope
 
 	NumFrontendScopes
 )
@@ -1311,6 +1329,8 @@ const (
 	HistoryRemoveSignalMutableStateScope
 	// HistoryTerminateWorkflowExecutionScope tracks TerminateWorkflowExecution API calls received by service
 	HistoryTerminateWorkflowExecutionScope
+	// HistoryImportWorkflowExecutionScope tracks ImportWorkflowExecution API calls received by service
+	HistoryImportWorkflowExecutionScope
 	// HistoryScheduleDecisionTaskScope tracks ScheduleDecisionTask API calls received by service
 	HistoryScheduleDecisionTaskScope
 	// HistoryRecordChildExecutionCompletedScope tracks CompleteChildExecution API calls received by service
@@ -1331,6 +1351,8 @@ const (
 	HistorySyncActivityScope
 	// HistoryReplicateWorkflowPreparingEndedScope tracks ReplicateWorkflowPreparingEnded API calls received by service
 	HistoryReplicateWorkflowPreparingEndedScope
+	// HistoryCompleteImportWorkflowExecutionScope tracks CompleteImportWorkflowExecution API calls received by service
+	HistoryCompleteImportWorkflowExecutionScope
 	// HistoryDescribeMutableStateScope tracks HistoryActivity API calls received by service
 	HistoryDescribeMutableStateScope
 	// GetReplicationMessages tracks GetReplicationMessages API calls received by service
@@ -1693,6 +1715,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		PersistenceCreateShardScope:                              {operation: "CreateShard"},
 		PersistenceGetShardScope:                                 {operation: "GetShard"},
 		PersistenceUpdateShardScope:                              {operation: "UpdateShard"},
+		PersistenceAcquireShardScope:                             {operation: "AcquireShard"},
 		PersistenceCreateWorkflowExecutionScope:                  {operation: "CreateWorkflowExecution"},
 		PersistenceGetWorkflowExecutionScope:                     {operation: "GetWorkflowExecution"},
 		PersistenceUpdateWorkflowExecutionScope:                  {operation: "UpdateWorkflowExecution"},
@@ -1824,6 +1847,8 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		HistoryClientSyncShardStatusScope:                   {operation: "HistoryClientSyncShardStatus", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientSyncActivityScope:                      {operation: "HistoryClientSyncActivity", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientReplicateWorkflowPreparingEndedScope:   {operation: "HistoryClientReplicateWorkflowPreparingEnded", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
+		HistoryClientImportWorkflowExecutionScope:           {operation: "HistoryClientImportWorkflowExecution", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
+		HistoryClientCompleteImportWorkflowExecutionScope:   {operation: "HistoryClientCompleteImportWorkflowExecution", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientGetReplicationTasksScope:               {operation: "HistoryClientGetReplicationTasks", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientGetDLQReplicationTasksScope:            {operation: "HistoryClientGetDLQReplicationTasks", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
 		HistoryClientQueryWorkflowScope:                     {operation: "HistoryClientQueryWorkflow", tags: map[string]string{CadenceRoleTagName: HistoryClientRoleTagValue}},
@@ -1921,6 +1946,8 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		FrontendClientBackfillScheduleScope:                      {operation: "FrontendClientBackfillSchedule", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
 		FrontendClientListSchedulesScope:                         {operation: "FrontendClientListSchedules", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
 		FrontendClientExportWorkflowExecutionScope:               {operation: "FrontendClientExportWorkflowExecution", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
+		FrontendClientImportWorkflowExecutionScope:               {operation: "FrontendClientImportWorkflowExecution", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
+		FrontendClientCompleteImportWorkflowExecutionScope:       {operation: "FrontendClientCompleteImportWorkflowExecution", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
 		FrontendClientStartBatchOperationScope:                   {operation: "FrontendClientStartBatchOperation", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
 		FrontendClientStopBatchOperationScope:                    {operation: "FrontendClientStopBatchOperation", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
 		FrontendClientDescribeBatchOperationScope:                {operation: "FrontendClientDescribeBatchOperation", tags: map[string]string{CadenceRoleTagName: FrontendClientRoleTagValue}},
@@ -1978,6 +2005,8 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		DCRedirectionDescribeWorkflowExecutionScope:             {operation: "DCRedirectionDescribeWorkflowExecution", tags: map[string]string{CadenceRoleTagName: DCRedirectionRoleTagValue}},
 		DCRedirectionDiagnoseWorkflowExecutionScope:             {operation: "DCRedirectionDiagnoseWorkflowExecution", tags: map[string]string{CadenceRoleTagName: DCRedirectionRoleTagValue}},
 		DCRedirectionExportWorkflowExecutionScope:               {operation: "DCRedirectionExportWorkflowExecution", tags: map[string]string{CadenceRoleTagName: DCRedirectionRoleTagValue}},
+		DCRedirectionImportWorkflowExecutionScope:               {operation: "DCRedirectionImportWorkflowExecution", tags: map[string]string{CadenceRoleTagName: DCRedirectionRoleTagValue}},
+		DCRedirectionCompleteImportWorkflowExecutionScope:       {operation: "DCRedirectionCompleteImportWorkflowExecution", tags: map[string]string{CadenceRoleTagName: DCRedirectionRoleTagValue}},
 		DCRedirectionGetWorkflowExecutionHistoryScope:           {operation: "DCRedirectionGetWorkflowExecutionHistory", tags: map[string]string{CadenceRoleTagName: DCRedirectionRoleTagValue}},
 		DCRedirectionGetWorkflowExecutionRawHistoryScope:        {operation: "DCRedirectionGetWorkflowExecutionRawHistoryScope", tags: map[string]string{CadenceRoleTagName: DCRedirectionRoleTagValue}},
 		DCRedirectionPollForWorklfowExecutionRawHistoryScope:    {operation: "DCRedirectionPollForWorklfowExecutionRawHistory", tags: map[string]string{CadenceRoleTagName: DCRedirectionRoleTagValue}},
@@ -2235,6 +2264,8 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		FrontendStopBatchOperationScope:                    {operation: "StopBatchOperation"},
 		FrontendUpdateBatchOperationScope:                  {operation: "UpdateBatchOperation"},
 		FrontendExportWorkflowExecutionScope:               {operation: "ExportWorkflowExecution"},
+		FrontendImportWorkflowExecutionScope:               {operation: "ImportWorkflowExecution"},
+		FrontendCompleteImportWorkflowExecutionScope:       {operation: "CompleteImportWorkflowExecution"},
 		FrontendGetSearchAttributesScope:                   {operation: "GetSearchAttributes"},
 		FrontendGetClusterInfoScope:                        {operation: "GetClusterInfo"},
 	},
@@ -2260,6 +2291,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		HistorySignalWithStartWorkflowExecutionScope:                    {operation: "SignalWithStartWorkflowExecution"},
 		HistoryRemoveSignalMutableStateScope:                            {operation: "RemoveSignalMutableState"},
 		HistoryTerminateWorkflowExecutionScope:                          {operation: "TerminateWorkflowExecution"},
+		HistoryImportWorkflowExecutionScope:                             {operation: "ImportWorkflowExecution"},
 		HistoryResetWorkflowExecutionScope:                              {operation: "ResetWorkflowExecution"},
 		HistoryQueryWorkflowScope:                                       {operation: "QueryWorkflow"},
 		HistoryProcessDeleteHistoryEventScope:                           {operation: "ProcessDeleteHistoryEvent"},
@@ -2273,6 +2305,7 @@ var ScopeDefs = map[ServiceIdx]map[ScopeIdx]scopeDefinition{
 		HistorySyncShardStatusScope:                                     {operation: "SyncShardStatus"},
 		HistorySyncActivityScope:                                        {operation: "SyncActivity"},
 		HistoryReplicateWorkflowPreparingEndedScope:                     {operation: "ReplicateWorkflowPreparingEnded"},
+		HistoryCompleteImportWorkflowExecutionScope:                     {operation: "CompleteImportWorkflowExecution"},
 		HistoryDescribeMutableStateScope:                                {operation: "DescribeMutableState"},
 		HistoryGetReplicationMessagesScope:                              {operation: "GetReplicationMessages"},
 		HistoryGetDLQReplicationMessagesScope:                           {operation: "GetDLQReplicationMessages"},

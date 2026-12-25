@@ -40,6 +40,30 @@ func TestHistoryTerminateWorkflowExecutionRequestConversion(t *testing.T) {
 	}
 }
 
+func TestHistoryImportWorkflowExecutionRequestConversion(t *testing.T) {
+	for _, item := range []*types.HistoryImportWorkflowExecutionRequest{nil, {}, &testdata.HistoryImportWorkflowExecutionRequest} {
+		assert.Equal(t, item, ToHistoryImportWorkflowExecutionRequest(FromHistoryImportWorkflowExecutionRequest(item)))
+	}
+}
+
+func TestHistoryImportWorkflowExecutionResponseConversion(t *testing.T) {
+	for _, item := range []*types.ImportWorkflowExecutionResponse{nil, {}, &testdata.HistoryImportWorkflowExecutionResponse} {
+		assert.Equal(t, item, ToHistoryImportWorkflowExecutionResponse(FromHistoryImportWorkflowExecutionResponse(item)))
+	}
+}
+
+func TestHistoryCompleteImportWorkflowExecutionRequestConversion(t *testing.T) {
+	for _, item := range []*types.HistoryCompleteImportWorkflowExecutionRequest{nil, {}, &testdata.HistoryCompleteImportWorkflowExecutionRequest} {
+		assert.Equal(t, item, ToHistoryCompleteImportWorkflowExecutionRequest(FromHistoryCompleteImportWorkflowExecutionRequest(item)))
+	}
+}
+
+func TestHistoryCompleteImportWorkflowExecutionResponseConversion(t *testing.T) {
+	for _, item := range []*types.CompleteImportWorkflowExecutionResponse{nil, {}, &testdata.HistoryCompleteImportWorkflowExecutionResponse} {
+		assert.Equal(t, item, ToHistoryCompleteImportWorkflowExecutionResponse(FromHistoryCompleteImportWorkflowExecutionResponse(item)))
+	}
+}
+
 func TestDescribeMutableStateRequestConversion(t *testing.T) {
 	testCases := []*types.DescribeMutableStateRequest{
 		nil,

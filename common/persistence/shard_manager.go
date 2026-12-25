@@ -119,6 +119,23 @@ func (m *shardManager) UpdateShard(ctx context.Context, request *UpdateShardRequ
 	return m.persistence.UpdateShard(ctx, internalRequest)
 }
 
+func (m *shardManager) AcquireShard(ctx context.Context, request *AcquireShardRequest) (*AcquireShardResponse, error) {
+	internalResult, err := m.persistence.AcquireShard(ctx, &InternalAcquireShardRequest{
+		ShardID:         request.ShardID,
+		PreviousRangeID: request.PreviousRangeID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	shardInfo, err := m.fromInternalShardInfo(internalResult.ShardInfo)
+	if err != nil {
+		return nil, err
+	}
+	return &AcquireShardResponse{
+		ShardInfo: shardInfo,
+	}, nil
+}
+
 func (m *shardManager) toInternalShardInfo(shardInfo *ShardInfo, encodingType constants.EncodingType) (*InternalShardInfo, error) {
 	if shardInfo == nil {
 		return nil, nil

@@ -21,6 +21,7 @@
 package execution
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,6 +36,7 @@ import (
 	"github.com/uber/cadence/common/metrics"
 	"github.com/uber/cadence/common/metrics/mocks"
 	"github.com/uber/cadence/common/persistence"
+	"github.com/uber/cadence/common/types"
 	"github.com/uber/cadence/service/history/config"
 	"github.com/uber/cadence/service/history/shard"
 )
@@ -251,6 +253,30 @@ func TestEmitWorkflowExecutionStats(t *testing.T) {
 
 			mockMetricsClient.AssertExpectations(t)
 			mockScope.AssertExpectations(t)
+		})
+	}
+}
+
+func TestEmitWorkflowCompletionStats(t *testing.T) {
+	for _, isActive := range []bool{true, false} {
+		t.Run(strconv.FormatBool(isActive), func(t *testing.T) {
+			scope := tally.NewTestScope("test", map[string]string{})
+			event := &types.HistoryEvent{EventType: types.EventTypeWorkflowExecutionFailed.Ptr()}
+
+			mockShard := shard.NewMockContext(gomock.NewController(t))
+			mockShard.EXPECT().GetMetricsClient().Return(metrics.NewClient(scope, metrics.History, metrics.MigrationConfig{})).AnyTimes()
+			// go through NewContext so the test covers the real emit wiring
+			c := NewContext("test-domain-id", types.WorkflowExecution{}, mockShard, nil, log.NewNoop()).(*contextImpl)
+
+			c.emitWorkflowCompletionStatsFn("test-domain", "test-workflow-type", "test-workflow-id", "test-run-id", "test-tasklist", isActive, event)
+
+			counters := scope.Snapshot().Counters()
+			require.Len(t, counters, 1)
+			for _, c := range counters {
+				assert.Equal(t, "test.workflow_failed", c.Name())
+				assert.Equal(t, int64(1), c.Value())
+				assert.Equal(t, strconv.FormatBool(isActive), c.Tags()["is_active_cluster"])
+			}
 		})
 	}
 }

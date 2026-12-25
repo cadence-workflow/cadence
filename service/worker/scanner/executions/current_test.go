@@ -328,6 +328,18 @@ func (s *currentExecutionsWorkflowsSuite) TestCurrentFixerWorkflow_Success() {
 	s.NoError(env.GetWorkflowError())
 }
 
+func (s *currentExecutionsWorkflowsSuite) TestCurrentFixerWorkflow_NoCorruptedKeys() {
+	env := s.NewTestWorkflowEnvironment()
+
+	env.OnActivity(shardscanner.ActivityFixerCorruptedKeys, mock.Anything, mock.Anything).
+		Return(&shardscanner.FixerCorruptedKeysActivityResult{}, nil)
+	env.OnActivity(shardscanner.ActivityFixerConfig, mock.Anything, mock.Anything).Return(&shardscanner.FixShardConfigResults{}, nil)
+
+	env.ExecuteWorkflow(CurrentFixerWorkflow, shardscanner.FixerWorkflowParams{})
+	s.True(env.IsWorkflowCompleted())
+	s.NoError(env.GetWorkflowError())
+}
+
 func Test_currentExecutionCustomScannerConfig(t *testing.T) {
 	mockClient := dynamicconfig.NewMockClient(gomock.NewController(t))
 

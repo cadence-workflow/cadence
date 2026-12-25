@@ -39,8 +39,6 @@ func (e *historyEngineImpl) TerminateWorkflowExecution(
 	if request.GetIdentity() == execution.ImportIdentity {
 		return &types.BadRequestError{Message: "The identity is reserved for the workflow import."}
 	}
-	parentExecution := terminateRequest.ExternalWorkflowExecution
-	childWorkflowOnly := terminateRequest.GetChildWorkflowOnly()
 	workflowExecution := types.WorkflowExecution{
 		WorkflowID: request.WorkflowExecution.WorkflowID,
 	}
@@ -65,56 +63,85 @@ func (e *historyEngineImpl) TerminateWorkflowExecution(
 		e.shard.GetDomainCache(),
 		workflowExecution,
 		e.timeSource.Now(),
-		func(wfContext execution.Context, mutableState execution.MutableState) (*workflow.UpdateAction, error) {
-			if mutableState.GetExecutionInfo().State == persistence.WorkflowStatePreparing {
-				// An import in progress has a new run ID, so it is not the child of a parent in this cluster
-				// and not a run of the requested chain. A not found error lets the parent close policy
-				// complete, in the transfer task and in the worker. Any other error makes it retry.
-				if childWorkflowOnly {
-					return nil, workflow.ErrParentMismatch
-				}
-				if request.GetFirstExecutionRunID() != "" {
-					return nil, &types.EntityNotExistsError{Message: "Workflow execution not found"}
-				}
-				return nil, workflow.ErrImportInProgress
-			}
-			if !mutableState.IsWorkflowExecutionRunning() {
-				return nil, workflow.ErrAlreadyCompleted
-			}
+		e.terminateAction(ctx, terminateRequest),
+	)
+}
 
-			executionInfo := mutableState.GetExecutionInfo()
-			if request.GetFirstExecutionRunID() != "" {
-				firstRunID := executionInfo.FirstExecutionRunID
-				if firstRunID == "" {
-					// This is needed for backwards compatibility.  Workflow execution create with Cadence release v0.25.0 or earlier
-					// does not have FirstExecutionRunID stored as part of mutable state.  If this is not set then load it from
-					// workflow execution started event.
-					startEvent, err := mutableState.GetStartEvent(ctx)
-					if err != nil {
-						return nil, err
-					}
-					firstRunID = startEvent.GetWorkflowExecutionStartedEventAttributes().GetFirstExecutionRunID()
-				}
-				if request.GetFirstExecutionRunID() != firstRunID {
-					return nil, &types.EntityNotExistsError{Message: "Workflow execution not found"}
-				}
-			}
-			if childWorkflowOnly {
-				parentWorkflowID := executionInfo.ParentWorkflowID
-				parentRunID := executionInfo.ParentRunID
-				if parentExecution.GetWorkflowID() != parentWorkflowID ||
-					parentExecution.GetRunID() != parentRunID {
-					return nil, workflow.ErrParentMismatch
-				}
-			}
+// terminateAction returns the update action of a terminate request.
+func (e *historyEngineImpl) terminateAction(
+	ctx context.Context,
+	terminateRequest *types.HistoryTerminateWorkflowExecutionRequest,
+) workflow.UpdateActionFunc {
+	request := terminateRequest.TerminateRequest
+	parentExecution := terminateRequest.ExternalWorkflowExecution
+	childWorkflowOnly := terminateRequest.GetChildWorkflowOnly()
 
-			eventBatchFirstEventID := mutableState.GetNextEventID()
-			return workflow.UpdateWithoutDecision, execution.TerminateWorkflow(
-				mutableState,
-				eventBatchFirstEventID,
-				request.GetReason(),
-				request.GetDetails(),
-				request.GetIdentity(),
-			)
-		})
+	return func(wfContext execution.Context, mutableState execution.MutableState) (*workflow.UpdateAction, error) {
+		if mutableState.GetExecutionInfo().State == persistence.WorkflowStatePreparing {
+			return e.terminateImportInProgress(ctx, mutableState, request, childWorkflowOnly)
+		}
+		if !mutableState.IsWorkflowExecutionRunning() {
+			return nil, workflow.ErrAlreadyCompleted
+		}
+
+		executionInfo := mutableState.GetExecutionInfo()
+		if request.GetFirstExecutionRunID() != "" {
+			firstRunID := executionInfo.FirstExecutionRunID
+			if firstRunID == "" {
+				// This is needed for backwards compatibility.  Workflow execution create with Cadence release v0.25.0 or earlier
+				// does not have FirstExecutionRunID stored as part of mutable state.  If this is not set then load it from
+				// workflow execution started event.
+				startEvent, err := mutableState.GetStartEvent(ctx)
+				if err != nil {
+					return nil, err
+				}
+				firstRunID = startEvent.GetWorkflowExecutionStartedEventAttributes().GetFirstExecutionRunID()
+			}
+			if request.GetFirstExecutionRunID() != firstRunID {
+				return nil, &types.EntityNotExistsError{Message: "Workflow execution not found"}
+			}
+		}
+		if childWorkflowOnly {
+			parentWorkflowID := executionInfo.ParentWorkflowID
+			parentRunID := executionInfo.ParentRunID
+			if parentExecution.GetWorkflowID() != parentWorkflowID ||
+				parentExecution.GetRunID() != parentRunID {
+				return nil, workflow.ErrParentMismatch
+			}
+		}
+
+		eventBatchFirstEventID := mutableState.GetNextEventID()
+		return workflow.UpdateWithoutDecision, execution.TerminateWorkflow(
+			mutableState,
+			eventBatchFirstEventID,
+			request.GetReason(),
+			request.GetDetails(),
+			request.GetIdentity(),
+		)
+	}
+}
+
+// terminateImportInProgress aborts the import in progress of the current run. A request for a child or for a
+// run chain gets the error that lets the parent close policy complete.
+func (e *historyEngineImpl) terminateImportInProgress(
+	ctx context.Context,
+	mutableState execution.MutableState,
+	request *types.TerminateWorkflowExecutionRequest,
+	childWorkflowOnly bool,
+) (*workflow.UpdateAction, error) {
+	// An import in progress has a new run ID, so it is not the child of a parent in this cluster
+	// and not a run of the requested chain. A not found error lets the parent close policy
+	// complete, in the transfer task and in the worker. Any other error makes it retry.
+	if childWorkflowOnly {
+		return nil, workflow.ErrParentMismatch
+	}
+	if request.GetFirstExecutionRunID() != "" {
+		return nil, &types.EntityNotExistsError{Message: "Workflow execution not found"}
+	}
+	// A terminate of the current run aborts the import. AbortImport returns the update current mode,
+	// which is the mode of this write.
+	if _, err := execution.AbortImport(ctx, mutableState, e.newTaskRefresher(), request.GetDetails()); err != nil {
+		return nil, err
+	}
+	return workflow.UpdateWithoutDecision, nil
 }

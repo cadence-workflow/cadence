@@ -16,6 +16,11 @@ func (g APIHandler) BackfillSchedule(ctx context.Context, Request *shared.Backfi
 	return mapper.FromBackfillScheduleResponse(response), mapper.FromError(err)
 }
 
+func (g APIHandler) CompleteImportWorkflowExecution(ctx context.Context, Request *shared.CompleteImportWorkflowExecutionRequest) (cp1 *shared.CompleteImportWorkflowExecutionResponse, err error) {
+	response, err := g.h.CompleteImportWorkflowExecution(ctx, mapper.ToCompleteImportWorkflowExecutionRequest(Request))
+	return mapper.FromCompleteImportWorkflowExecutionResponse(response), mapper.FromError(err)
+}
+
 func (g APIHandler) CountWorkflowExecutions(ctx context.Context, CountRequest *shared.CountWorkflowExecutionsRequest) (cp1 *shared.CountWorkflowExecutionsResponse, err error) {
 	response, err := g.h.CountWorkflowExecutions(ctx, mapper.ToCountWorkflowExecutionsRequest(CountRequest))
 	return mapper.FromCountWorkflowExecutionsResponse(response), mapper.FromError(err)
@@ -99,6 +104,11 @@ func (g APIHandler) GetTaskListsByDomain(ctx context.Context, Request *shared.Ge
 func (g APIHandler) GetWorkflowExecutionHistory(ctx context.Context, GetRequest *shared.GetWorkflowExecutionHistoryRequest) (gp1 *shared.GetWorkflowExecutionHistoryResponse, err error) {
 	response, err := g.h.GetWorkflowExecutionHistory(ctx, mapper.ToGetWorkflowExecutionHistoryRequest(GetRequest))
 	return mapper.FromGetWorkflowExecutionHistoryResponse(response), mapper.FromError(err)
+}
+
+func (g APIHandler) ImportWorkflowExecution(ctx context.Context, Request *shared.ImportWorkflowExecutionRequest) (ip1 *shared.ImportWorkflowExecutionResponse, err error) {
+	response, err := g.h.ImportWorkflowExecution(ctx, mapper.ToImportWorkflowExecutionRequest(Request))
+	return mapper.FromImportWorkflowExecutionResponse(response), mapper.FromError(err)
 }
 
 func (g APIHandler) ListArchivedWorkflowExecutions(ctx context.Context, ListRequest *shared.ListArchivedWorkflowExecutionsRequest) (lp1 *shared.ListArchivedWorkflowExecutionsResponse, err error) {

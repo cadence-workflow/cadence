@@ -61,6 +61,24 @@ func (a *apiHandler) BackfillSchedule(ctx context.Context, bp1 *types.BackfillSc
 	return a.handler.BackfillSchedule(ctx, bp1)
 }
 
+func (a *apiHandler) CompleteImportWorkflowExecution(ctx context.Context, cp1 *types.CompleteImportWorkflowExecutionRequest) (cp2 *types.CompleteImportWorkflowExecutionResponse, err error) {
+	scope := a.getMetricsScopeWithDomain(metrics.FrontendCompleteImportWorkflowExecutionScope, cp1.GetDomain())
+	attr := &authorization.Attributes{
+		APIName:     "CompleteImportWorkflowExecution",
+		Permission:  authorization.PermissionWrite,
+		RequestBody: authorization.NewFilteredRequestBody(cp1),
+		DomainName:  cp1.GetDomain(),
+	}
+	isAuthorized, err := a.isAuthorized(ctx, attr, scope)
+	if err != nil {
+		return nil, err
+	}
+	if !isAuthorized {
+		return nil, errUnauthorized
+	}
+	return a.handler.CompleteImportWorkflowExecution(ctx, cp1)
+}
+
 func (a *apiHandler) CountWorkflowExecutions(ctx context.Context, cp1 *types.CountWorkflowExecutionsRequest) (cp2 *types.CountWorkflowExecutionsResponse, err error) {
 	scope := a.getMetricsScopeWithDomain(metrics.FrontendCountWorkflowExecutionsScope, cp1.GetDomain())
 	attr := &authorization.Attributes{
@@ -357,6 +375,24 @@ func (a *apiHandler) GetWorkflowExecutionHistory(ctx context.Context, gp1 *types
 
 func (a *apiHandler) Health(ctx context.Context) (hp1 *types.HealthStatus, err error) {
 	return a.handler.Health(ctx)
+}
+
+func (a *apiHandler) ImportWorkflowExecution(ctx context.Context, ip1 *types.ImportWorkflowExecutionRequest) (ip2 *types.ImportWorkflowExecutionResponse, err error) {
+	scope := a.getMetricsScopeWithDomain(metrics.FrontendImportWorkflowExecutionScope, ip1.GetDomain())
+	attr := &authorization.Attributes{
+		APIName:     "ImportWorkflowExecution",
+		Permission:  authorization.PermissionWrite,
+		RequestBody: authorization.NewFilteredRequestBody(ip1),
+		DomainName:  ip1.GetDomain(),
+	}
+	isAuthorized, err := a.isAuthorized(ctx, attr, scope)
+	if err != nil {
+		return nil, err
+	}
+	if !isAuthorized {
+		return nil, errUnauthorized
+	}
+	return a.handler.ImportWorkflowExecution(ctx, ip1)
 }
 
 func (a *apiHandler) ListArchivedWorkflowExecutions(ctx context.Context, lp1 *types.ListArchivedWorkflowExecutionsRequest) (lp2 *types.ListArchivedWorkflowExecutionsResponse, err error) {

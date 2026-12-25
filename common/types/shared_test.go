@@ -23,11 +23,14 @@
 package types
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 	"unsafe"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDataBlobDeepCopy(t *testing.T) {
@@ -636,6 +639,175 @@ func TestIsAConfigUpdateRequest(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.expected, tt.request.IsAConfigUpdateRequest())
+		})
+	}
+}
+
+func TestImportWorkflowExecutionTypes_Getters(t *testing.T) {
+	execution := &WorkflowExecution{WorkflowID: "workflow-id", RunID: "run-id"}
+	reusePolicy := WorkflowIDReusePolicyRejectDuplicate
+	timeout := int32(10)
+	startParameters := &ImportWorkflowStartParameters{
+		SourceExecution:                 execution,
+		ImportLastEventID:               5,
+		RequestID:                       "request-id",
+		WorkflowIDReusePolicy:           &reusePolicy,
+		ForceRestart:                    true,
+		TaskList:                        "task-list",
+		WorkflowExecutionTimeoutSeconds: &timeout,
+		ExportVersion:                   1,
+	}
+	assert.Equal(t, execution, startParameters.GetSourceExecution())
+	assert.Equal(t, int64(5), startParameters.GetImportLastEventID())
+	assert.Equal(t, "request-id", startParameters.GetRequestID())
+	assert.Equal(t, reusePolicy, startParameters.GetWorkflowIDReusePolicy())
+	assert.True(t, startParameters.GetForceRestart())
+	assert.Equal(t, "task-list", startParameters.GetTaskList())
+	assert.Equal(t, timeout, startParameters.GetWorkflowExecutionTimeoutSeconds())
+	assert.Equal(t, int32(1), startParameters.GetExportVersion())
+
+	var nilStartParameters *ImportWorkflowStartParameters
+	assert.Nil(t, nilStartParameters.GetSourceExecution())
+	assert.Zero(t, nilStartParameters.GetImportLastEventID())
+	assert.Empty(t, nilStartParameters.GetRequestID())
+	assert.Zero(t, nilStartParameters.GetWorkflowIDReusePolicy())
+	assert.False(t, nilStartParameters.GetForceRestart())
+	assert.Empty(t, nilStartParameters.GetTaskList())
+	assert.Zero(t, nilStartParameters.GetWorkflowExecutionTimeoutSeconds())
+	assert.Zero(t, nilStartParameters.GetExportVersion())
+
+	importRequest := &ImportWorkflowExecutionRequest{
+		Domain:          "domain",
+		WorkflowID:      "workflow-id",
+		HistoryBatches:  []*DataBlob{{Data: []byte("data")}},
+		PageToken:       []byte("token"),
+		StartParameters: startParameters,
+	}
+	assert.Equal(t, "domain", importRequest.GetDomain())
+	assert.Equal(t, "workflow-id", importRequest.GetWorkflowID())
+	assert.Equal(t, importRequest.HistoryBatches, importRequest.GetHistoryBatches())
+	assert.Equal(t, []byte("token"), importRequest.GetPageToken())
+	assert.Equal(t, startParameters, importRequest.GetStartParameters())
+
+	var nilImportRequest *ImportWorkflowExecutionRequest
+	assert.Empty(t, nilImportRequest.GetDomain())
+	assert.Empty(t, nilImportRequest.GetWorkflowID())
+	assert.Nil(t, nilImportRequest.GetHistoryBatches())
+	assert.Nil(t, nilImportRequest.GetPageToken())
+	assert.Nil(t, nilImportRequest.GetStartParameters())
+
+	importResponse := &ImportWorkflowExecutionResponse{
+		Execution:   execution,
+		PageToken:   []byte("token"),
+		NextEventID: 6,
+	}
+	assert.Equal(t, execution, importResponse.GetExecution())
+	assert.Equal(t, []byte("token"), importResponse.GetPageToken())
+	assert.Equal(t, int64(6), importResponse.GetNextEventID())
+
+	var nilImportResponse *ImportWorkflowExecutionResponse
+	assert.Nil(t, nilImportResponse.GetExecution())
+	assert.Nil(t, nilImportResponse.GetPageToken())
+	assert.Zero(t, nilImportResponse.GetNextEventID())
+
+	completeRequest := &CompleteImportWorkflowExecutionRequest{
+		Domain:     "domain",
+		WorkflowID: "workflow-id",
+		PageToken:  []byte("token"),
+	}
+	assert.Equal(t, "domain", completeRequest.GetDomain())
+	assert.Equal(t, "workflow-id", completeRequest.GetWorkflowID())
+	assert.Equal(t, []byte("token"), completeRequest.GetPageToken())
+
+	var nilCompleteRequest *CompleteImportWorkflowExecutionRequest
+	assert.Empty(t, nilCompleteRequest.GetDomain())
+	assert.Empty(t, nilCompleteRequest.GetWorkflowID())
+	assert.Nil(t, nilCompleteRequest.GetPageToken())
+
+	completeResponse := &CompleteImportWorkflowExecutionResponse{Execution: execution}
+	assert.Equal(t, execution, completeResponse.GetExecution())
+
+	var nilCompleteResponse *CompleteImportWorkflowExecutionResponse
+	assert.Nil(t, nilCompleteResponse.GetExecution())
+}
+
+func TestHistoryEvent_IsWorkflowCloseEventAndIsExportStopEvent(t *testing.T) {
+	tests := map[string]struct {
+		event         *HistoryEvent
+		wantClose     bool
+		wantExportEnd bool
+	}{
+		"completed":               {event: &HistoryEvent{EventType: EventTypeWorkflowExecutionCompleted.Ptr()}, wantClose: true, wantExportEnd: true},
+		"failed":                  {event: &HistoryEvent{EventType: EventTypeWorkflowExecutionFailed.Ptr()}, wantClose: true, wantExportEnd: true},
+		"timed out":               {event: &HistoryEvent{EventType: EventTypeWorkflowExecutionTimedOut.Ptr()}, wantClose: true, wantExportEnd: true},
+		"canceled":                {event: &HistoryEvent{EventType: EventTypeWorkflowExecutionCanceled.Ptr()}, wantClose: true, wantExportEnd: true},
+		"terminated":              {event: &HistoryEvent{EventType: EventTypeWorkflowExecutionTerminated.Ptr()}, wantClose: true, wantExportEnd: true},
+		"continued as new":        {event: &HistoryEvent{EventType: EventTypeWorkflowExecutionContinuedAsNew.Ptr()}, wantClose: true, wantExportEnd: true},
+		"decision task started":   {event: &HistoryEvent{EventType: EventTypeDecisionTaskStarted.Ptr()}, wantExportEnd: true},
+		"decision task timed out": {event: &HistoryEvent{EventType: EventTypeDecisionTaskTimedOut.Ptr()}, wantExportEnd: true},
+		"decision task failed":    {event: &HistoryEvent{EventType: EventTypeDecisionTaskFailed.Ptr()}, wantExportEnd: true},
+		"decision task scheduled": {event: &HistoryEvent{EventType: EventTypeDecisionTaskScheduled.Ptr()}},
+		"decision task completed": {event: &HistoryEvent{EventType: EventTypeDecisionTaskCompleted.Ptr()}},
+		"workflow started":        {event: &HistoryEvent{EventType: EventTypeWorkflowExecutionStarted.Ptr()}},
+		"activity task scheduled": {event: &HistoryEvent{EventType: EventTypeActivityTaskScheduled.Ptr()}},
+		"nil event":               {event: nil},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.wantClose, tc.event.IsWorkflowCloseEvent())
+			assert.Equal(t, tc.wantExportEnd, tc.event.IsExportStopEvent())
+		})
+	}
+}
+
+func TestHistoryEvent_HasAttributes(t *testing.T) {
+	// the event types by name, until String has no name for the value
+	eventTypes := map[string]EventType{}
+	for i := EventType(0); !strings.HasPrefix(i.String(), "EventType("); i++ {
+		eventTypes[i.String()] = i
+	}
+
+	// each attributes field of the event must have its event type, and the event type must need that field
+	eventType := reflect.TypeOf(HistoryEvent{})
+	attributeFields := 0
+	for i := 0; i < eventType.NumField(); i++ {
+		field := eventType.Field(i)
+		name, ok := strings.CutSuffix(field.Name, "EventAttributes")
+		if !ok {
+			continue
+		}
+		attributeFields++
+		t.Run(name, func(t *testing.T) {
+			eventTypeValue, ok := eventTypes[name]
+			require.True(t, ok, "no event type for the field %v", field.Name)
+
+			event := &HistoryEvent{EventType: eventTypeValue.Ptr()}
+			assert.False(t, event.HasAttributes(), "no attributes")
+
+			reflect.ValueOf(event).Elem().Field(i).Set(reflect.New(field.Type.Elem()))
+			assert.True(t, event.HasAttributes(), "has attributes")
+		})
+	}
+	assert.Equal(t, len(eventTypes), attributeFields, "each event type must have an attributes field")
+
+	tests := map[string]struct {
+		event *HistoryEvent
+	}{
+		"no attributes: nil event": {event: nil},
+		"no attributes: no event type": {
+			event: &HistoryEvent{WorkflowExecutionStartedEventAttributes: &WorkflowExecutionStartedEventAttributes{}},
+		},
+		"no attributes: attributes of another event type": {
+			event: &HistoryEvent{
+				EventType:                               EventTypeActivityTaskScheduled.Ptr(),
+				WorkflowExecutionStartedEventAttributes: &WorkflowExecutionStartedEventAttributes{},
+			},
+		},
+		"no attributes: unknown event type": {event: &HistoryEvent{EventType: EventType(1000).Ptr()}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.False(t, tc.event.HasAttributes())
 		})
 	}
 }

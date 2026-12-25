@@ -110,12 +110,13 @@ func NewFixerWorkflow(
 	if err != nil {
 		return nil, err
 	}
-	if corruptKeys.CorruptedKeys == nil {
-		return nil, errors.New("corrupted keys not found")
-	}
 
 	wf.Keys = corruptKeys
-	wf.Aggregator = NewShardFixResultAggregator(corruptKeys.CorruptedKeys, *corruptKeys.MinShard, *corruptKeys.MaxShard)
+	var minShard, maxShard int
+	if len(corruptKeys.CorruptedKeys) > 0 {
+		minShard, maxShard = *corruptKeys.MinShard, *corruptKeys.MaxShard
+	}
+	wf.Aggregator = NewShardFixResultAggregator(corruptKeys.CorruptedKeys, minShard, maxShard)
 
 	for name, fn := range setHandlers(wf.Aggregator) {
 		if err := workflow.SetQueryHandler(ctx, name, fn); err != nil {

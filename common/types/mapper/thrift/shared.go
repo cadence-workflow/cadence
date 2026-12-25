@@ -9431,3 +9431,133 @@ func ToExportWorkflowExecutionResponse(t *shared.ExportWorkflowExecutionResponse
 		Version:        t.GetVersion(),
 	}
 }
+
+// FromImportWorkflowStartParameters converts internal ImportWorkflowStartParameters type to thrift
+func FromImportWorkflowStartParameters(t *types.ImportWorkflowStartParameters) *shared.ImportWorkflowStartParameters {
+	if t == nil {
+		return nil
+	}
+	return &shared.ImportWorkflowStartParameters{
+		SourceExecution:                 FromWorkflowExecution(t.SourceExecution),
+		ImportLastEventID:               &t.ImportLastEventID,
+		RequestId:                       &t.RequestID,
+		WorkflowIdReusePolicy:           FromWorkflowIDReusePolicy(t.WorkflowIDReusePolicy),
+		ForceRestart:                    &t.ForceRestart,
+		TaskList:                        &t.TaskList,
+		WorkflowExecutionTimeoutSeconds: t.WorkflowExecutionTimeoutSeconds,
+		ExportVersion:                   &t.ExportVersion,
+	}
+}
+
+// ToImportWorkflowStartParameters converts thrift ImportWorkflowStartParameters type to internal
+func ToImportWorkflowStartParameters(t *shared.ImportWorkflowStartParameters) *types.ImportWorkflowStartParameters {
+	if t == nil {
+		return nil
+	}
+	return &types.ImportWorkflowStartParameters{
+		SourceExecution:                 ToWorkflowExecution(t.SourceExecution),
+		ImportLastEventID:               t.GetImportLastEventID(),
+		RequestID:                       t.GetRequestId(),
+		WorkflowIDReusePolicy:           ToWorkflowIDReusePolicy(t.WorkflowIdReusePolicy),
+		ForceRestart:                    t.GetForceRestart(),
+		TaskList:                        t.GetTaskList(),
+		WorkflowExecutionTimeoutSeconds: t.WorkflowExecutionTimeoutSeconds,
+		ExportVersion:                   t.GetExportVersion(),
+	}
+}
+
+// FromImportWorkflowExecutionRequest converts internal ImportWorkflowExecutionRequest type to thrift
+func FromImportWorkflowExecutionRequest(t *types.ImportWorkflowExecutionRequest) *shared.ImportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &shared.ImportWorkflowExecutionRequest{
+		Domain:          &t.Domain,
+		WorkflowId:      &t.WorkflowID,
+		HistoryBatches:  FromDataBlobArray(t.HistoryBatches),
+		PageToken:       t.PageToken,
+		StartParameters: FromImportWorkflowStartParameters(t.StartParameters),
+	}
+}
+
+// ToImportWorkflowExecutionRequest converts thrift ImportWorkflowExecutionRequest type to internal
+func ToImportWorkflowExecutionRequest(t *shared.ImportWorkflowExecutionRequest) *types.ImportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &types.ImportWorkflowExecutionRequest{
+		Domain:          t.GetDomain(),
+		WorkflowID:      t.GetWorkflowId(),
+		HistoryBatches:  ToDataBlobArray(t.HistoryBatches),
+		PageToken:       t.PageToken,
+		StartParameters: ToImportWorkflowStartParameters(t.StartParameters),
+	}
+}
+
+// FromImportWorkflowExecutionResponse converts internal ImportWorkflowExecutionResponse type to thrift
+func FromImportWorkflowExecutionResponse(t *types.ImportWorkflowExecutionResponse) *shared.ImportWorkflowExecutionResponse {
+	if t == nil {
+		return nil
+	}
+	return &shared.ImportWorkflowExecutionResponse{
+		Execution:   FromWorkflowExecution(t.Execution),
+		PageToken:   t.PageToken,
+		NextEventId: &t.NextEventID,
+	}
+}
+
+// ToImportWorkflowExecutionResponse converts thrift ImportWorkflowExecutionResponse type to internal
+func ToImportWorkflowExecutionResponse(t *shared.ImportWorkflowExecutionResponse) *types.ImportWorkflowExecutionResponse {
+	if t == nil {
+		return nil
+	}
+	return &types.ImportWorkflowExecutionResponse{
+		Execution:   ToWorkflowExecution(t.Execution),
+		PageToken:   t.PageToken,
+		NextEventID: t.GetNextEventId(),
+	}
+}
+
+// FromCompleteImportWorkflowExecutionRequest converts internal CompleteImportWorkflowExecutionRequest type to thrift
+func FromCompleteImportWorkflowExecutionRequest(t *types.CompleteImportWorkflowExecutionRequest) *shared.CompleteImportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &shared.CompleteImportWorkflowExecutionRequest{
+		Domain:     &t.Domain,
+		WorkflowId: &t.WorkflowID,
+		PageToken:  t.PageToken,
+	}
+}
+
+// ToCompleteImportWorkflowExecutionRequest converts thrift CompleteImportWorkflowExecutionRequest type to internal
+func ToCompleteImportWorkflowExecutionRequest(t *shared.CompleteImportWorkflowExecutionRequest) *types.CompleteImportWorkflowExecutionRequest {
+	if t == nil {
+		return nil
+	}
+	return &types.CompleteImportWorkflowExecutionRequest{
+		Domain:     t.GetDomain(),
+		WorkflowID: t.GetWorkflowId(),
+		PageToken:  t.PageToken,
+	}
+}
+
+// FromCompleteImportWorkflowExecutionResponse converts internal CompleteImportWorkflowExecutionResponse type to thrift
+func FromCompleteImportWorkflowExecutionResponse(t *types.CompleteImportWorkflowExecutionResponse) *shared.CompleteImportWorkflowExecutionResponse {
+	if t == nil {
+		return nil
+	}
+	return &shared.CompleteImportWorkflowExecutionResponse{
+		Execution: FromWorkflowExecution(t.Execution),
+	}
+}
+
+// ToCompleteImportWorkflowExecutionResponse converts thrift CompleteImportWorkflowExecutionResponse type to internal
+func ToCompleteImportWorkflowExecutionResponse(t *shared.CompleteImportWorkflowExecutionResponse) *types.CompleteImportWorkflowExecutionResponse {
+	if t == nil {
+		return nil
+	}
+	return &types.CompleteImportWorkflowExecutionResponse{
+		Execution: ToWorkflowExecution(t.Execution),
+	}
+}

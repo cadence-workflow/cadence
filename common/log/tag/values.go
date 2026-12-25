@@ -214,9 +214,10 @@ var (
 
 // Pre-defined values for TagSysStoreOperation
 var (
-	StoreOperationCreateShard = storeOperation("create-shard")
-	StoreOperationGetShard    = storeOperation("get-shard")
-	StoreOperationUpdateShard = storeOperation("update-shard")
+	StoreOperationCreateShard  = storeOperation("create-shard")
+	StoreOperationGetShard     = storeOperation("get-shard")
+	StoreOperationUpdateShard  = storeOperation("update-shard")
+	StoreOperationAcquireShard = storeOperation("acquire-shard")
 
 	StoreOperationCreateWorkflowExecution            = storeOperation("create-wf-execution")
 	StoreOperationGetWorkflowExecution               = storeOperation("get-wf-execution")
@@ -433,6 +434,8 @@ var (
 	FrontendClientOperationBackfillSchedule                      = clientOperation("frontend-backfill-schedule")
 	FrontendClientOperationListSchedules                         = clientOperation("frontend-list-schedules")
 	FrontendClientOperationExportWorkflowExecution               = clientOperation("frontend-export-workflow-execution")
+	FrontendClientOperationImportWorkflowExecution               = clientOperation("frontend-import-workflow-execution")
+	FrontendClientOperationCompleteImportWorkflowExecution       = clientOperation("frontend-complete-import-workflow-execution")
 	FrontendClientOperationStartBatchOperation                   = clientOperation("frontend-start-batch-operation")
 	FrontendClientOperationStopBatchOperation                    = clientOperation("frontend-stop-batch-operation")
 	FrontendClientOperationDescribeBatchOperation                = clientOperation("frontend-describe-batch-operation")
@@ -472,6 +475,8 @@ var (
 	HistoryClientOperationSyncShardStatus                   = clientOperation("history-sync-shard-status")
 	HistoryClientOperationSyncActivity                      = clientOperation("history-sync-activity")
 	HistoryClientOperationReplicateWorkflowPreparingEnded   = clientOperation("history-replicate-workflow-preparing-ended")
+	HistoryClientOperationImportWorkflowExecution           = clientOperation("history-import-workflow-execution")
+	HistoryClientOperationCompleteImportWorkflowExecution   = clientOperation("history-complete-import-workflow-execution")
 	HistoryClientOperationGetReplicationMessages            = clientOperation("history-get-replication-messages")
 	HistoryClientOperationGetDLQReplicationMessages         = clientOperation("history-get-dlq-replication-messages")
 	HistoryClientOperationQueryWorkflow                     = clientOperation("history-query-wf")

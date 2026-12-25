@@ -330,6 +330,21 @@ func (m *MockShardManager) EXPECT() *MockShardManagerMockRecorder {
 	return m.recorder
 }
 
+// AcquireShard mocks base method.
+func (m *MockShardManager) AcquireShard(ctx context.Context, request *AcquireShardRequest) (*AcquireShardResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AcquireShard", ctx, request)
+	ret0, _ := ret[0].(*AcquireShardResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// AcquireShard indicates an expected call of AcquireShard.
+func (mr *MockShardManagerMockRecorder) AcquireShard(ctx, request any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AcquireShard", reflect.TypeOf((*MockShardManager)(nil).AcquireShard), ctx, request)
+}
+
 // Close mocks base method.
 func (m *MockShardManager) Close() {
 	m.ctrl.T.Helper()

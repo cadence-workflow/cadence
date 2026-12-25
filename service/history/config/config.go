@@ -142,6 +142,7 @@ type Config struct {
 	// TimerQueueProcessor settings
 	TimerTaskBatchSize                                  dynamicproperties.IntPropertyFn
 	TimerTaskDeleteBatchSize                            dynamicproperties.IntPropertyFn
+	TimerTaskDeleteMaxBatchCount                        dynamicproperties.IntPropertyFn
 	TimerProcessorGetFailureRetryCount                  dynamicproperties.IntPropertyFn
 	TimerProcessorCompleteTimerFailureRetryCount        dynamicproperties.IntPropertyFn
 	TimerProcessorUpdateAckInterval                     dynamicproperties.DurationPropertyFn
@@ -501,6 +502,7 @@ func New(dc *dynamicconfig.Collection, numberOfShards int, maxMessageSize int, i
 
 		TimerTaskBatchSize:                                  dc.GetIntProperty(dynamicproperties.TimerTaskBatchSize),
 		TimerTaskDeleteBatchSize:                            dc.GetIntProperty(dynamicproperties.TimerTaskDeleteBatchSize),
+		TimerTaskDeleteMaxBatchCount:                        dc.GetIntProperty(dynamicproperties.TimerTaskDeleteMaxBatchCount),
 		TimerProcessorGetFailureRetryCount:                  dc.GetIntProperty(dynamicproperties.TimerProcessorGetFailureRetryCount),
 		TimerProcessorCompleteTimerFailureRetryCount:        dc.GetIntProperty(dynamicproperties.TimerProcessorCompleteTimerFailureRetryCount),
 		TimerProcessorUpdateAckInterval:                     dc.GetDurationProperty(dynamicproperties.TimerProcessorUpdateAckInterval),
