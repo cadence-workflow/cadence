@@ -1,0 +1,8 @@
+{
+  "CurrVersion": "0.2",
+  "MinCompatibleVersion": "0.1",
+  "Description": "Persist the deduplication keys for reapplied signals",
+  "SchemaUpdateCqlFiles": [
+    "applied_signals_origins.sql"
+  ]
+}

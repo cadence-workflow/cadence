@@ -32,7 +32,6 @@ import (
 	"github.com/uber/cadence/common/activecluster"
 	"github.com/uber/cadence/common/cluster"
 	"github.com/uber/cadence/common/constants"
-	"github.com/uber/cadence/common/definition"
 	"github.com/uber/cadence/common/log"
 	"github.com/uber/cadence/common/log/tag"
 	"github.com/uber/cadence/common/metrics"
@@ -389,7 +388,7 @@ func (r *transactionManagerImpl) backfillWorkflowEventsReapply(
 			uuid.New(),
 			targetWorkflow,
 			EventsReapplicationResetWorkflowReason,
-			eventsToReapply,
+			&persistence.WorkflowEvents{RunID: baseRunID, Events: eventsToReapply},
 			false,
 		); err != nil {
 			return 0, execution.TransactionPolicyActive, err
@@ -424,7 +423,7 @@ func getReapplicableEvents(
 		if event.GetEventType() != types.EventTypeWorkflowExecutionSignaled {
 			continue
 		}
-		dedupResource := definition.NewEventReappliedID(runID, event.ID, event.Version)
+		dedupResource := execution.SignalReapplyDedupID(event, runID)
 		if mutableState.IsResourceDuplicated(dedupResource) {
 			continue
 		}

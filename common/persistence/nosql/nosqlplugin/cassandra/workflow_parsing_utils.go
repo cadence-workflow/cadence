@@ -27,13 +27,16 @@ import (
 
 	cql "github.com/gocql/gocql"
 
+	shared "github.com/uber/cadence/.gen/go/shared"
 	"github.com/uber/cadence/common"
 	"github.com/uber/cadence/common/checksum"
+	"github.com/uber/cadence/common/codec"
 	"github.com/uber/cadence/common/constants"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/persistence/nosql/nosqlplugin"
 	"github.com/uber/cadence/common/persistence/nosql/nosqlplugin/cassandra/gocql"
 	"github.com/uber/cadence/common/types"
+	"github.com/uber/cadence/common/types/mapper/thrift"
 )
 
 var _emptyUUID = cql.UUID{}
@@ -214,6 +217,17 @@ func parseWorkflowExecutionInfo(result map[string]interface{}) (*persistence.Int
 	info.AutoResetPoints = persistence.NewDataBlob(autoResetPoints, autoResetPointsEncoding)
 	info.ActiveClusterSelectionPolicy = persistence.NewDataBlob(activeClusterSelectionPolicy, activeClusterSelectionPolicyEncoding)
 
+	if encoded, _ := result["applied_signals_origins"].([][]byte); len(encoded) > 0 {
+		encoder := codec.NewThriftRWEncoder()
+		info.AppliedSignalOrigins = make([]types.HistoryEventReference, len(encoded))
+		for i, value := range encoded {
+			var origin shared.HistoryEventReference
+			if err := encoder.Decode(value, &origin); err != nil {
+				return nil, fmt.Errorf("decode applied signal origin: %w", err)
+			}
+			info.AppliedSignalOrigins[i] = *thrift.ToHistoryEventReference(&origin)
+		}
+	}
 	if nextEventID, ok := result["next_event_id"].(int64); ok {
 		info.NextEventID = nextEventID
 	}

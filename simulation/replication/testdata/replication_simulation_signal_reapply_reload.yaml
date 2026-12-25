@@ -1,0 +1,201 @@
+# Exercise the same admin API a passive cluster uses to forward a signal.
+# Both retries read event 2 from the original R1 and send it to the current run.
+clusters:
+  cluster0:
+    grpcEndpoint: "cadence-cluster0:7833"
+  cluster1:
+    grpcEndpoint: "cadence-cluster1:7833"
+primaryCluster: cluster0
+domains:
+  signal-reapply-reload:
+    activeClusterName: cluster0
+
+operations:
+  - &source
+    op: signal_with_start_workflow
+    at: 0s
+    workflowID: running-reapply
+    workflowType: noop-workflow
+    cluster: cluster0
+    domain: signal-reapply-reload
+    workflowExecutionStartToCloseTimeout: 45s
+    runIDKey: running-r1
+    signalName: custom-signal
+    signalInput: original
+
+  - <<: *source
+    at: 1s
+    workflowID: closed-reapply
+    runIDKey: closed-r1
+
+  - &closed_source_replicated
+    op: wait_for_history_event
+    at: 2s
+    workflowID: running-reapply
+    cluster: cluster1
+    domain: signal-reapply-reload
+    runIDKey: running-r1
+    eventType: WorkflowExecutionCompleted
+    eventCount: 1
+    timeout: 20s
+
+  - <<: *closed_source_replicated
+    at: 3s
+    workflowID: closed-reapply
+    runIDKey: closed-r1
+
+  - op: change_active_clusters
+    at: 5s
+    domain: signal-reapply-reload
+    newActiveCluster: cluster1
+
+  - &start_target
+    op: start_workflow
+    at: 20s
+    workflowID: running-reapply
+    workflowType: query-workflow
+    cluster: cluster1
+    domain: signal-reapply-reload
+    workflowDuration: 130s
+    workflowExecutionStartToCloseTimeout: 170s
+    runIDKey: running-r2
+
+  - <<: *start_target
+    at: 21s
+    workflowID: closed-reapply
+    workflowType: noop-workflow
+    workflowDuration: 0s
+    runIDKey: closed-r2
+
+  - <<: *closed_source_replicated
+    at: 22s
+    workflowID: closed-reapply
+    runIDKey: closed-r2
+
+  - &reapply_running
+    op: reapply_events
+    at: 24s
+    workflowID: running-reapply
+    cluster: cluster1
+    sourceCluster: cluster0
+    domain: signal-reapply-reload
+    runIDKey: running-r1
+    eventID: 2
+
+  - &assert_running
+    op: assert_history_event_count
+    at: 25s
+    workflowID: running-reapply
+    cluster: cluster1
+    domain: signal-reapply-reload
+    runIDKey: running-r2
+    signalName: custom-signal
+    eventType: WorkflowExecutionSignaled
+    eventCount: 1
+    timeout: 10s
+
+  # Wait for the worker to finish the decision triggered by the first signal.
+  - op: wait_for_history_event
+    at: 26s
+    workflowID: running-reapply
+    cluster: cluster1
+    domain: signal-reapply-reload
+    runIDKey: running-r2
+    eventType: DecisionTaskCompleted
+    eventCount: 2
+    timeout: 10s
+
+  - &close_running_shard
+    op: close_shard
+    at: 28s
+    workflowID: running-reapply
+    cluster: cluster1
+    domain: signal-reapply-reload
+    runIDKey: running-r2
+
+  - <<: *reapply_running
+    at: 29s
+
+  # Check the count before checking the origin so a flag-off run reaches the
+  # reload and fails on the duplicate signal.
+  - <<: *assert_running
+    at: 33s
+
+  - &assert_running_origin
+    <<: *assert_running
+    at: 34s
+    signalOriginRunIDKey: running-r1
+    eventID: 2
+
+  - &reapply_closed
+    <<: *reapply_running
+    at: 35s
+    workflowID: closed-reapply
+    runIDKey: closed-r1
+
+  # The first reapply resets closed R2 into R3. Let R3 finish so a duplicate
+  # reapply would reset it again.
+  - <<: *closed_source_replicated
+    at: 36s
+    workflowID: closed-reapply
+    runIDKey: ""
+
+  - op: validate
+    at: 37s
+    workflowID: closed-reapply
+    cluster: cluster1
+    domain: signal-reapply-reload
+    saveRunIDKey: closed-r3
+    want:
+      status: completed
+      differentRunIDKey: closed-r2
+
+  - &assert_closed_origin
+    <<: *assert_running_origin
+    at: 38s
+    workflowID: closed-reapply
+    runIDKey: closed-r3
+    signalOriginRunIDKey: closed-r1
+
+  - <<: *close_running_shard
+    at: 39s
+    workflowID: closed-reapply
+    runIDKey: closed-r3
+
+  - <<: *reapply_closed
+    at: 40s
+
+  - op: validate
+    at: 41s
+    workflowID: closed-reapply
+    cluster: cluster1
+    domain: signal-reapply-reload
+    want:
+      status: completed
+      currentRunIDKey: closed-r3
+
+  - <<: *assert_closed_origin
+    at: 42s
+
+  # Check cluster0 has replayed the origin before making it active again.
+  - <<: *assert_running_origin
+    at: 43s
+    cluster: cluster0
+    timeout: 20s
+
+  - <<: *close_running_shard
+    at: 44s
+    cluster: cluster0
+
+  - op: change_active_clusters
+    at: 45s
+    domain: signal-reapply-reload
+    newActiveCluster: cluster0
+
+  - <<: *reapply_running
+    at: 61s
+    cluster: cluster0
+
+  - <<: *assert_running_origin
+    at: 65s
+    cluster: cluster0

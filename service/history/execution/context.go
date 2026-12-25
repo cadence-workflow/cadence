@@ -1449,10 +1449,23 @@ func (c *contextImpl) ReapplyEvents(
 		}
 
 		for _, event := range events.Events {
-			switch event.GetEventType() {
-			case types.EventTypeWorkflowExecutionSignaled:
-				reapplyEvents = append(reapplyEvents, event)
+			if event.GetEventType() != types.EventTypeWorkflowExecutionSignaled {
+				continue
 			}
+			// The reapply call carries one run ID. Once the rollout is enabled,
+			// record the source explicitly for signals from any other run.
+			if signal := event.GetWorkflowExecutionSignaledEventAttributes(); events.RunID != runID && signal.GetOrigin() == nil &&
+				c.shard.GetConfig().EnableReappliedSignalOrigin() {
+				copiedEvent := *event
+				var copiedSignal types.WorkflowExecutionSignaledEventAttributes
+				if signal != nil {
+					copiedSignal = *signal
+				}
+				copiedSignal.Origin = signalOrigin(event, events.RunID)
+				copiedEvent.WorkflowExecutionSignaledEventAttributes = &copiedSignal
+				event = &copiedEvent
+			}
+			reapplyEvents = append(reapplyEvents, event)
 		}
 	}
 	if len(reapplyEvents) == 0 {

@@ -25,6 +25,8 @@ package execution
 import (
 	"fmt"
 
+	"github.com/uber/cadence/common/constants"
+	"github.com/uber/cadence/common/definition"
 	"github.com/uber/cadence/common/log/tag"
 	"github.com/uber/cadence/common/persistence"
 	"github.com/uber/cadence/common/types"
@@ -61,12 +63,43 @@ func (e *mutableStateBuilder) AddWorkflowExecutionSignaled(
 	requestID string,
 ) (*types.HistoryEvent, error) {
 
+	return e.addWorkflowExecutionSignaled(signalName, input, identity, requestID, nil)
+}
+
+func (e *mutableStateBuilder) AddReappliedWorkflowExecutionSignaled(
+	event *types.HistoryEvent,
+	sourceRunID string,
+) (*types.HistoryEvent, error) {
+	signal := event.GetWorkflowExecutionSignaledEventAttributes()
+	origin := signal.GetOrigin()
+	if origin == nil && e.config.EnableReappliedSignalOrigin() {
+		origin = signalOrigin(event, sourceRunID)
+	}
+	reapplied, err := e.addWorkflowExecutionSignaled(signal.GetSignalName(), signal.GetInput(), signal.GetIdentity(), "", origin)
+	if err == nil && origin == nil {
+		// Retain the legacy, in-memory deduplication until all replication consumers support origins.
+		id := definition.GenerateDeduplicationKey(SignalReapplyDedupID(event, sourceRunID))
+		if _, exists := e.appliedEvents[id]; !exists {
+			e.appliedEvents[id] = false
+		}
+	}
+	return reapplied, err
+}
+
+func (e *mutableStateBuilder) addWorkflowExecutionSignaled(
+	signalName string,
+	input []byte,
+	identity string,
+	requestID string,
+	origin *types.HistoryEventReference,
+) (*types.HistoryEvent, error) {
 	opTag := tag.WorkflowActionWorkflowSignaled
 	if err := e.checkMutability(opTag); err != nil {
 		return nil, err
 	}
 
 	event := e.hBuilder.AddWorkflowExecutionSignaledEvent(signalName, input, identity, requestID)
+	event.WorkflowExecutionSignaledEventAttributes.Origin = origin
 	if err := e.ReplicateWorkflowExecutionSignaled(event); err != nil {
 		return nil, err
 	}
@@ -77,14 +110,52 @@ func (e *mutableStateBuilder) ReplicateWorkflowExecutionSignaled(
 	event *types.HistoryEvent,
 ) error {
 
-	// Increment signal count in mutable state for this workflow execution
+	// This also rebuilds the dedup set when history is replayed on another cluster.
+	signal := event.WorkflowExecutionSignaledEventAttributes
+	e.recordReappliedSignal(signal.Origin, event.ID == constants.BufferedEventID)
+
 	e.executionInfo.SignalCount++
 	e.insertWorkflowRequest(persistence.WorkflowRequest{
-		RequestID:   event.WorkflowExecutionSignaledEventAttributes.RequestID,
+		RequestID:   signal.RequestID,
 		Version:     event.Version,
 		RequestType: persistence.WorkflowRequestTypeSignal,
 	})
 	return nil
+}
+
+// A buffered signal can be discarded at workflow close. Keep its key available for
+// retries, and persist the key only after the signal survives trimming and gets an event ID.
+func (e *mutableStateBuilder) recordReappliedSignal(origin *types.HistoryEventReference, buffered bool) {
+	if origin == nil {
+		return
+	}
+	key := definition.NewEventReappliedID(origin.RunID, origin.EventID, origin.Version)
+	if buffered {
+		if e.bufferedReappliedEvents == nil {
+			e.bufferedReappliedEvents = make(map[string]struct{})
+		}
+		e.bufferedReappliedEvents[definition.GenerateDeduplicationKey(key)] = struct{}{}
+		return
+	}
+	if e.appliedEvents[definition.GenerateDeduplicationKey(key)] {
+		return
+	}
+	e.UpdateDuplicatedResource(key)
+	e.executionInfo.AppliedSignalOrigins = append(e.executionInfo.AppliedSignalOrigins, *origin)
+	e.appliedSignalOriginsAdded++
+}
+
+// SignalReapplyDedupID identifies the original signal even after a reset copies it.
+func SignalReapplyDedupID(event *types.HistoryEvent, sourceRunID string) definition.EventReappliedID {
+	origin := signalOrigin(event, sourceRunID)
+	return definition.NewEventReappliedID(origin.RunID, origin.EventID, origin.Version)
+}
+
+func signalOrigin(event *types.HistoryEvent, sourceRunID string) *types.HistoryEventReference {
+	if signal := event.GetWorkflowExecutionSignaledEventAttributes(); signal != nil && signal.Origin != nil {
+		return signal.Origin
+	}
+	return &types.HistoryEventReference{RunID: sourceRunID, EventID: event.ID, Version: event.Version}
 }
 
 func (e *mutableStateBuilder) AddExternalWorkflowExecutionSignaled(

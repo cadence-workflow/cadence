@@ -36,6 +36,11 @@ import (
 	"github.com/uber/cadence/common/types"
 )
 
+// Versioned Thrift encoding of {RunID: "source-run", EventID: 9, Version: 2}.
+const appliedSignalOriginFixture = "\x59\x0b\x00\x0a\x00\x00\x00\x0asource-run" +
+	"\x0a\x00\x14\x00\x00\x00\x00\x00\x00\x00\x09" +
+	"\x0a\x00\x1e\x00\x00\x00\x00\x00\x00\x00\x02\x00"
+
 type mockUUID struct {
 	uuid string
 }
@@ -66,6 +71,7 @@ func Test_parseWorkflowExecutionInfo(t *testing.T) {
 		{
 			name: "full execution blob",
 			args: map[string]interface{}{
+				"applied_signals_origins": [][]byte{[]byte(appliedSignalOriginFixture)},
 				"execution": map[string]interface{}{
 					"domain_id":                                newMockUUID("domain_id"),
 					"workflow_id":                              "workflow_id",
@@ -190,8 +196,9 @@ func Test_parseWorkflowExecutionInfo(t *testing.T) {
 					WorkflowID: "import_source_workflow_id",
 					RunID:      "import_source_run_id",
 				},
-				ImportTimestamp:  timeNow,
-				ImportInProgress: true,
+				ImportTimestamp:      timeNow,
+				ImportInProgress:     true,
+				AppliedSignalOrigins: []types.HistoryEventReference{{RunID: "source-run", EventID: 9, Version: 2}},
 			},
 		},
 		{
@@ -309,6 +316,7 @@ func Test_parseWorkflowExecutionInfo(t *testing.T) {
 			assert.Equal(t, tt.want.ImportSourceExecution, result.ImportSourceExecution)
 			assert.Equal(t, tt.want.ImportTimestamp, result.ImportTimestamp)
 			assert.Equal(t, tt.want.ImportInProgress, result.ImportInProgress)
+			assert.Equal(t, tt.want.AppliedSignalOrigins, result.AppliedSignalOrigins)
 		})
 	}
 }

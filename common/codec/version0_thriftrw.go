@@ -24,6 +24,7 @@ import (
 	"bytes"
 
 	"go.uber.org/thriftrw/protocol/binary"
+	"go.uber.org/thriftrw/wire"
 )
 
 type (
@@ -74,4 +75,25 @@ func (t *ThriftRWEncoder) Decode(b []byte, val ThriftObject) error {
 	reader := bytes.NewReader(b[1:])
 	sr := binary.Default.Reader(reader)
 	return val.Decode(sr)
+}
+
+// EncodeWire encodes an internal Thrift struct with the persistence version byte.
+func (t *ThriftRWEncoder) EncodeWire(value wire.Value) ([]byte, error) {
+	var writer bytes.Buffer
+	writer.WriteByte(preambleVersion0)
+	if err := binary.Default.Encode(value, &writer); err != nil {
+		return nil, err
+	}
+	return writer.Bytes(), nil
+}
+
+// DecodeWire decodes an internal Thrift struct from the versioned persistence format.
+func (t *ThriftRWEncoder) DecodeWire(data []byte) (wire.Value, error) {
+	if len(data) == 0 {
+		return wire.Value{}, MissingBinaryEncodingVersion
+	}
+	if data[0] != preambleVersion0 {
+		return wire.Value{}, InvalidBinaryEncodingVersion
+	}
+	return binary.Default.Decode(bytes.NewReader(data[1:]), wire.TStruct)
 }

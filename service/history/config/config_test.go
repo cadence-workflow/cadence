@@ -243,6 +243,7 @@ func TestNewConfig(t *testing.T) {
 		"ReplicationTaskProcessorShardQPS":                       {dynamicproperties.ReplicationTaskProcessorShardQPS, 13.0},
 		"ReplicationTaskGenerationQPS":                           {dynamicproperties.ReplicationTaskGenerationQPS, 14.0},
 		"EnableReplicationTaskGeneration":                        {dynamicproperties.EnableReplicationTaskGeneration, true},
+		"EnableReappliedSignalOrigin":                            {dynamicproperties.EnableReappliedSignalOrigin, true},
 		"EnableRecordWorkflowExecutionUninitialized":             {dynamicproperties.EnableRecordWorkflowExecutionUninitialized, true},
 		"WorkflowIDExternalRPS":                                  {dynamicproperties.WorkflowIDExternalRPS, 87},
 		"WorkflowIDInternalRPS":                                  {dynamicproperties.WorkflowIDInternalRPS, 88},

@@ -7405,12 +7405,35 @@ func ToWorkflowExecutionInfo(t *shared.WorkflowExecutionInfo) *types.WorkflowExe
 	}
 }
 
+func FromHistoryEventReference(t *types.HistoryEventReference) *shared.HistoryEventReference {
+	if t == nil {
+		return nil
+	}
+	return &shared.HistoryEventReference{
+		RunId:   &t.RunID,
+		EventId: &t.EventID,
+		Version: &t.Version,
+	}
+}
+
+func ToHistoryEventReference(t *shared.HistoryEventReference) *types.HistoryEventReference {
+	if t == nil {
+		return nil
+	}
+	return &types.HistoryEventReference{
+		RunID:   t.GetRunId(),
+		EventID: t.GetEventId(),
+		Version: t.GetVersion(),
+	}
+}
+
 // FromWorkflowExecutionSignaledEventAttributes converts internal WorkflowExecutionSignaledEventAttributes type to thrift
 func FromWorkflowExecutionSignaledEventAttributes(t *types.WorkflowExecutionSignaledEventAttributes) *shared.WorkflowExecutionSignaledEventAttributes {
 	if t == nil {
 		return nil
 	}
 	return &shared.WorkflowExecutionSignaledEventAttributes{
+		Origin:     FromHistoryEventReference(t.Origin),
 		SignalName: &t.SignalName,
 		Input:      t.Input,
 		Identity:   &t.Identity,
@@ -7424,6 +7447,7 @@ func ToWorkflowExecutionSignaledEventAttributes(t *shared.WorkflowExecutionSigna
 		return nil
 	}
 	return &types.WorkflowExecutionSignaledEventAttributes{
+		Origin:     ToHistoryEventReference(t.Origin),
 		SignalName: t.GetSignalName(),
 		Input:      t.Input,
 		Identity:   t.GetIdentity(),
