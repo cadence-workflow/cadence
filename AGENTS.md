@@ -59,7 +59,7 @@ go test -race -run TestFoo ./path/to/pkg/...  # run a specific test
   - **Blank imports are ONLY allowed in:**
     - `cmd/**/main.go` — entry points with explicit control over initialization
     - `*_test.go` — test setup (use sparingly, prefer explicit setup)
-    - `internal/tools.go` — build tool dependencies pinned in `go.mod`
+    - `internal/tools/tools.go` — build tool dependencies pinned in `go.mod`
   - **Examples of prohibited blank imports in library code:**
     - Database drivers: `_ "github.com/lib/pq"`, `_ "github.com/ncruces/go-sqlite3/driver"`
     - Profilers: `_ "net/http/pprof"`
