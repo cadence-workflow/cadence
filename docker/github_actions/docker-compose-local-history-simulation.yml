@@ -44,17 +44,19 @@ services:
     build:
       context: ../../
       dockerfile: ./docker/github_actions/Dockerfile${DOCKERFILE_SUFFIX}
+    # No package argument, so go test streams the output. With a package argument it also keeps all the
+    # output in memory for its test cache: 8 GiB for a shard chaos scenario.
     command:
       - /bin/sh
       - -e
       - -c
       - >
+        cd simulation/history &&
         go test -timeout 1800s
         -run ^TestHistorySimulation.*$
         -count 1
         -v
-        github.com/uber/cadence/simulation/history
-        | tee test.log
+        | tee /cadence/test.log
     environment:
       - "HISTORY_LOG_EVENTS=true"
       - "CASSANDRA_HOST=cassandra"

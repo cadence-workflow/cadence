@@ -125,27 +125,24 @@ DOCKERFILE_SUFFIX=$dockerFileSuffix docker compose -f docker/github_actions/dock
 
 function check_test_failure()
 {
-  faillog=$(grep 'FAIL: TestHistorySimulationSuite' -B 10 test.log 2>/dev/null || true)
+  local status=$?
+  # the top-level test is TestHistorySimulation, and a panic prints only FAIL
+  faillog=$(grep -a -E '^(--- )?FAIL' test.log 2>/dev/null || true)
   timeoutlog=$(grep 'test timed out' test.log 2>/dev/null || true)
   if [ -n "$faillog" ] || [ -n "$timeoutlog" ]; then
     echo 'Test failed!!!'
+    # the test reports lost tasks and workflows that did not complete in its assertion failures
+    sed -n '/Error Trace:/,/Test:/p; /Messages:/p' test.log | tee -a "$testSummaryFile"
     echo "Fail log: $faillog"
     echo "Timeout log: $timeoutlog"
     echo "Check test.log file for more details"
     exit 1
   fi
 
-  if [ -n "$missing" ] && [ -s "$eventLogsFile" ]; then
-    # scheduledTime in events is always UTC (Go serializes with .UTC()).
-    # EventTime is time.Now() from Docker, which is also UTC.
-    # RFC3339 UTC strings are lexicographically ordered, so string comparison is safe.
-    testEndTime=$(jq -r '.EventTime' "$eventLogsFile" | sort | tail -1)
-    missingDue=$(echo "$missing" | awk -F'|' -v end="$testEndTime" 'NF >= 5 && $5 != "" && $5 <= end')
-    if [ -n "$missingDue" ]; then
-      echo "FAIL: tasks due before test end ($testEndTime) were not executed:" | tee -a "$testSummaryFile"
-      echo "$missingDue" | tee -a "$testSummaryFile"
-      exit 1
-    fi
+  # test.log has no FAIL line when run.sh stopped before the test ended, like on a failed build
+  if [ "$status" -ne 0 ]; then
+    echo "TEST FAILED: run.sh exited with status $status, see the output above."
+    exit "$status"
   fi
 
   echo "Passed"
@@ -156,7 +153,7 @@ trap check_test_failure EXIT
 echo "Running the test $testCase"
 DOCKERFILE_SUFFIX=$dockerFileSuffix docker compose \
   -f docker/github_actions/docker-compose-local-history-simulation.yml \
-  run -e HISTORY_SIMULATION_CONFIG=$testCfg --rm --remove-orphans --service-ports --use-aliases \
+  run -e HISTORY_SIMULATION_CONFIG=$testCfg -e HISTORY_SIMULATION_CHAOS_SEED --rm --remove-orphans --service-ports --use-aliases \
   history-simulator \
   | grep -a --line-buffered "History New Event" \
   | sed "s/History New Event: //" \

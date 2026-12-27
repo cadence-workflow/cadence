@@ -2046,6 +2046,7 @@ func (s *contextImpl) getEventsFromWorkflowSnapshot(snapshot *persistence.Workfl
 					"task_category": category.Name(),
 					"task_type":     task.GetTaskType(),
 					"task_key":      task.GetTaskKey(),
+					"range_id":      s.GetRangeID(),
 				},
 			})
 		}
@@ -2071,6 +2072,7 @@ func (s *contextImpl) getEventsFromWorkflowMutation(mutation *persistence.Workfl
 					"task_category": category.Name(),
 					"task_type":     task.GetTaskType(),
 					"task_key":      task.GetTaskKey(),
+					"range_id":      s.GetRangeID(),
 				},
 			})
 		}

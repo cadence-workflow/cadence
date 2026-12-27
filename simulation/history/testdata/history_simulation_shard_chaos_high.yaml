@@ -1,0 +1,45 @@
+# Stops history hosts as crash loops every 20s (±50%) for 5m30s, so shards move between hosts while workflows run.
+# A crash loop blocks the chaos for ~35s (see bounceUpTime and bounceAfterDownTime), so the loops run back to back.
+# Targets a host that lost its shards without knowing it, gets them back at the second stop of a crash loop, and
+# deletes timers it never loaded (#8889). Then every host runs again for 2 minutes, and the test checks that every task
+# due before the last 2 minutes ran.
+enablearchival: false
+clusterno: 0
+messagingclientconfig:
+  usemock: true
+historyconfig:
+  numhistoryshards: 32
+  numhistoryhosts: 3
+  simulationconfig:
+    # workflows start during the whole chaos phase
+    numworkflows: 1150
+    sleepbetweenworkflowstarts: 250ms
+    # Short workflows, so the host that lost a shard has little work left on it and makes no write that would
+    # tell it so. Low and medium run long workflows.
+    numworkflowsleeps: 2
+    # The leftover timer fires after the workflow closed, as a no-op. The host that lost a shard knows the ones
+    # it loaded, so its queue keeps moving and its range delete reaches the timers the new owner created.
+    workflowleftovertimer: 10s
+    # longer than any slowdown from the chaos, so a timed out workflow means a lost task
+    workflowtimeout: 2m
+    # the quiet period after the chaos
+    sleepafterallworkflows: 2m
+    timeout: 12m
+    chaos:
+      seed: 1
+      duration: 5m30s
+      actioninterval: 20s
+      actionjitter: 0.5
+      minhostsup: 2
+      # every stop is a crash loop
+      bounceratio: 1
+matchingconfig:
+  nummatchinghosts: 1
+workerconfig:
+  enableasyncwfconsumer: false
+  enablearchiver: false
+  enablereplicator: false
+  enableindexer: false
+dynamicclientconfig:
+  filepath: "dynamicconfig/shard_chaos.yaml"
+  pollInterval: "10s"

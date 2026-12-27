@@ -42,6 +42,7 @@ import (
 	"github.com/uber/cadence/service/history/engine"
 	"github.com/uber/cadence/service/history/lookup"
 	"github.com/uber/cadence/service/history/resource"
+	"github.com/uber/cadence/service/history/simulation"
 )
 
 const (
@@ -522,6 +523,12 @@ func (i *historyShardsItem) getOrCreateEngine(
 			i.GetMetricsClient().RecordTimer(metrics.ShardInfoScope, metrics.ShardItemAcquisitionLatency, acquisitionLatency)
 			i.GetMetricsClient().Scope(metrics.ShardInfoScope).ExponentialHistogram(metrics.ShardItemAcquisitionLatencyHistogram, acquisitionLatency)
 		}
+		simulation.LogEvents(simulation.E{
+			EventName: simulation.EventNameShardAcquired,
+			Host:      i.config.HostName,
+			ShardID:   i.shardID,
+			Payload:   map[string]any{"range_id": context.GetRangeID()},
+		})
 		i.engine = i.engineFactory.CreateEngine(context)
 		i.engine.Start()
 		i.logger.Info("Shard engine state changed", tag.LifeCycleStarted, tag.ComponentShardEngine)
@@ -547,6 +554,7 @@ func (i *historyShardsItem) stopEngine() {
 		i.status = historyShardsItemStatusStopped
 	case historyShardsItemStatusStarted:
 		i.logger.Info("Shard engine state changed", tag.LifeCycleStopping, tag.ComponentShardEngine)
+		simulation.LogEvents(simulation.E{EventName: simulation.EventNameShardClosed, Host: i.config.HostName, ShardID: i.shardID})
 		i.engine.Stop()
 		i.engine = nil
 		i.logger.Info("Shard engine state changed", tag.LifeCycleStopped, tag.ComponentShardEngine)
