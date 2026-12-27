@@ -27,7 +27,9 @@ import (
 	"testing"
 
 	"github.com/opentracing/opentracing-go"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"github.com/uber-go/tally"
 	"go.uber.org/cadence/testsuite"
@@ -115,8 +117,12 @@ func (s *workflowSuite) TestActivity_BatchSignal() {
 	s.NoError(err)
 }
 
-func (s *workflowSuite) TestActivity_BatchSignalRequestIDStable() {
-	batcher, mockResource := setuptest(s.T())
+func TestActivity_BatchSignalRequestIDStable(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	activityEnv := suite.NewTestActivityEnvironment()
+	activityEnv.RegisterActivity(BatchActivity)
+
+	batcher, mockResource := setuptest(t)
 	metricsMock := &mmocks.Client{}
 	metricsMock.On("IncCounter", metrics.BatcherScope, metrics.BatcherProcessorSuccess).Twice()
 	batcher.metricsClient = metricsMock
@@ -138,32 +144,45 @@ func (s *workflowSuite) TestActivity_BatchSignalRequestIDStable() {
 	).Times(2)
 
 	ctx := context.WithValue(context.Background(), BatcherContextKey, batcher)
-	s.activityEnv.SetWorkerOptions(worker.Options{
+	activityEnv.SetWorkerOptions(worker.Options{
 		MetricsScope:              tally.TestScope(nil),
 		BackgroundActivityContext: ctx,
 		Tracer:                    opentracing.GlobalTracer(),
 	})
 
 	params := createParams(BatchTypeSignal)
-	_, err := s.activityEnv.ExecuteActivity(BatchActivity, params)
-	s.NoError(err)
-	_, err = s.activityEnv.ExecuteActivity(BatchActivity, params)
-	s.NoError(err)
+	_, err := activityEnv.ExecuteActivity(BatchActivity, params)
+	require.NoError(t, err)
+	_, err = activityEnv.ExecuteActivity(BatchActivity, params)
+	require.NoError(t, err)
 
-	s.Len(requestIDs, 2)
-	s.NotEmpty(requestIDs[0])
-	s.Equal(requestIDs[0], requestIDs[1])
+	require.Len(t, requestIDs, 2)
+	require.NotEmpty(t, requestIDs[0])
+	assert.Equal(t, requestIDs[0], requestIDs[1])
 }
 
 func TestBatchRequestID(t *testing.T) {
 	first := batchRequestID("batch", "run", BatchTypeSignal, "wid", "rid")
-	second := batchRequestID("batch", "run", BatchTypeSignal, "wid", "rid")
-	other := batchRequestID("batch", "run", BatchTypeSignal, "wid", "other")
-	if first == "" || first != second {
-		t.Fatalf("expected a stable request ID, got %q and %q", first, second)
+	require.NotEmpty(t, first)
+
+	tests := []struct {
+		name     string
+		runID    string
+		wantSame bool
+	}{
+		{name: "same target", runID: "rid", wantSame: true},
+		{name: "different target", runID: "other", wantSame: false},
 	}
-	if first == other {
-		t.Fatalf("expected different targets to get different request IDs")
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := batchRequestID("batch", "run", BatchTypeSignal, "wid", tt.runID)
+			if tt.wantSame {
+				assert.Equal(t, first, got)
+			} else {
+				assert.NotEqual(t, first, got)
+			}
+		})
 	}
 }
 
