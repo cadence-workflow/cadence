@@ -280,6 +280,7 @@ func startTaskProcessor(
 	identity string,
 ) {
 	batcher := ctx.Value(BatcherContextKey).(*Batcher)
+	batchInfo := activity.GetInfo(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -289,7 +290,6 @@ func startTaskProcessor(
 				return
 			}
 			var err error
-			requestID := uuid.New().String()
 
 			switch batchParams.BatchType {
 			case BatchTypeTerminate:
@@ -316,8 +316,14 @@ func startTaskProcessor(
 								WorkflowID: workflowID,
 								RunID:      runID,
 							},
-							Identity:  BatchWFTypeName,
-							RequestID: requestID,
+							Identity: BatchWFTypeName,
+							RequestID: batchRequestID(
+								batchInfo.WorkflowExecution.ID,
+								batchInfo.WorkflowExecution.RunID,
+								batchParams.BatchType,
+								workflowID,
+								runID,
+							),
 						})
 					})
 			case BatchTypeSignal:
@@ -329,8 +335,14 @@ func startTaskProcessor(
 								WorkflowID: workflowID,
 								RunID:      runID,
 							},
-							Identity:   BatchWFTypeName,
-							RequestID:  requestID,
+							Identity: BatchWFTypeName,
+							RequestID: batchRequestID(
+								batchInfo.WorkflowExecution.ID,
+								batchInfo.WorkflowExecution.RunID,
+								batchParams.BatchType,
+								workflowID,
+								runID,
+							),
 							SignalName: batchParams.SignalParams.SignalName,
 							Input:      []byte(batchParams.SignalParams.Input),
 						})
@@ -443,6 +455,17 @@ func isDone(ctx context.Context) bool {
 	default:
 		return false
 	}
+}
+
+// batchRequestIDNamespace scopes name based IDs used by batch cancel and signal.
+var batchRequestIDNamespace = uuid.MustParse("3f0c8a62-7d14-4f0e-9c2a-6b1e5d8a4f70")
+
+// batchRequestID returns a stable request ID for one target execution in a batch.
+// History drops a repeated cancel or signal only when the request ID matches, so
+// a retry or a relaunched activity must send the same ID for the same target.
+func batchRequestID(batchWorkflowID, batchRunID, batchType, workflowID, runID string) string {
+	name := batchWorkflowID + "\x00" + batchRunID + "\x00" + batchType + "\x00" + workflowID + "\x00" + runID
+	return uuid.NewSHA1(batchRequestIDNamespace, []byte(name)).String()
 }
 
 func getActivityLogger(ctx context.Context) log.Logger {

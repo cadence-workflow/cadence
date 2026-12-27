@@ -27,12 +27,15 @@ import (
 	"testing"
 
 	"github.com/opentracing/opentracing-go"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"github.com/uber-go/tally"
 	"go.uber.org/cadence/testsuite"
 	"go.uber.org/cadence/worker"
 	"go.uber.org/mock/gomock"
+	"go.uber.org/yarpc"
 
 	"github.com/uber/cadence/common"
 	"github.com/uber/cadence/common/metrics"
@@ -112,6 +115,75 @@ func (s *workflowSuite) TestActivity_BatchSignal() {
 	params := createParams(BatchTypeSignal)
 	_, err := s.activityEnv.ExecuteActivity(BatchActivity, params)
 	s.NoError(err)
+}
+
+func TestActivity_BatchSignalRequestIDStable(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	activityEnv := suite.NewTestActivityEnvironment()
+	activityEnv.RegisterActivity(BatchActivity)
+
+	batcher, mockResource := setuptest(t)
+	metricsMock := &mmocks.Client{}
+	metricsMock.On("IncCounter", metrics.BatcherScope, metrics.BatcherProcessorSuccess).Twice()
+	batcher.metricsClient = metricsMock
+
+	mockResource.FrontendClient.EXPECT().DescribeDomain(gomock.Any(), gomock.Any()).Return(&types.DescribeDomainResponse{}, nil).AnyTimes()
+	mockResource.FrontendClient.EXPECT().ScanWorkflowExecutions(gomock.Any(), gomock.Any()).Return(&types.ListWorkflowExecutionsResponse{
+		Executions:    []*types.WorkflowExecutionInfo{{Execution: &types.WorkflowExecution{WorkflowID: "wid", RunID: "rid"}}},
+		NextPageToken: nil,
+	}, nil).AnyTimes()
+	mockResource.FrontendClient.EXPECT().CountWorkflowExecutions(gomock.Any(), gomock.Any()).Return(&types.CountWorkflowExecutionsResponse{Count: 1}, nil).AnyTimes()
+	mockResource.FrontendClient.EXPECT().DescribeWorkflowExecution(gomock.Any(), gomock.Any()).Return(&types.DescribeWorkflowExecutionResponse{}, nil).AnyTimes()
+
+	var requestIDs []string
+	mockResource.FrontendClient.EXPECT().SignalWorkflowExecution(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req *types.SignalWorkflowExecutionRequest, _ ...yarpc.CallOption) error {
+			requestIDs = append(requestIDs, req.GetRequestID())
+			return nil
+		},
+	).Times(2)
+
+	ctx := context.WithValue(context.Background(), BatcherContextKey, batcher)
+	activityEnv.SetWorkerOptions(worker.Options{
+		MetricsScope:              tally.TestScope(nil),
+		BackgroundActivityContext: ctx,
+		Tracer:                    opentracing.GlobalTracer(),
+	})
+
+	params := createParams(BatchTypeSignal)
+	_, err := activityEnv.ExecuteActivity(BatchActivity, params)
+	require.NoError(t, err)
+	_, err = activityEnv.ExecuteActivity(BatchActivity, params)
+	require.NoError(t, err)
+
+	require.Len(t, requestIDs, 2)
+	require.NotEmpty(t, requestIDs[0])
+	assert.Equal(t, requestIDs[0], requestIDs[1])
+}
+
+func TestBatchRequestID(t *testing.T) {
+	first := batchRequestID("batch", "run", BatchTypeSignal, "wid", "rid")
+	require.NotEmpty(t, first)
+
+	tests := []struct {
+		name     string
+		runID    string
+		wantSame bool
+	}{
+		{name: "same target", runID: "rid", wantSame: true},
+		{name: "different target", runID: "other", wantSame: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := batchRequestID("batch", "run", BatchTypeSignal, "wid", tt.runID)
+			if tt.wantSame {
+				assert.Equal(t, first, got)
+			} else {
+				assert.NotEqual(t, first, got)
+			}
+		})
+	}
 }
 
 func (s *workflowSuite) TestActivity_BatchReplicate() {
