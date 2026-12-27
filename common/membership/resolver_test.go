@@ -23,6 +23,8 @@
 package membership
 
 import (
+	"context"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -130,6 +132,23 @@ func TestCallsAreForwardedToProvider(t *testing.T) {
 	a.EvictSelf()
 	a.Stop()
 
+}
+
+func TestProviderIsStoppedOnceAfterAllRings(t *testing.T) {
+	r, pp := newTestResolver(t)
+
+	pp.EXPECT().Start(gomock.Any()).Return(nil)
+	pp.EXPECT().Subscribe(gomock.Any(), gomock.Any()).Times(len(testServices))
+	pp.EXPECT().GetMembers(gomock.Any()).Times(len(testServices))
+	pp.EXPECT().Stop(gomock.Any()).Times(1).DoAndReturn(func(context.Context) error {
+		for name, ring := range r.rings {
+			assert.Equal(t, common.DaemonStatusStopped, atomic.LoadInt32(&ring.(*Ring).status), "%s must be stopped before the provider", name)
+		}
+		return nil
+	})
+
+	r.Start()
+	r.Stop()
 }
 
 func newTestResolver(t *testing.T) (*MultiringResolver, *MockPeerProvider) {

@@ -47,8 +47,6 @@ func TestFxStartStop(t *testing.T) {
 		for _, s := range service.ListWithRing {
 			provider.EXPECT().Subscribe(s, gomock.Any()).Return(nil)
 			provider.EXPECT().GetMembers(s).Return([]membership.HostInfo{}, nil)
-			// this is also called by every ring, but could be called multiple times.
-			provider.EXPECT().Stop(gomock.Any()).Return(nil)
 		}
 		factory := rpc.NewMockFactory(ctrl)
 		factory.EXPECT().Start(gomock.Any()).Return(nil)

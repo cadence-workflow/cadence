@@ -148,8 +148,6 @@ func newHashringTestData(t *testing.T) *hashringTestData {
 
 // starts hashring' background work and verifies all the goroutines closed at the end
 func (td *hashringTestData) startHashRing() {
-	td.mockPeerProvider.EXPECT().Stop(gomock.Any()).Return(nil)
-
 	td.t.Cleanup(func() {
 		td.hashRing.Stop()
 		goleak.VerifyNone(td.t)
@@ -422,10 +420,10 @@ func TestErrorIsPropagatedWhenProviderFails(t *testing.T) {
 	assert.ErrorContains(t, td.hashRing.Refresh(), "provider failure")
 }
 
-func TestStopWillStopProvider(t *testing.T) {
+func TestStopDoesNotStopProvider(t *testing.T) {
 	td := newHashringTestData(t)
 
-	td.mockPeerProvider.EXPECT().Stop(gomock.Any()).Times(1).Return(nil)
+	td.mockPeerProvider.EXPECT().Stop(gomock.Any()).Times(0)
 
 	td.hashRing.status = common.DaemonStatusStarted
 	td.hashRing.Stop()
