@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/uber/cadence/common/types"
+	"github.com/uber/cadence/common/types/mapper/testutils"
 	"github.com/uber/cadence/common/types/testdata"
 )
 
@@ -202,4 +203,39 @@ func TestDynamicConfigFilter(t *testing.T) {
 		roundTripObj := ToDynamicConfigFilter(thriftObj)
 		assert.Equal(t, tc.input, roundTripObj)
 	}
+}
+
+func TestDynamicConfigBlobFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromDynamicConfigBlob, ToDynamicConfigBlob,
+		testutils.WithCustomFuncs(testutils.EncodingTypeFuzzer))
+}
+
+func TestDynamicConfigEntryArrayFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromDynamicConfigEntryArray, ToDynamicConfigEntryArray,
+		testutils.WithCustomFuncs(testutils.EncodingTypeFuzzer))
+}
+
+func TestDynamicConfigEntryFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromDynamicConfigEntry, ToDynamicConfigEntry,
+		testutils.WithCustomFuncs(testutils.EncodingTypeFuzzer))
+}
+
+func TestDynamicConfigValueArrayFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromDynamicConfigValueArray, ToDynamicConfigValueArray,
+		testutils.WithCustomFuncs(testutils.EncodingTypeFuzzer))
+}
+
+func TestDynamicConfigValueFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromDynamicConfigValue, ToDynamicConfigValue,
+		testutils.WithCustomFuncs(testutils.EncodingTypeFuzzer))
+}
+
+func TestDynamicConfigFilterArrayFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromDynamicConfigFilterArray, ToDynamicConfigFilterArray,
+		testutils.WithCustomFuncs(testutils.EncodingTypeFuzzer))
+}
+
+func TestDynamicConfigFilterFuzz(t *testing.T) {
+	testutils.RunMapperFuzzTest(t, FromDynamicConfigFilter, ToDynamicConfigFilter,
+		testutils.WithCustomFuncs(testutils.EncodingTypeFuzzer))
 }
