@@ -417,6 +417,17 @@ func TestTaskSerializerThriftRW(t *testing.T) {
 				TaskCategory: persistence.HistoryTaskCategoryVisibility,
 			},
 		},
+		{
+			category: persistence.HistoryTaskCategoryVisibility,
+			task: &persistence.DeleteWorkflowVisibilityTask{
+				WorkflowIdentifier: workflowIdentifier,
+				TaskData: persistence.TaskData{
+					Version:             24,
+					TaskID:              24,
+					VisibilityTimestamp: time.Unix(24, 24),
+				},
+			},
+		},
 	}
 
 	for _, tc := range testCases {

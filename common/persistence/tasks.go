@@ -249,6 +249,13 @@ type (
 		TaskList      string
 	}
 
+	// DeleteWorkflowVisibilityTask identifies a visibility task that deletes the visibility record
+	// when the workflow's retention expires. The workflow is already deleted when it runs.
+	DeleteWorkflowVisibilityTask struct {
+		WorkflowIdentifier
+		TaskData
+	}
+
 	// ActivityTimeoutTask identifies a timeout task.
 	ActivityTimeoutTask struct {
 		WorkflowIdentifier
@@ -341,6 +348,7 @@ var (
 	_ Task = (*RecordWorkflowClosedTask)(nil)
 	_ Task = (*AcquireSemaphoreTask)(nil)
 	_ Task = (*ReleaseSemaphoreTask)(nil)
+	_ Task = (*DeleteWorkflowVisibilityTask)(nil)
 	_ Task = (*ActivityTimeoutTask)(nil)
 	_ Task = (*UserTimerTask)(nil)
 	_ Task = (*ActivityRetryTimerTask)(nil)
@@ -1631,6 +1639,58 @@ func (u *ReleaseSemaphoreTask) ToTimerTaskInfo() (*TimerTaskInfo, error) {
 
 func (u *ReleaseSemaphoreTask) ToInternalReplicationTaskInfo() (*types.ReplicationTaskInfo, error) {
 	return nil, fmt.Errorf("release semaphore task is not replication task")
+}
+
+// GetTaskType returns the type of the delete workflow visibility task
+func (u *DeleteWorkflowVisibilityTask) GetTaskType() int {
+	return TransferTaskTypeDeleteWorkflowVisibility
+}
+
+func (u *DeleteWorkflowVisibilityTask) GetTaskCategory() HistoryTaskCategory {
+	return HistoryTaskCategoryVisibility
+}
+
+func (u *DeleteWorkflowVisibilityTask) GetTaskKey() HistoryTaskKey {
+	return NewImmediateTaskKey(u.TaskID)
+}
+
+func (u *DeleteWorkflowVisibilityTask) GetTaskList() string {
+	return ""
+}
+
+func (u *DeleteWorkflowVisibilityTask) GetOriginalTaskList() string {
+	return ""
+}
+
+func (u *DeleteWorkflowVisibilityTask) GetOriginalTaskListKind() types.TaskListKind {
+	return types.TaskListKindNormal
+}
+
+func (u *DeleteWorkflowVisibilityTask) ByteSize() uint64 {
+	return u.WorkflowIdentifier.ByteSize() + u.TaskData.ByteSize()
+}
+
+func (u *DeleteWorkflowVisibilityTask) ToTransferTaskInfo() (*TransferTaskInfo, error) {
+	return &TransferTaskInfo{
+		TaskType:            TransferTaskTypeDeleteWorkflowVisibility,
+		DomainID:            u.DomainID,
+		WorkflowID:          u.WorkflowID,
+		RunID:               u.RunID,
+		TaskID:              u.TaskID,
+		VisibilityTimestamp: u.VisibilityTimestamp,
+		Version:             u.Version,
+		TargetDomainID:      u.DomainID,
+		TargetWorkflowID:    TransferTaskTransferTargetWorkflowID,
+		TargetRunID:         TransferTaskTransferTargetRunID,
+	}, nil
+}
+
+func (u *DeleteWorkflowVisibilityTask) ToTimerTaskInfo() (*TimerTaskInfo, error) {
+	return nil, fmt.Errorf("delete workflow visibility task is not timer task")
+}
+
+func (u *DeleteWorkflowVisibilityTask) ToInternalReplicationTaskInfo() (*types.ReplicationTaskInfo, error) {
+	return nil, fmt.Errorf("delete workflow visibility task is not replication task")
 }
 
 // GetType returns the type of the history replication task
