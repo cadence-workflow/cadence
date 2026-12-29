@@ -260,6 +260,12 @@ func cancelWorkflow(ctx context.Context, client frontend.Client, domain string, 
 		if isEntityNotExistsError(err) {
 			return false, nil
 		}
+		// A cancel is already recorded (e.g. by an earlier attempt of this
+		// fire); the previous run is shutting down, so proceed with the start.
+		var alreadyRequested *types.CancellationAlreadyRequestedError
+		if errors.As(err, &alreadyRequested) {
+			return false, nil
+		}
 		return false, fmt.Errorf("failed to cancel workflow: %w", err)
 	}
 	return true, nil
