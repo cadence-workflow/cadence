@@ -5,8 +5,8 @@
 # Reproduces the sticky decision stranded after a round-trip failover bug:
 #   Given a global domain with cluster0 active and workers only in cluster0,
 #   When cluster0 completes a workflow's first decision (setting stickiness),
-#   And a signal schedules the next (sticky) decision task while cluster0's sole
-#     decision task execution permit is held by another workflow,
+#   And cluster0's worker pauses decision polling so the next (sticky) decision
+#     task scheduled by a signal stays unstarted,
 #   And the domain fails over to cluster1 before the sticky decision starts, leaving
 #     cluster0's sticky ScheduleToStart timer to fire while cluster0 is standby,
 #   And the domain fails back to cluster0 after the timer fired,
@@ -19,26 +19,28 @@
 # workflow timeout), so the DecisionTaskTimedOut event below never appears.
 #
 # Timing is load-bearing:
-#   - cluster0's worker is configured with maxConcurrentDecisionTaskExecutionSize=1
-#     and stickyScheduleToStartTimeout=30s. The holder workflow's decision task keeps
-#     the only execution permit busy for 80s, so cluster0 cannot poll the sticky
-#     decision scheduled by the signal until after the failback and active processing.
-#   - The sticky decision is scheduled at ~t+4s-5s and its 30s timer is due at ~t+34s-35s.
-#     Failover at t+10s gives cluster0's domain cache up to 10s to observe standby before
-#     the timer fires. Failback at t+45s is 10s after the timer is due on standby and
-#     well before the 80s holder releases the worker at ~t+82s.
+#   - cluster0's worker uses stickyScheduleToStartTimeout=30s and pauses decision
+#     task polling for 80s after the first decision completion of
+#     sticky-decision-failover-workflow1. New polls are blocked and in-flight long
+#     polls are canceled before that completion is sent, so the signal-scheduled
+#     sticky decision cannot be started.
+#   - The sticky decision is scheduled at ~t+4s-5s and its 30s timer is due at
+#     ~t+34s-35s. Failover at t+10s gives cluster0's domain cache up to 10s to
+#     observe standby before the timer fires. Failback at t+45s is 10s after the
+#     timer is due on standby and well before the worker resumes at ~t+81s.
 #   - The domain cache refresh interval is 10s, so the failover/failback active
 #     transitions may take up to 10s after change_active_clusters before history
 #     processors on cluster0 switch queue type. If the timer task is redispatched
 #     with the SDK's 30s standby redispatch backoff, it becomes eligible again at
-#     ~t+65s, still before the holder releases the worker.
+#     ~t+65s, still before the worker resumes.
 
 clusters:
   cluster0:
     grpcEndpoint: "cadence-cluster0:7833"
     workers:
-      maxConcurrentDecisionTaskExecutionSize: 1
       stickyScheduleToStartTimeout: 30s
+      pauseDecisionPollingAfterWorkflowID: "sticky-decision-failover-workflow1"
+      pauseDecisionPollingDuration: 80s
   cluster1:
     grpcEndpoint: "cadence-cluster1:7833"
     workers:
@@ -53,7 +55,8 @@ domains:
 
 operations:
   # The first decision completes without starting a decision for the next event and
-  # sets the sticky task list on the workflow execution.
+  # sets the sticky task list on the workflow execution. The worker pauses its
+  # decision polling before sending this completion.
   - op: start_workflow
     at: 0s
     workflowType: sticky-decision-failover-workflow
@@ -72,29 +75,6 @@ operations:
     eventCount: 1
     timeout: 30s
 
-  # Hold cluster0's only decision task execution permit so the sticky decision
-  # scheduled below stays unstarted while cluster0 is active and then standby.
-  - op: start_workflow
-    at: 2s
-    workflowType: child-workflow-loop
-    workflowID: sticky-decision-failover-holder
-    cluster: cluster0
-    domain: test-domain
-    workflowExecutionStartToCloseTimeout: 300s
-    workflowDuration: 80s
-    childWorkflowCount: 0
-    decisionHoldDuration: 80s
-    decisionHoldCluster: cluster0
-
-  - op: wait_for_history_event
-    at: 3s
-    workflowID: sticky-decision-failover-holder
-    cluster: cluster0
-    domain: test-domain
-    eventType: DecisionTaskStarted
-    eventCount: 1
-    timeout: 20s
-
   # The signal schedules the second decision task, which is sticky.
   - op: signal_workflow
     at: 4s
@@ -112,6 +92,15 @@ operations:
     eventType: DecisionTaskScheduled
     eventCount: 2
     timeout: 10s
+
+  # Confirm the sticky decision is still unstarted while cluster0 is active.
+  - op: validate
+    at: 8s
+    workflowID: sticky-decision-failover-workflow1
+    cluster: cluster0
+    domain: test-domain
+    want:
+      pendingDecisionState: scheduled
 
   # Fail over before the sticky decision starts. Its ScheduleToStart timer (30s TTL)
   # will fire on cluster0 while cluster0 is standby.
@@ -156,8 +145,8 @@ operations:
     eventCount: 1
     timeout: 40s
 
-  # Once the holder releases the worker at ~t+82s, cluster0 worker completes the
-  # rescheduled decision.
+  # After the worker resumes at ~t+81s, cluster0 worker completes the rescheduled
+  # normal decision.
   - op: validate
     at: 110s
     workflowID: sticky-decision-failover-workflow1

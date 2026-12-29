@@ -103,6 +103,16 @@ func main() {
 			Schedule:   apiv1.NewScheduleAPIYARPCClient(clientConfig),
 		},
 	)
+	if cluster.Workers != nil &&
+		cluster.Workers.PauseDecisionPollingAfterWorkflowID != "" &&
+		cluster.Workers.PauseDecisionPollingDuration > 0 {
+		cadenceClient = newPausingWorkflowServiceClient(
+			cadenceClient,
+			cluster.Workers.PauseDecisionPollingAfterWorkflowID,
+			cluster.Workers.PauseDecisionPollingDuration,
+			logger,
+		)
+	}
 
 	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		if atomic.LoadInt32(&ready) == int32(len(simCfg.Domains)) {
@@ -144,13 +154,8 @@ func main() {
 			Logger:       logger,
 			MetricsScope: tally.NewTestScope(simTypes.TasklistName, map[string]string{"cluster": *clusterName}),
 		}
-		if cluster.Workers != nil {
-			if cluster.Workers.MaxConcurrentDecisionTaskExecutionSize > 0 {
-				workerOptions.MaxConcurrentDecisionTaskExecutionSize = cluster.Workers.MaxConcurrentDecisionTaskExecutionSize
-			}
-			if cluster.Workers.StickyScheduleToStartTimeout > 0 {
-				workerOptions.StickyScheduleToStartTimeout = cluster.Workers.StickyScheduleToStartTimeout
-			}
+		if cluster.Workers != nil && cluster.Workers.StickyScheduleToStartTimeout > 0 {
+			workerOptions.StickyScheduleToStartTimeout = cluster.Workers.StickyScheduleToStartTimeout
 		}
 
 		w := worker.New(

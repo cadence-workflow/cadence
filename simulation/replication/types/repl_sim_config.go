@@ -160,10 +160,15 @@ type WorkerConfig struct {
 	// Disabled keeps the worker process alive and healthy without starting any
 	// workflow or activity workers for the cluster.
 	Disabled bool `yaml:"disabled"`
-	// MaxConcurrentDecisionTaskExecutionSize overrides the SDK default (1000) when > 0.
-	MaxConcurrentDecisionTaskExecutionSize int `yaml:"maxConcurrentDecisionTaskExecutionSize"`
 	// StickyScheduleToStartTimeout overrides the SDK default (5s) when > 0.
 	StickyScheduleToStartTimeout time.Duration `yaml:"stickyScheduleToStartTimeout"`
+	// PauseDecisionPollingAfterWorkflowID, when set with a positive
+	// PauseDecisionPollingDuration, pauses the worker's decision task polling after
+	// the first decision task completion for this workflow ID. This keeps a
+	// subsequent sticky decision task unstarted without depending on worker
+	// concurrency saturation.
+	PauseDecisionPollingAfterWorkflowID string        `yaml:"pauseDecisionPollingAfterWorkflowID"`
+	PauseDecisionPollingDuration        time.Duration `yaml:"pauseDecisionPollingDuration"`
 }
 
 type Cluster struct {

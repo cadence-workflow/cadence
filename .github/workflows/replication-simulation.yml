@@ -60,6 +60,7 @@ jobs:
             ./simulation/replication/run.sh --scenario ${{ matrix.scenario }}
 
       - name: Upload test logs
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: replication-${{ matrix.scenario }}-test.log
