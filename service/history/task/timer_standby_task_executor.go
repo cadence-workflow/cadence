@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/uber/cadence/common/constants"
 	"github.com/uber/cadence/common/log"
 	"github.com/uber/cadence/common/log/tag"
 	"github.com/uber/cadence/common/metrics"
@@ -315,19 +316,6 @@ func (t *timerStandbyTaskExecutor) executeDecisionTimeoutTask(
 	timerTask *persistence.DecisionTimeoutTask,
 ) error {
 
-	// decision schedule to start timer won't be generated for sticky decision,
-	// since sticky is cleared when applying events on passive.
-	// for normal decision, we don't know if a schedule to start timeout timer
-	// is generated or not since it's based on a dynamicconfig. On passive cluster,
-	// a timer task will be generated based on passive cluster's config, however, it
-	// may not match the active cluster.
-	// so we simply ignore the schedule to start timer here as the decision task will be
-	// pushed to matching without any timeout if's not started, and the workflow
-	// can continue execution after failover.
-	if timerTask.TimeoutType == int(types.TimeoutTypeScheduleToStart) {
-		return nil
-	}
-
 	actionFn := func(ctx context.Context, wfContext execution.Context, mutableState execution.MutableState) (interface{}, error) {
 
 		decision, isPending := mutableState.GetDecisionInfo(timerTask.EventID)
@@ -338,6 +326,21 @@ func (t *timerStandbyTaskExecutor) executeDecisionTimeoutTask(
 		ok, err := verifyTaskVersion(t.shard, t.logger, timerTask.DomainID, decision.Version, timerTask.Version, timerTask)
 		if err != nil || !ok {
 			return nil, err
+		}
+
+		if timerTask.TimeoutType == int(types.TimeoutTypeScheduleToStart) {
+			// A ScheduleToStart timer created while this cluster was active is not
+			// recreated by the new active cluster after a failover. If the decision
+			// is still pending and unstarted, keep waiting for replication (and
+			// resend history or discard later) so the timer can fire if the domain
+			// fails back. Started, completed, stale-version, or stale-attempt timers
+			// are safe to acknowledge.
+			if decision.StartedID != constants.EmptyEventID {
+				return nil, nil
+			}
+			if decision.Attempt != timerTask.ScheduleAttempt {
+				return nil, nil
+			}
 		}
 
 		return getHistoryResendInfo(mutableState)
