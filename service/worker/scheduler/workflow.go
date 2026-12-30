@@ -806,7 +806,7 @@ func computeNextRunTime(sched cron.Schedule, now time.Time, spec types.ScheduleS
 // missedFiresResult holds the output of computeMissedFireTimes.
 type missedFiresResult struct {
 	times     []time.Time
-	truncated bool // true if the result was capped at maxCatchUpFires
+	truncated bool // true if more fires exist beyond maxCatchUpFires
 }
 
 // computeMissedFireTimes returns all cron fire times between (lastRun, now].
@@ -817,15 +817,17 @@ func computeMissedFireTimes(sched cron.Schedule, lastRun, now time.Time, spec ty
 	const maxCatchUpFires = 1000
 	var missed []time.Time
 	t := lastRun
-	for len(missed) < maxCatchUpFires {
+	for {
 		next := computeNextRunTime(sched, t, spec)
 		if next.IsZero() || next.After(now) {
 			return missedFiresResult{times: missed, truncated: false}
 		}
+		if len(missed) == maxCatchUpFires {
+			return missedFiresResult{times: missed, truncated: true}
+		}
 		missed = append(missed, next)
 		t = next
 	}
-	return missedFiresResult{times: missed, truncated: true}
 }
 
 // missedRunPolicyResult is the output of applyMissedRunPolicy.
@@ -837,7 +839,7 @@ type missedRunPolicyResult struct {
 // applyMissedRunPolicy is a pure function that determines which missed fires
 // to execute and how many to skip, given the catch-up policy and window.
 // It is separated from processMissedRuns to allow direct unit testing.
-func applyMissedRunPolicy(policy types.ScheduleCatchUpPolicy, window time.Duration, missed []time.Time, now time.Time, logger *zap.Logger) missedRunPolicyResult {
+func applyMissedRunPolicy(policy types.ScheduleCatchUpPolicy, window time.Duration, missed []time.Time, truncated bool, now time.Time, logger *zap.Logger) missedRunPolicyResult {
 	var eligible []time.Time
 	for _, t := range missed {
 		if window <= 0 || now.Sub(t) <= window {
@@ -848,7 +850,8 @@ func applyMissedRunPolicy(policy types.ScheduleCatchUpPolicy, window time.Durati
 
 	switch policy {
 	case types.ScheduleCatchUpPolicyOne:
-		if len(eligible) == 0 {
+		// The most recent fire is in the last batch, so a truncated batch has nothing to fire.
+		if len(eligible) == 0 || truncated {
 			return missedRunPolicyResult{skipped: int64(len(missed))}
 		}
 		return missedRunPolicyResult{
@@ -948,7 +951,7 @@ func processMissedRunsAt(ctx workflow.Context, logger *zap.Logger, scope tally.S
 	if state.UnpauseCatchUpPolicy != types.ScheduleCatchUpPolicyInvalid {
 		effectivePolicy = state.UnpauseCatchUpPolicy
 	}
-	result := applyMissedRunPolicy(effectivePolicy, input.Policies.CatchUpWindow, fires.times, now, logger)
+	result := applyMissedRunPolicy(effectivePolicy, input.Policies.CatchUpWindow, fires.times, fires.truncated, now, logger)
 
 	fired := 0
 	for _, t := range result.toFire {

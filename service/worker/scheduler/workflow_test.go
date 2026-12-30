@@ -278,6 +278,15 @@ func TestSchedulerWorkflowFractionalStartVersion(t *testing.T) {
 }
 
 func TestComputeMissedFireTimes(t *testing.T) {
+	base := time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)
+	minutes := func(n int) []time.Time {
+		times := make([]time.Time, n)
+		for i := range times {
+			times[i] = base.Add(time.Duration(i+1) * time.Minute)
+		}
+		return times
+	}
+
 	tests := []struct {
 		name          string
 		cron          string
@@ -340,6 +349,29 @@ func TestComputeMissedFireTimes(t *testing.T) {
 			lastRun:   time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC),
 			now:       time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC),
 			wantTimes: nil,
+		},
+		{
+			name:      "exactly at the cap - not truncated",
+			cron:      "* * * * *",
+			lastRun:   base,
+			now:       base.Add(1000 * time.Minute),
+			wantTimes: minutes(1000),
+		},
+		{
+			name:          "one past the cap - truncated",
+			cron:          "* * * * *",
+			lastRun:       base,
+			now:           base.Add(1001 * time.Minute),
+			wantTimes:     minutes(1000),
+			wantTruncated: true,
+		},
+		{
+			name:      "cap reached at endTime - not truncated",
+			cron:      "* * * * *",
+			lastRun:   base,
+			now:       base.Add(2000 * time.Minute),
+			spec:      types.ScheduleSpec{EndTime: base.Add(1000 * time.Minute)},
+			wantTimes: minutes(1000),
 		},
 	}
 
@@ -412,7 +444,7 @@ func TestCatchUpOrchestration(t *testing.T) {
 			require.False(t, fires.truncated)
 			require.Equal(t, 4, len(fires.times)) // 11:00, 12:00, 13:00, 14:00
 
-			result := applyMissedRunPolicy(tt.policy, tt.window, fires.times, now, testLogger)
+			result := applyMissedRunPolicy(tt.policy, tt.window, fires.times, fires.truncated, now, testLogger)
 			assert.Equal(t, tt.wantFiredCount, len(result.toFire), "fired count")
 			assert.Equal(t, tt.wantSkipped, result.skipped, "skipped count")
 
@@ -493,7 +525,7 @@ func TestApplyMissedRunPolicy(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := applyMissedRunPolicy(tt.policy, tt.window, fires, now, testLogger)
+			got := applyMissedRunPolicy(tt.policy, tt.window, fires, false, now, testLogger)
 			assert.Equal(t, tt.wantToFire, got.toFire)
 			assert.Equal(t, tt.wantSkipped, got.skipped)
 		})
@@ -1664,6 +1696,114 @@ func TestProcessMissedRunsAt_PauseUnpause_MultiBatch(t *testing.T) {
 	firedC2, ok := findCounter(scope2.Snapshot().Counters(), SchedulerMissedFiredCountPerDomain, map[string]string{})
 	require.True(t, ok)
 	assert.Equal(t, int64(5), firedC2.Value(), "second batch fires the remaining 5")
+}
+
+// TestProcessMissedRunsAt_ScanCap verifies that a catch-up pass over more fires
+// than computeMissedFireTimes returns at once applies the policy to the whole
+// pass, not to each batch.
+func TestProcessMissedRunsAt_ScanCap(t *testing.T) {
+	base := time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name        string
+		policy      types.ScheduleCatchUpPolicy
+		override    types.ScheduleCatchUpPolicy
+		window      time.Duration
+		missed      int
+		wantBatches int
+		wantFired   int64
+		wantSkipped int64
+	}{
+		{
+			name:        "One at the cap",
+			policy:      types.ScheduleCatchUpPolicyOne,
+			missed:      1000,
+			wantBatches: 1,
+			wantFired:   1,
+			wantSkipped: 999,
+		},
+		{
+			name:        "One past the cap",
+			policy:      types.ScheduleCatchUpPolicyOne,
+			missed:      1001,
+			wantBatches: 2,
+			wantFired:   1,
+			wantSkipped: 1000,
+		},
+		{
+			name:        "One over several batches",
+			policy:      types.ScheduleCatchUpPolicyOne,
+			missed:      2500,
+			wantBatches: 3,
+			wantFired:   1,
+			wantSkipped: 2499,
+		},
+		{
+			name:        "One from the unpause override",
+			policy:      types.ScheduleCatchUpPolicySkip,
+			override:    types.ScheduleCatchUpPolicyOne,
+			missed:      2500,
+			wantBatches: 3,
+			wantFired:   1,
+			wantSkipped: 2499,
+		},
+		{
+			name:        "One with a window that starts in the second batch",
+			policy:      types.ScheduleCatchUpPolicyOne,
+			window:      1000 * time.Minute,
+			missed:      2500,
+			wantBatches: 3,
+			wantFired:   1,
+			wantSkipped: 2499,
+		},
+		{
+			name:        "Skip over several batches",
+			policy:      types.ScheduleCatchUpPolicySkip,
+			missed:      2500,
+			wantBatches: 3,
+			wantSkipped: 2500,
+		},
+		{
+			name:        "All over several batches",
+			policy:      types.ScheduleCatchUpPolicyAll,
+			missed:      2500,
+			wantBatches: 5, // limited by maxActivitiesPerExecution
+			wantFired:   2500,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sched := mustParseCron(t, "* * * * *")
+			input := &SchedulerWorkflowInput{
+				Spec: types.ScheduleSpec{CronExpression: "* * * * *"},
+				Policies: types.SchedulePolicies{
+					CatchUpPolicy: tt.policy,
+					CatchUpWindow: tt.window,
+				},
+			}
+			state := &SchedulerWorkflowState{CreateTime: base, UnpauseCatchUpPolicy: tt.override}
+			now := base.Add(time.Duration(tt.missed) * time.Minute)
+			scope := tally.NewTestScope("", nil)
+
+			batches := 0
+			for more := true; more; batches++ {
+				require.Less(t, batches, 10, "catch-up does not finish")
+				budget := maxActivitiesPerExecution
+				more = processMissedRunsAt(nil, testLogger, scope, sched, input, state, catchUpWatermark(state), now, &budget)
+			}
+
+			var fired int64
+			if c, ok := findCounter(scope.Snapshot().Counters(), SchedulerMissedFiredCountPerDomain, map[string]string{}); ok {
+				fired = c.Value()
+			}
+			assert.Equal(t, tt.wantBatches, batches)
+			assert.Equal(t, tt.wantFired, fired)
+			assert.Equal(t, tt.wantSkipped, state.SkippedRuns)
+			assert.Equal(t, now, state.LastProcessedTime)
+			assert.Equal(t, types.ScheduleCatchUpPolicyInvalid, state.UnpauseCatchUpPolicy)
+		})
+	}
 }
 
 // noopChannel is a workflow.Channel whose ReceiveAsync always returns false (no pending signal).
