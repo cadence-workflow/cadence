@@ -181,6 +181,12 @@ type SchedulerWorkflowInput struct {
 	State            SchedulerWorkflowState  `json:"state"`
 }
 
+// ReplacedSpec is a spec that an update replaced while it had missed fires.
+type ReplacedSpec struct {
+	Spec       types.ScheduleSpec `json:"spec"`       // EndTime is not after the update
+	ReplacedAt time.Time          `json:"replacedAt"` // catch-up for the current spec starts here
+}
+
 // SchedulerWorkflowState is the mutable runtime state that survives ContinueAsNew.
 type SchedulerWorkflowState struct {
 	Paused            bool              `json:"paused"`
@@ -189,6 +195,7 @@ type SchedulerWorkflowState struct {
 	Deleted           bool              `json:"-"`                           // transient flag, not persisted across ContinueAsNew
 	LastRunTime       time.Time         `json:"lastRunTime,omitempty"`       // most recent scheduled run time the workflow has processed
 	LastProcessedTime time.Time         `json:"lastProcessedTime,omitempty"` // catch-up watermark: latest missed fire we've processed (fired or skipped)
+	ReplacedSpec      *ReplacedSpec     `json:"replacedSpec,omitempty"`      // spec with missed fires that an update replaced before catch-up handled them
 	NextRunTime       time.Time         `json:"nextRunTime,omitempty"`
 	TotalRuns         int64             `json:"totalRuns"`
 	MissedRuns        int64             `json:"missedRuns"`

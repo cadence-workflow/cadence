@@ -224,6 +224,7 @@ func SchedulerWorkflow(ctx workflow.Context, input SchedulerWorkflowInput) error
 		}
 
 		previousPaused := state.Paused
+		previousSpec := input.Spec
 		changed, timerFired, watcherDone := applyAllInputs(ctx, logger, scope, timerFuture, watcherFuture, chs, state, &input)
 
 		if timerCancel != nil {
@@ -260,6 +261,10 @@ func SchedulerWorkflow(ctx workflow.Context, input SchedulerWorkflowInput) error
 		// paths (backfill and drain) where many fires occur in a tight loop.
 		if timerFired && !state.Paused {
 			processScheduleFire(ctx, logger, scope, &input, state, state.NextRunTime, TriggerSourceSchedule, input.Policies.OverlapPolicy, "")
+		}
+
+		if fireTimesChanged(previousSpec, input.Spec) {
+			endCatchUpPeriod(sched, previousSpec, state, workflow.Now(ctx))
 		}
 
 		if changed || state.Iterations >= maxIterationsBeforeContinueAsNew {
@@ -885,13 +890,61 @@ func processMissedRuns(ctx workflow.Context, logger *zap.Logger, scope tally.Sco
 	if state.Paused || watermark.IsZero() {
 		return false
 	}
-	return processMissedRunsAt(ctx, logger, scope, sched, input, state, watermark, workflow.Now(ctx), budget)
+	now := workflow.Now(ctx)
+	if replaced := state.ReplacedSpec; replaced != nil {
+		oldSched, err := cron.ParseStandard(replaced.Spec.CronExpression)
+		if err != nil {
+			// Unreachable: the spec was in use before the update.
+			logger.Error("invalid cron expression in replaced spec", zap.String("cron", replaced.Spec.CronExpression), zap.Error(err))
+		} else {
+			oldInput := *input
+			oldInput.Spec = replaced.Spec
+			// The per-unpause override covers the catch-up of both specs.
+			override := state.UnpauseCatchUpPolicy
+			if processMissedRunsAt(ctx, logger, scope, oldSched, &oldInput, state, watermark, now, budget) {
+				return true
+			}
+			state.UnpauseCatchUpPolicy = override
+		}
+		state.LastProcessedTime = replaced.ReplacedAt
+		state.ReplacedSpec = nil
+		watermark = catchUpWatermark(state)
+	}
+	return processMissedRunsAt(ctx, logger, scope, sched, input, state, watermark, now, budget)
+}
+
+// fireTimesChanged reports whether two specs can have different fire times.
+func fireTimesChanged(a, b types.ScheduleSpec) bool {
+	return a.CronExpression != b.CronExpression || !a.StartTime.Equal(b.StartTime) || !a.EndTime.Equal(b.EndTime)
+}
+
+// endCatchUpPeriod is called when an update replaces the spec. Without it, the
+// next execution would apply the new spec to the time before the update and
+// treat fires that were never scheduled as missed.
+// If the old spec has missed fires, it is kept so that the next catch-up handles
+// them first. Otherwise the watermark moves to the update.
+func endCatchUpPeriod(oldSched cron.Schedule, oldSpec types.ScheduleSpec, state *SchedulerWorkflowState, now time.Time) {
+	if state.ReplacedSpec != nil {
+		// Catch-up only stays pending while the schedule is paused, so oldSpec
+		// was never active and has no missed fires.
+		state.ReplacedSpec.ReplacedAt = now
+		return
+	}
+	next := computeNextRunTime(oldSched, catchUpWatermark(state), oldSpec)
+	if next.IsZero() || next.After(now) {
+		state.LastProcessedTime = now
+		return
+	}
+	if oldSpec.EndTime.IsZero() || oldSpec.EndTime.After(now) {
+		oldSpec.EndTime = now
+	}
+	state.ReplacedSpec = &ReplacedSpec{Spec: oldSpec, ReplacedAt: now}
 }
 
 // catchUpWatermark returns the high-water mark for catch-up fire computation:
 // the most recent timestamp the scheduler is known to have already attempted.
 // We take max(LastProcessedTime, LastRunTime) because LastProcessedTime is
-// only advanced by catch-up itself, while LastRunTime is advanced on every
+// only advanced by catch-up and spec updates, while LastRunTime is advanced on every
 // fire (live or buffered). Using only LastProcessedTime would let catch-up
 // recompute fire times for fires that already happened (or were buffered
 // under BUFFER), which deduplicates server-side via WorkflowID/RequestID but
