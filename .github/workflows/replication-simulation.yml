@@ -38,6 +38,7 @@ jobs:
           - child_failover_stale_branch_running
           - clusterredirection
           - default
+          - stickydecisionfailover
 
     steps:
       - name: Checkout

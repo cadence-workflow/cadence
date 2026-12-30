@@ -746,31 +746,34 @@ func (s *timerStandbyTaskExecutorSuite) TestProcessDecisionTimeout_Pending_Activ
 
 func (s *timerStandbyTaskExecutorSuite) TestProcessDecisionTimeout_ScheduleToStartTimer() {
 
-	execution := types.WorkflowExecution{
-		WorkflowID: "some random workflow ID",
-		RunID:      uuid.New(),
-	}
+	workflowExecution, mutableState, err := test.StartWorkflow(s.T(), s.mockShard, s.domainID)
+	s.NoError(err)
 
-	decisionScheduleID := int64(16384)
+	di := test.AddDecisionTaskScheduledEvent(mutableState)
 
 	timerTask := s.newTimerTaskFromInfo(&persistence.DecisionTimeoutTask{
 		WorkflowIdentifier: persistence.WorkflowIdentifier{
 			DomainID:   s.domainID,
-			WorkflowID: execution.GetWorkflowID(),
-			RunID:      execution.GetRunID(),
+			WorkflowID: workflowExecution.GetWorkflowID(),
+			RunID:      workflowExecution.GetRunID(),
 		},
 		TaskData: persistence.TaskData{
 			Version:             s.version,
 			TaskID:              int64(100),
 			VisibilityTimestamp: s.timeSource.Now(),
 		},
-		TimeoutType: int(types.TimeoutTypeScheduleToStart),
-		EventID:     decisionScheduleID,
+		TimeoutType:     int(types.TimeoutTypeScheduleToStart),
+		EventID:         di.ScheduleID,
+		ScheduleAttempt: di.Attempt,
 	})
 
+	persistenceMutableState, err := test.CreatePersistenceMutableState(s.T(), mutableState, di.ScheduleID, di.Version)
+	s.NoError(err)
+	s.mockExecutionMgr.On("GetWorkflowExecution", mock.Anything, mock.Anything).Return(&persistence.GetWorkflowExecutionResponse{State: persistenceMutableState}, nil).Once()
+
 	s.mockShard.SetCurrentTime(s.clusterName, s.timeSource.Now())
-	_, err := s.timerStandbyTaskExecutor.Execute(timerTask)
-	s.Equal(nil, err)
+	_, err = s.timerStandbyTaskExecutor.Execute(timerTask)
+	s.True(isRedispatchErr(err))
 }
 
 func (s *timerStandbyTaskExecutorSuite) TestProcessDecisionTimeout_Success() {
@@ -1279,4 +1282,215 @@ func (s *timerStandbyTaskExecutorSuite) TestTransferTaskTimeout() {
 		},
 	})
 	s.timerStandbyTaskExecutor.Execute(deleteHistoryEventTask)
+}
+
+func TestTimerStandbyTaskExecutor_DecisionScheduleToStart(t *testing.T) {
+	domainID := constants.TestDomainID
+	clusterName := cluster.TestAlternativeClusterName
+	version := constants.TestGlobalDomainEntry.GetFailoverVersion()
+
+	type testCase struct {
+		name               string
+		sticky             bool
+		started            bool
+		completed          bool
+		versionMismatch    bool
+		attemptMismatch    bool
+		wantWaitForHistory bool
+	}
+
+	testCases := []testCase{
+		{
+			name:               "sticky pending unstarted decision waits for replication",
+			sticky:             true,
+			wantWaitForHistory: true,
+		},
+		{
+			name:               "non-sticky pending unstarted decision waits for replication",
+			wantWaitForHistory: true,
+		},
+		{
+			name:    "already started decision is acknowledged",
+			started: true,
+		},
+		{
+			name:      "completed decision is acknowledged",
+			completed: true,
+		},
+		{
+			name:            "version mismatch is acknowledged",
+			versionMismatch: true,
+		},
+		{
+			name:            "attempt mismatch is acknowledged",
+			attemptMismatch: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			controller := gomock.NewController(t)
+			cfg := config.NewForTest()
+			cfg.HistoryTaskDLQMode = func(string) string { return constants.HistoryTaskDLQModeEnabled }
+			timeSource := clock.NewMockedTimeSource()
+
+			mockShard := shard.NewTestContext(
+				t,
+				controller,
+				&persistence.ShardInfo{
+					RangeID:          1,
+					TransferAckLevel: 0,
+				},
+				cfg,
+			)
+			defer mockShard.Finish(t)
+
+			mockShard.SetEventsCache(events.NewCache(
+				mockShard.GetShardID(),
+				mockShard.GetHistoryManager(),
+				cfg,
+				mockShard.GetLogger(),
+				mockShard.GetMetricsClient(),
+				mockShard.GetDomainCache(),
+			))
+			mockShard.Resource.TimeSource = timeSource
+
+			mockEngine := engine.NewMockEngine(controller)
+			mockEngine.EXPECT().NotifyNewHistoryEvent(gomock.Any()).AnyTimes()
+			mockEngine.EXPECT().NotifyNewTransferTasks(gomock.Any()).AnyTimes()
+			mockEngine.EXPECT().NotifyNewTimerTasks(gomock.Any()).AnyTimes()
+			mockEngine.EXPECT().NotifyNewReplicationTasks(gomock.Any()).AnyTimes()
+			mockShard.SetEngine(mockEngine)
+
+			mockDomainCache := mockShard.Resource.DomainCache
+			mockDomainCache.EXPECT().GetDomainByID(domainID).Return(constants.TestGlobalDomainEntry, nil).AnyTimes()
+			mockDomainCache.EXPECT().GetDomainName(domainID).Return(constants.TestDomainName, nil).AnyTimes()
+			mockShard.Resource.ActiveClusterMgr.EXPECT().GetActiveClusterInfoByWorkflow(
+				gomock.Any(),
+				domainID,
+				gomock.Any(),
+				gomock.Any(),
+			).Return(&types.ActiveClusterInfo{
+				ActiveClusterName: constants.TestGlobalDomainEntry.GetReplicationConfig().ActiveClusterName,
+				FailoverVersion:   constants.TestGlobalDomainEntry.GetFailoverVersion(),
+			}, nil).AnyTimes()
+
+			mockNDCHistoryResender := ndc.NewMockHistoryResender(controller)
+			dlqWriter := &mockDLQWriter{}
+			executor := NewTimerStandbyTaskExecutor(
+				mockShard,
+				nil,
+				execution.NewCache(mockShard),
+				mockNDCHistoryResender,
+				mockShard.GetLogger(),
+				mockShard.GetMetricsClient(),
+				clusterName,
+				cfg,
+				dlqWriter,
+			).(*timerStandbyTaskExecutor)
+			executor.getRemoteClusterNameFn = func(context.Context, persistence.Task) (string, error) {
+				return clusterName, nil
+			}
+
+			workflowExecution, mutableState, decisionScheduleID, lastEventID, lastEventVersion := setupStandbyDecisionWorkflow(t, mockShard, domainID, tc.sticky)
+			decisionVersion := version
+			taskVersion := version
+			taskAttempt := int64(0)
+			if mutableState != nil && !tc.completed {
+				decision, ok := mutableState.GetDecisionInfo(decisionScheduleID)
+				require.True(t, ok)
+				decisionVersion = decision.Version
+			}
+			switch {
+			case tc.started:
+				startedEvent := test.AddDecisionTaskStartedEvent(mutableState, decisionScheduleID, mutableState.GetExecutionInfo().TaskList, uuid.New())
+				lastEventID = startedEvent.ID
+				lastEventVersion = startedEvent.Version
+			case tc.completed:
+				var decisionCompletionID int64
+				workflowExecution, mutableState, decisionCompletionID, _ = test.SetupWorkflowWithCompletedDecision(t, mockShard, domainID)
+				decisionScheduleID = mutableState.GetPreviousStartedEventID() - 1
+				lastEventID = decisionCompletionID
+				lastEventVersion = mutableState.GetCurrentVersion()
+			case tc.versionMismatch:
+				taskVersion = decisionVersion + 1
+			case tc.attemptMismatch:
+				mutableState.GetExecutionInfo().DecisionAttempt = 1
+				taskAttempt = 0
+			}
+
+			timerTask := NewHistoryTask(mockShard, &persistence.DecisionTimeoutTask{
+				WorkflowIdentifier: persistence.WorkflowIdentifier{
+					DomainID:   domainID,
+					WorkflowID: workflowExecution.GetWorkflowID(),
+					RunID:      workflowExecution.GetRunID(),
+				},
+				TaskData: persistence.TaskData{
+					Version:             taskVersion,
+					TaskID:              int64(100),
+					VisibilityTimestamp: timeSource.Now(),
+				},
+				TimeoutType:     int(types.TimeoutTypeScheduleToStart),
+				EventID:         decisionScheduleID,
+				ScheduleAttempt: taskAttempt,
+			}, QueueTypeStandbyTimer, mockShard.GetLogger(), nil, nil, nil, nil, nil)
+
+			persistenceMutableState, err := test.CreatePersistenceMutableState(t, mutableState, lastEventID, lastEventVersion)
+			require.NoError(t, err)
+			mockShard.Resource.ExecutionMgr.On(
+				"GetWorkflowExecution",
+				mock.Anything,
+				mock.Anything,
+			).Return(&persistence.GetWorkflowExecutionResponse{State: persistenceMutableState}, nil).Once()
+
+			mockShard.SetCurrentTime(clusterName, timeSource.Now())
+			_, err = executor.Execute(timerTask)
+			if !tc.wantWaitForHistory {
+				require.NoError(t, err)
+				require.Empty(t, dlqWriter.calls)
+				return
+			}
+
+			require.True(t, isRedispatchErr(err), "expected first attempt to wait for history, got %v", err)
+
+			mockShard.SetCurrentTime(clusterName, timeSource.Now().Add(
+				cfg.StandbyTaskMissingEventsResendDelay()+
+					(cfg.StandbyTaskMissingEventsDiscardDelay()-cfg.StandbyTaskMissingEventsResendDelay())/2,
+			))
+			mockNDCHistoryResender.EXPECT().SendSingleWorkflowHistory(
+				clusterName,
+				domainID,
+				workflowExecution.GetWorkflowID(),
+				workflowExecution.GetRunID(),
+				common.Int64Ptr(lastEventID),
+				common.Int64Ptr(lastEventVersion),
+				nil,
+				nil,
+			).Return(nil).Times(1)
+			_, err = executor.Execute(timerTask)
+			require.True(t, isRedispatchErr(err), "expected resend attempt to wait for history, got %v", err)
+
+			mockShard.SetCurrentTime(clusterName, timeSource.Now().Add(cfg.StandbyTaskMissingEventsDiscardDelay()*2))
+			_, err = executor.Execute(timerTask)
+			require.NoError(t, err)
+			require.Len(t, dlqWriter.calls, 1)
+		})
+	}
+}
+
+func setupStandbyDecisionWorkflow(
+	t *testing.T,
+	mockShard *shard.TestContext,
+	domainID string,
+	sticky bool,
+) (types.WorkflowExecution, execution.MutableState, int64, int64, int64) {
+	workflowExecution, mutableState, err := test.StartWorkflow(t, mockShard, domainID)
+	require.NoError(t, err)
+	if sticky {
+		executionInfo := mutableState.GetExecutionInfo()
+		executionInfo.StickyTaskList = "sticky-task-list"
+		executionInfo.StickyScheduleToStartTimeout = 10
+	}
+	decisionInfo := test.AddDecisionTaskScheduledEvent(mutableState)
+	return workflowExecution, mutableState, decisionInfo.ScheduleID, decisionInfo.ScheduleID, decisionInfo.Version
 }

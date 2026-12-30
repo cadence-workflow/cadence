@@ -103,6 +103,16 @@ func main() {
 			Schedule:   apiv1.NewScheduleAPIYARPCClient(clientConfig),
 		},
 	)
+	if cluster.Workers != nil &&
+		cluster.Workers.PauseDecisionPollingAfterWorkflowID != "" &&
+		cluster.Workers.PauseDecisionPollingDuration > 0 {
+		cadenceClient = newPausingWorkflowServiceClient(
+			cadenceClient,
+			cluster.Workers.PauseDecisionPollingAfterWorkflowID,
+			cluster.Workers.PauseDecisionPollingDuration,
+			logger,
+		)
+	}
 
 	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		if atomic.LoadInt32(&ready) == int32(len(simCfg.Domains)) {
@@ -128,6 +138,13 @@ func main() {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
 
+	if !cluster.WorkersEnabled() {
+		logger.Info("Workers are disabled for cluster. Waiting for SIGINT or SIGTERM", zap.String("cluster", *clusterName))
+		sig := <-sigs
+		logger.Sugar().Infof("Received signal: %v so terminating", sig)
+		return
+	}
+
 	// Create a slice to hold the started workers
 	var workers []worker.Worker
 
@@ -136,6 +153,9 @@ func main() {
 			Identity:     simTypes.WorkerIdentityFor(*clusterName, domainName),
 			Logger:       logger,
 			MetricsScope: tally.NewTestScope(simTypes.TasklistName, map[string]string{"cluster": *clusterName}),
+		}
+		if cluster.Workers != nil && cluster.Workers.StickyScheduleToStartTimeout > 0 {
+			workerOptions.StickyScheduleToStartTimeout = cluster.Workers.StickyScheduleToStartTimeout
 		}
 
 		w := worker.New(

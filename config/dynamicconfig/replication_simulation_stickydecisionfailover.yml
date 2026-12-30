@@ -1,0 +1,23 @@
+# This file is used as dynamicconfig override for "stickydecisionfailover" replication simulation scenario configured via simulation/replication/testdata/replication_simulation_stickydecisionfailover.yaml
+system.writeVisibilityStoreName:
+  - value: "db"
+system.readVisibilityStoreName:
+  - value: "db"
+history.replicatorTaskBatchSize:
+  - value: 25
+    constraints: {}
+frontend.failoverCoolDown:
+  - value: 5s
+history.ReplicationTaskProcessorStartWait: # repl task processor sleeps this much before processing received messages (registered default is 0)
+  - value: 10ms
+# Move queue ack levels quickly so the decision transfer task is fully retired
+# before the failover and the standby ScheduleToStart timer is processed while
+# cluster0 is standby.
+history.transferProcessorMaxPollInterval: # default is 1m
+  - value: 1s
+history.transferProcessorUpdateAckInterval: # default is 30s
+  - value: 1s
+history.timerProcessorMaxPollInterval: # default is 5m
+  - value: 1s
+history.timerProcessorUpdateAckInterval: # default is 30s
+  - value: 1s

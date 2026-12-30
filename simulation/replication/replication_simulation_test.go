@@ -100,6 +100,8 @@ func TestReplicationSimulation(t *testing.T) {
 			err = validate(t, op, simCfg, sim)
 		case simTypes.ReplicationSimulationOperationQueryWorkflow:
 			err = queryWorkflow(t, op, simCfg, sim)
+		case simTypes.ReplicationSimulationOperationSignalWorkflow:
+			err = signalWorkflow(t, op, simCfg, sim)
 		case simTypes.ReplicationSimulationOperationSignalWithStartWorkflow:
 			err = signalWithStartWorkflow(t, op, simCfg, sim)
 		case simTypes.ReplicationSimulationOperationValidateWorkflowReplication:
@@ -351,6 +353,42 @@ func queryWorkflow(t *testing.T, op *simTypes.Operation, simCfg *simTypes.Replic
 	return nil
 }
 
+func signalWorkflow(
+	t *testing.T,
+	op *simTypes.Operation,
+	simCfg *simTypes.ReplicationSimulationConfig,
+	sim *simTypes.ReplicationSimulation,
+) error {
+	t.Helper()
+
+	simTypes.Logf(t, "Signaling workflow: %s on domain %s on cluster: %s", op.WorkflowID, op.Domain, op.Cluster)
+
+	executionRequest := &types.WorkflowExecution{WorkflowID: op.WorkflowID}
+	if op.RunIDKey != "" {
+		if runID, err := sim.GetRunID(op.RunIDKey); err == nil && runID != "" {
+			executionRequest.RunID = runID
+		} else {
+			return fmt.Errorf("runIDKey %s specified but no RunID found in registry", op.RunIDKey)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := simCfg.MustGetFrontendClient(t, op.Cluster).SignalWorkflowExecution(ctx, &types.SignalWorkflowExecutionRequest{
+		Domain:            op.Domain,
+		WorkflowExecution: executionRequest,
+		SignalName:        op.SignalName,
+		Input:             mustJSON(t, op.SignalInput),
+		RequestID:         uuid.New(),
+	})
+	if err != nil {
+		return err
+	}
+
+	simTypes.Logf(t, "Signaled workflow: %s on domain: %s on cluster: %s", op.WorkflowID, op.Domain, op.Cluster)
+	return nil
+}
+
 func signalWithStartWorkflow(
 	t *testing.T,
 	op *simTypes.Operation,
@@ -440,6 +478,25 @@ func validate(
 		})
 	if err != nil {
 		return err
+	}
+
+	if op.Want.PendingDecisionState != "" {
+		var wantState types.PendingDecisionState
+		switch op.Want.PendingDecisionState {
+		case "scheduled":
+			wantState = types.PendingDecisionStateScheduled
+		case "started":
+			wantState = types.PendingDecisionStateStarted
+		default:
+			return fmt.Errorf("unsupported pendingDecisionState %q in scenario config", op.Want.PendingDecisionState)
+		}
+		if resp.PendingDecision == nil || resp.PendingDecision.State == nil {
+			return fmt.Errorf("workflow %s on cluster %s has no pending decision, expected %s", op.WorkflowID, op.Cluster, wantState)
+		}
+		if *resp.PendingDecision.State != wantState {
+			return fmt.Errorf("pending decision of workflow %s on cluster %s is in state %s, expected %s", op.WorkflowID, op.Cluster, *resp.PendingDecision.State, wantState)
+		}
+		simTypes.Logf(t, "Validated pending decision of workflow %s on cluster %s: state %s", op.WorkflowID, op.Cluster, *resp.PendingDecision.State)
 	}
 
 	workflowStatus := resp.GetWorkflowExecutionInfo().GetCloseStatus()

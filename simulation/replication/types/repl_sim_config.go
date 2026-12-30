@@ -49,6 +49,7 @@ const (
 	ReplicationSimulationOperationChangeActiveClusters        ReplicationSimulationOperation = "change_active_clusters"
 	ReplicationSimulationOperationValidate                    ReplicationSimulationOperation = "validate"
 	ReplicationSimulationOperationQueryWorkflow               ReplicationSimulationOperation = "query_workflow"
+	ReplicationSimulationOperationSignalWorkflow              ReplicationSimulationOperation = "signal_workflow"
 	ReplicationSimulationOperationSignalWithStartWorkflow     ReplicationSimulationOperation = "signal_with_start_workflow"
 	ReplicationSimulationOperationValidateWorkflowReplication ReplicationSimulationOperation = "validate_workflow_replication"
 	ReplicationSimulationOperationValidatePendingActivity     ReplicationSimulationOperation = "validate_pending_activity"
@@ -150,13 +151,36 @@ type Validation struct {
 	// SCHEDULED state at attempt > 0 past its scheduled time, i.e. any recorded
 	// activity retry has actually been dispatched to a worker.
 	ActivityDispatched *bool `yaml:"activityDispatched"`
+	// PendingDecisionState asserts the workflow has a pending decision in the
+	// given state. Supported values: "scheduled", "started".
+	PendingDecisionState string `yaml:"pendingDecisionState"`
+}
+
+type WorkerConfig struct {
+	// Disabled keeps the worker process alive and healthy without starting any
+	// workflow or activity workers for the cluster.
+	Disabled bool `yaml:"disabled"`
+	// StickyScheduleToStartTimeout overrides the SDK default (5s) when > 0.
+	StickyScheduleToStartTimeout time.Duration `yaml:"stickyScheduleToStartTimeout"`
+	// PauseDecisionPollingAfterWorkflowID, when set with a positive
+	// PauseDecisionPollingDuration, pauses the worker's decision task polling after
+	// the first decision task completion for this workflow ID. This keeps a
+	// subsequent sticky decision task unstarted without depending on worker
+	// concurrency saturation.
+	PauseDecisionPollingAfterWorkflowID string        `yaml:"pauseDecisionPollingAfterWorkflowID"`
+	PauseDecisionPollingDuration        time.Duration `yaml:"pauseDecisionPollingDuration"`
 }
 
 type Cluster struct {
-	GRPCEndpoint string `yaml:"grpcEndpoint"`
+	GRPCEndpoint string        `yaml:"grpcEndpoint"`
+	Workers      *WorkerConfig `yaml:"workers"`
 
 	AdminClient    admin.Client    `yaml:"-"`
 	FrontendClient frontend.Client `yaml:"-"`
+}
+
+func (c *Cluster) WorkersEnabled() bool {
+	return c == nil || c.Workers == nil || !c.Workers.Disabled
 }
 
 func LoadConfig() (*ReplicationSimulationConfig, error) {
