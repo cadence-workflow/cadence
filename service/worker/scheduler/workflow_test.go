@@ -965,6 +965,248 @@ func TestHandleUpdate(t *testing.T) {
 	})
 }
 
+// TestUpdateCatchUp runs an update through ContinueAsNew: the next execution
+// must not catch up on ticks that the updated spec has before the update.
+func TestUpdateCatchUp(t *testing.T) {
+	midnight := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	at := func(hour, minute int) time.Time {
+		return midnight.Add(time.Duration(hour)*time.Hour + time.Duration(minute)*time.Minute)
+	}
+	updateTime := at(15, 30)
+	daily := types.ScheduleSpec{CronExpression: "0 0 * * *"}
+	hourly := types.ScheduleSpec{CronExpression: "0 * * * *"}
+	withTimes := func(spec types.ScheduleSpec, start, end time.Time) *types.ScheduleSpec {
+		spec.StartTime, spec.EndTime = start, end
+		return &spec
+	}
+
+	tests := []struct {
+		name   string
+		spec   types.ScheduleSpec
+		policy types.ScheduleCatchUpPolicy
+		window time.Duration
+		state  SchedulerWorkflowState
+		update UpdateSignal
+		// unpause sends an unpause with catch-up policy ALL together with the update.
+		unpause bool
+		// resumeAfter is the time from the update to the next execution.
+		resumeAfter time.Duration
+		wantFires   int64
+		wantSkipped int64
+		wantLastRun time.Time
+	}{
+		{
+			name:        "new cron does not fire for ticks before the update",
+			spec:        daily,
+			policy:      types.ScheduleCatchUpPolicyAll,
+			state:       SchedulerWorkflowState{LastRunTime: midnight},
+			update:      UpdateSignal{Spec: &hourly},
+			wantLastRun: midnight,
+		},
+		{
+			name:        "new cron does not skip ticks before the update",
+			spec:        daily,
+			policy:      types.ScheduleCatchUpPolicySkip,
+			state:       SchedulerWorkflowState{LastRunTime: midnight},
+			update:      UpdateSignal{Spec: &hourly},
+			wantLastRun: midnight,
+		},
+		{
+			name:        "new cron catches up on ticks after the update",
+			spec:        daily,
+			policy:      types.ScheduleCatchUpPolicyAll,
+			state:       SchedulerWorkflowState{LastRunTime: midnight},
+			update:      UpdateSignal{Spec: &hourly},
+			resumeAfter: 2 * time.Hour,
+			wantFires:   2,
+			wantLastRun: at(17, 0),
+		},
+		{
+			name:   "start time moved into the past does not fire for ticks before the update",
+			spec:   *withTimes(hourly, at(48, 0), time.Time{}),
+			policy: types.ScheduleCatchUpPolicyAll,
+			update: UpdateSignal{Spec: withTimes(hourly, midnight, time.Time{})},
+		},
+		{
+			name:        "paused schedule catches up on the old cron before the update and the new cron after it",
+			spec:        types.ScheduleSpec{CronExpression: "0 */6 * * *"},
+			policy:      types.ScheduleCatchUpPolicyAll,
+			state:       SchedulerWorkflowState{LastRunTime: midnight, Paused: true},
+			update:      UpdateSignal{Spec: &hourly},
+			resumeAfter: time.Hour,
+			wantFires:   3, // 06:00 and 12:00 of the old cron, 16:00 of the new one
+			wantLastRun: at(16, 0),
+		},
+		{
+			name:        "end time moved on a paused schedule does not fire for ticks before the update",
+			spec:        *withTimes(hourly, time.Time{}, at(2, 0)),
+			policy:      types.ScheduleCatchUpPolicyAll,
+			state:       SchedulerWorkflowState{LastRunTime: at(2, 0), Paused: true},
+			update:      UpdateSignal{Spec: withTimes(hourly, time.Time{}, at(72, 0))},
+			wantLastRun: at(2, 0),
+		},
+		{
+			name:        "unpause together with an update catches up on the old cron",
+			spec:        types.ScheduleSpec{CronExpression: "0 */6 * * *"},
+			policy:      types.ScheduleCatchUpPolicySkip,
+			state:       SchedulerWorkflowState{LastRunTime: midnight, Paused: true},
+			update:      UpdateSignal{Spec: &hourly},
+			unpause:     true,
+			wantFires:   2,
+			wantLastRun: at(12, 0),
+		},
+		{
+			name:        "missed runs of the old cron beyond one catch-up batch",
+			spec:        types.ScheduleSpec{CronExpression: "* * * * *"},
+			policy:      types.ScheduleCatchUpPolicyAll,
+			window:      time.Hour,
+			state:       SchedulerWorkflowState{LastRunTime: updateTime.Add(-48 * time.Hour), Paused: true},
+			update:      UpdateSignal{Spec: &daily},
+			unpause:     true,
+			wantFires:   61,
+			wantSkipped: 48*60 - 61,
+			wantLastRun: updateTime,
+		},
+		{
+			name:        "same spec keeps the runs missed while paused",
+			spec:        *withTimes(hourly, midnight, time.Time{}),
+			policy:      types.ScheduleCatchUpPolicyAll,
+			state:       SchedulerWorkflowState{LastRunTime: at(12, 0), Paused: true},
+			update:      UpdateSignal{Spec: withTimes(hourly, midnight.In(time.FixedZone("", 3600)), time.Time{})},
+			wantFires:   3,
+			wantLastRun: at(15, 0),
+		},
+		{
+			name:        "policy update keeps the runs missed while paused",
+			spec:        hourly,
+			policy:      types.ScheduleCatchUpPolicySkip,
+			state:       SchedulerWorkflowState{LastRunTime: at(12, 0), Paused: true},
+			update:      UpdateSignal{Policies: &types.SchedulePolicies{CatchUpPolicy: types.ScheduleCatchUpPolicyAll}},
+			wantFires:   3,
+			wantLastRun: at(15, 0),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.state.CreateTime = midnight.Add(-72 * time.Hour)
+			input := SchedulerWorkflowInput{
+				Spec:     tt.spec,
+				Policies: types.SchedulePolicies{CatchUpPolicy: tt.policy, CatchUpWindow: tt.window},
+				State:    tt.state,
+			}
+
+			// Buffer the signals before the scheduler starts, so that it handles
+			// all of them in one decision.
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestWorkflowEnvironment()
+			env.SetStartTime(updateTime.Add(-time.Minute))
+			env.RegisterDelayedCallback(func() {
+				if tt.unpause {
+					env.SignalWorkflow(SignalNameUnpause, UnpauseSignal{CatchUpPolicy: types.ScheduleCatchUpPolicyAll})
+				}
+				env.SignalWorkflow(SignalNameUpdate, tt.update)
+			}, time.Second)
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				if err := workflow.Sleep(ctx, time.Minute); err != nil {
+					return err
+				}
+				return SchedulerWorkflow(ctx, input)
+			})
+			input = continuedInput(t, env.GetWorkflowError())
+			if tt.update.Spec != nil {
+				require.Equal(t, tt.update.Spec.CronExpression, input.Spec.CronExpression)
+			}
+			require.Equal(t, tt.state.Paused && !tt.unpause, input.State.Paused)
+			input.State.Paused = false
+
+			// The action has no StartWorkflow, so each fire counts as a missed run.
+			var desc *ScheduleDescription
+			for desc == nil {
+				env = suite.NewTestWorkflowEnvironment()
+				env.SetStartTime(updateTime.Add(tt.resumeAfter))
+				env.RegisterDelayedCallback(func() {
+					result, err := env.QueryWorkflow(QueryTypeDescribe)
+					require.NoError(t, err)
+					require.NoError(t, result.Get(&desc))
+					env.SignalWorkflow(SignalNameDelete, nil)
+				}, time.Second)
+				env.ExecuteWorkflow(SchedulerWorkflow, input)
+				if err := env.GetWorkflowError(); err != nil {
+					input = continuedInput(t, err)
+				}
+			}
+			assert.Equal(t, tt.wantFires, desc.MissedRuns)
+			assert.Equal(t, tt.wantSkipped, desc.SkippedRuns)
+			assert.Equal(t, tt.wantLastRun, desc.LastRunTime.UTC())
+		})
+	}
+}
+
+func continuedInput(t *testing.T, err error) SchedulerWorkflowInput {
+	var continued *workflow.ContinueAsNewError
+	require.ErrorAs(t, err, &continued)
+	input, ok := continued.Args()[0].(SchedulerWorkflowInput)
+	require.True(t, ok)
+	return input
+}
+
+func TestEndCatchUpPeriod(t *testing.T) {
+	noon := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	hourly := types.ScheduleSpec{CronExpression: "0 * * * *"}
+	until := func(end time.Time) types.ScheduleSpec {
+		return types.ScheduleSpec{CronExpression: hourly.CronExpression, EndTime: end}
+	}
+	pending := &ReplacedSpec{Spec: until(noon.Add(-time.Hour)), ReplacedAt: noon.Add(-time.Hour)}
+
+	for _, tt := range []struct {
+		name          string
+		spec          types.ScheduleSpec
+		lastRun       time.Time
+		replaced      *ReplacedSpec
+		now           time.Time
+		wantProcessed time.Time
+		wantReplaced  *ReplacedSpec
+	}{
+		{
+			name:          "no missed fires",
+			spec:          hourly,
+			lastRun:       noon,
+			now:           noon.Add(time.Minute),
+			wantProcessed: noon.Add(time.Minute),
+		},
+		{
+			name:         "tick is due but its timer has not fired",
+			spec:         hourly,
+			lastRun:      noon.Add(-time.Hour),
+			now:          noon.Add(300 * time.Millisecond),
+			wantReplaced: &ReplacedSpec{Spec: until(noon.Add(300 * time.Millisecond)), ReplacedAt: noon.Add(300 * time.Millisecond)},
+		},
+		{
+			name:         "earlier end time is kept",
+			spec:         until(noon.Add(-time.Hour)),
+			lastRun:      noon.Add(-3 * time.Hour),
+			now:          noon,
+			wantReplaced: &ReplacedSpec{Spec: until(noon.Add(-time.Hour)), ReplacedAt: noon},
+		},
+		{
+			name:         "second update while paused keeps the spec that was active",
+			spec:         types.ScheduleSpec{CronExpression: "* * * * *"},
+			lastRun:      noon.Add(-3 * time.Hour),
+			replaced:     pending,
+			now:          noon,
+			wantReplaced: &ReplacedSpec{Spec: pending.Spec, ReplacedAt: noon},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			state := &SchedulerWorkflowState{LastRunTime: tt.lastRun, ReplacedSpec: tt.replaced}
+			endCatchUpPeriod(mustParseCron(t, tt.spec.CronExpression), tt.spec, state, tt.now)
+			assert.Equal(t, tt.wantProcessed, state.LastProcessedTime)
+			assert.Equal(t, tt.wantReplaced, state.ReplacedSpec)
+		})
+	}
+}
+
 func TestHandleBackfill(t *testing.T) {
 	tests := []struct {
 		name             string
