@@ -894,6 +894,8 @@ func TestWorkflowSizeChecker_failWorkflowSizeExceedsLimit(t *testing.T) {
 		expectFail           bool
 		// expectSizeExceedLimit is the expected value of the history_size_exceed_limit counter.
 		expectSizeExceedLimit int64
+		// expectCountExceedLimit is the expected value of the history_count_exceed_limit counter.
+		expectCountExceedLimit int64
 	}{
 		"no errors": {
 			historyCount:           1,
@@ -947,7 +949,8 @@ func TestWorkflowSizeChecker_failWorkflowSizeExceedsLimit(t *testing.T) {
 				require.Len(t, logEntries, 1)
 				assert.Equal(t, "history size exceeds error limit.", logEntries[0].Message)
 			},
-			expectFail: true,
+			expectFail:             true,
+			expectCountExceedLimit: 1,
 		},
 		"size warn": {
 			historyCount:           1,
@@ -995,8 +998,9 @@ func TestWorkflowSizeChecker_failWorkflowSizeExceedsLimit(t *testing.T) {
 				require.Len(t, logEntries, 1)
 				assert.Equal(t, "history size exceeds error limit.", logEntries[0].Message)
 			},
-			expectFail:            true,
-			expectSizeExceedLimit: 1,
+			expectFail:             true,
+			expectSizeExceedLimit:  1,
+			expectCountExceedLimit: 1,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1040,15 +1044,20 @@ func TestWorkflowSizeChecker_failWorkflowSizeExceedsLimit(t *testing.T) {
 			}
 			assert.Equal(t, tc.expectFail, failed)
 
-			// the counter is emitted only when the history size, not the event count, exceeds the error limit
-			var sizeExceedLimit int64
+			// Each counter is emitted only when its respective error limit is exceeded.
+			var sizeExceedLimit, countExceedLimit int64
 			for _, counter := range metricsScope.Snapshot().Counters() {
-				if counter.Name() == "test.history_size_exceed_limit" {
+				switch counter.Name() {
+				case "test.history_size_exceed_limit":
 					assert.Equal(t, map[string]string{"domain": testDomainName, "operation": "RespondDecisionTaskCompleted"}, counter.Tags())
 					sizeExceedLimit += counter.Value()
+				case "test.history_count_exceed_limit":
+					assert.Equal(t, map[string]string{"domain": testDomainName, "operation": "RespondDecisionTaskCompleted"}, counter.Tags())
+					countExceedLimit += counter.Value()
 				}
 			}
 			assert.Equal(t, tc.expectSizeExceedLimit, sizeExceedLimit)
+			assert.Equal(t, tc.expectCountExceedLimit, countExceedLimit)
 		})
 	}
 }

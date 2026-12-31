@@ -172,6 +172,9 @@ func (c *workflowSizeChecker) failWorkflowSizeExceedsLimit() (bool, error) {
 		if historySize > c.historySizeLimitError {
 			c.metricsScope.IncCounter(metrics.HistorySizeExceedLimit)
 		}
+		if historyCount > c.historyCountLimitError {
+			c.metricsScope.IncCounter(metrics.HistoryCountExceedLimit)
+		}
 		executionInfo := c.mutableState.GetExecutionInfo()
 		c.logger.Error("history size exceeds error limit.",
 			tag.WorkflowDomainName(c.domainName),
