@@ -51,19 +51,19 @@ const cacheDefaultSizeLimit = 1 << 30
 // lru is a concurrent fixed size cache that evicts elements in lru order
 type (
 	lru struct {
-		mut           sync.Mutex
-		byAccess      *list.List
-		byKey         map[interface{}]*list.Element
-		maxCount      int
-		ttl           time.Duration
-		pin           bool
-		rmFunc        RemovedFunc
-		sizeFunc      GetCacheItemSizeFunc
-		maxSize       dynamicproperties.IntPropertyFn
-		currSize      uint64
-		sizeByKey     map[interface{}]uint64
-		isSizeBased   dynamicproperties.BoolPropertyFn
-		activelyEvict bool
+		mut         sync.Mutex
+		byAccess    *list.List
+		byKey       map[interface{}]*list.Element
+		maxCount    int
+		ttl         time.Duration
+		pin         bool
+		rmFunc      RemovedFunc
+		sizeFunc    GetCacheItemSizeFunc
+		maxSize     dynamicproperties.IntPropertyFn
+		currSize    uint64
+		sizeByKey   map[interface{}]uint64
+		isSizeBased dynamicproperties.BoolPropertyFn
+		byExpiry    *list.List // Active TTL caches track writes separately from reads, oldest first.
 		// We use this instead of time.Now() in order to make testing easier
 		timeSource   clock.TimeSource
 		logger       log.Logger
@@ -79,10 +79,11 @@ type (
 	}
 
 	entryImpl struct {
-		key        interface{}
-		createTime time.Time
-		value      interface{}
-		refCount   int
+		key           interface{}
+		createTime    time.Time
+		value         interface{}
+		refCount      int
+		expiryElement *list.Element
 	}
 )
 
@@ -132,6 +133,7 @@ func (it *iteratorImpl) prepareNext() {
 // to the map during iteration can cause a dead lock.
 func (c *lru) Iterator() Iterator {
 	c.mut.Lock()
+	c.evictExpiredItems()
 	iterator := &iteratorImpl{
 		lru:        c,
 		createTime: c.timeSource.Now(),
@@ -166,16 +168,19 @@ func New(opts *Options) Cache {
 	}
 
 	cache := &lru{
-		byAccess:      list.New(),
-		byKey:         make(map[interface{}]*list.Element, opts.InitialCapacity),
-		ttl:           opts.TTL,
-		pin:           opts.Pin,
-		rmFunc:        opts.RemovedFunc,
-		activelyEvict: opts.ActivelyEvict,
-		timeSource:    timeSource,
-		logger:        opts.Logger,
-		isSizeBased:   opts.IsSizeBased,
-		metricsScope:  opts.MetricsScope,
+		byAccess:     list.New(),
+		byKey:        make(map[interface{}]*list.Element, opts.InitialCapacity),
+		ttl:          opts.TTL,
+		pin:          opts.Pin,
+		rmFunc:       opts.RemovedFunc,
+		timeSource:   timeSource,
+		logger:       opts.Logger,
+		isSizeBased:  opts.IsSizeBased,
+		metricsScope: opts.MetricsScope,
+	}
+
+	if opts.ActivelyEvict && opts.TTL != 0 {
+		cache.byExpiry = list.New()
 	}
 
 	if cache.logger == nil {
@@ -295,6 +300,12 @@ func (c *lru) Release(key interface{}) {
 	}
 	entry := elt.Value.(*entryImpl)
 	entry.refCount--
+	if entry.refCount == 0 && c.byExpiry != nil && entry.expiryElement == nil {
+		// The entry expired while pinned and left the expiry list. It is older
+		// than every tracked entry, so it goes back at the front.
+		entry.expiryElement = c.byExpiry.PushFront(elt)
+	}
+	c.evictExpiredItems()
 }
 
 // Size returns the number of entries currently in the lru, useful if cache is not full
@@ -309,17 +320,27 @@ func (c *lru) Size() int {
 
 // evictExpiredItems evicts all items in the cache which are expired
 func (c *lru) evictExpiredItems() {
-	if !c.activelyEvict {
-		return // do nothing if activelyEvict is not set
+	if c.byExpiry == nil {
+		return
 	}
 
 	now := c.timeSource.Now()
-	for elt := c.byAccess.Back(); elt != nil; elt = c.byAccess.Back() {
-		if !c.isEntryExpired(elt.Value.(*entryImpl), now) {
-			// List is sorted by item age, so we can stop as soon as we found first non expired item.
+	for elt := c.byExpiry.Front(); elt != nil; {
+		next := elt.Next()
+		access := elt.Value.(*list.Element)
+		entry := access.Value.(*entryImpl)
+		if !c.pastTTL(entry, now) {
 			break
 		}
-		c.deleteInternal(elt)
+		if entry.refCount == 0 {
+			c.deleteInternal(access)
+		} else {
+			// Detach expired pinned entries so later passes do not rescan them.
+			// Release puts them back once the last reference is dropped.
+			c.byExpiry.Remove(elt)
+			entry.expiryElement = nil
+		}
+		elt = next
 	}
 }
 
@@ -378,6 +399,13 @@ func (c *lru) putInternal(key interface{}, value interface{}, allowUpdate bool) 
 				entry.value = value
 				if c.ttl != 0 {
 					entry.createTime = c.timeSource.Now()
+					if c.byExpiry != nil {
+						if entry.expiryElement == nil {
+							entry.expiryElement = c.byExpiry.PushBack(element)
+						} else {
+							c.byExpiry.MoveToBack(entry.expiryElement)
+						}
+					}
 				}
 			}
 
@@ -411,8 +439,7 @@ func (c *lru) putInternal(key interface{}, value interface{}, allowUpdate bool) 
 			// TODO: we should handle this logic in the caller
 			return nil, ErrEntryTooBig
 		}
-		c.byKey[key] = c.byAccess.PushFront(entry)
-		c.updateSizeOnAdd(key, valueSize)
+		c.addInternal(entry, valueSize)
 		if c.isCacheFull() {
 			c.metricsScope.IncCounter(metrics.BaseCacheFullCounter)
 		}
@@ -436,8 +463,7 @@ func (c *lru) putInternal(key interface{}, value interface{}, allowUpdate bool) 
 			}
 		}
 	} else {
-		c.byKey[key] = c.byAccess.PushFront(entry)
-		c.updateSizeOnAdd(key, valueSize)
+		c.addInternal(entry, valueSize)
 		if c.isCacheFull() {
 			c.metricsScope.IncCounter(metrics.BaseCacheFullCounter)
 		}
@@ -464,8 +490,20 @@ func (c *lru) putInternal(key interface{}, value interface{}, allowUpdate bool) 
 	return nil, nil
 }
 
+func (c *lru) addInternal(entry *entryImpl, valueSize uint64) {
+	element := c.byAccess.PushFront(entry)
+	c.byKey[entry.key] = element
+	if c.byExpiry != nil {
+		entry.expiryElement = c.byExpiry.PushBack(element)
+	}
+	c.updateSizeOnAdd(entry.key, valueSize)
+}
+
 func (c *lru) deleteInternal(element *list.Element) {
 	entry := c.byAccess.Remove(element).(*entryImpl)
+	if c.byExpiry != nil && entry.expiryElement != nil {
+		c.byExpiry.Remove(entry.expiryElement)
+	}
 	if c.rmFunc != nil {
 		go c.rmFunc(entry.value)
 	}
@@ -474,7 +512,11 @@ func (c *lru) deleteInternal(element *list.Element) {
 }
 
 func (c *lru) isEntryExpired(entry *entryImpl, currentTime time.Time) bool {
-	return entry.refCount == 0 && !entry.createTime.IsZero() && currentTime.After(entry.createTime.Add(c.ttl))
+	return entry.refCount == 0 && c.pastTTL(entry, currentTime)
+}
+
+func (c *lru) pastTTL(entry *entryImpl, currentTime time.Time) bool {
+	return !entry.createTime.IsZero() && currentTime.After(entry.createTime.Add(c.ttl))
 }
 
 func (c *lru) isCacheFull() bool {
