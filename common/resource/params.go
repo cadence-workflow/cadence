@@ -50,6 +50,7 @@ import (
 	"github.com/uber/cadence/common/pinot"
 	"github.com/uber/cadence/common/rpc"
 	"github.com/uber/cadence/common/service"
+	"github.com/uber/cadence/common/shardmanager"
 	"github.com/uber/cadence/service/worker/diagnostics/invariant"
 )
 
@@ -124,5 +125,7 @@ type (
 		// TaskListDifferentiator decides which task lists the shard distributor owns and which shard each
 		// one belongs to. The task list router and the matching service share it.
 		TaskListDifferentiator *matching.TaskListDifferentiator
+
+		HistoryOnboardingGate shardmanager.PercentageOnboarded
 	}
 )
