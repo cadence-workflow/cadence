@@ -355,6 +355,66 @@ func TestAdminRefreshWorkflowTasks(t *testing.T) {
 			},
 			errContains: "Refresh workflow task failed",
 		},
+		{
+			name: "domain_id provided resolves domain name",
+			testSetup: func(td *cliTestData) *cli.Context {
+				cliCtx := clitest.NewCLIContext(
+					t,
+					td.app,
+					clitest.StringArgument(FlagDomainID, testDomainID),
+					clitest.StringArgument(FlagWorkflowID, testWorkflowID),
+					clitest.StringArgument(FlagRunID, testRunID),
+				)
+
+				td.mockFrontendClient.EXPECT().DescribeDomain(gomock.Any(), &types.DescribeDomainRequest{
+					UUID: common.StringPtr(testDomainID),
+				}).Return(&types.DescribeDomainResponse{
+					DomainInfo: &types.DomainInfo{Name: testDomain},
+				}, nil)
+				td.mockAdminClient.EXPECT().RefreshWorkflowTasks(gomock.Any(), &types.RefreshWorkflowTasksRequest{
+					Domain: testDomain,
+					Execution: &types.WorkflowExecution{
+						WorkflowID: testWorkflowID,
+						RunID:      testRunID,
+					},
+				}).Return(nil)
+
+				return cliCtx
+			},
+			errContains:    "",
+			expectedOutput: "Refresh workflow task succeeded.\n",
+		},
+		{
+			name: "both domain and domain_id provided",
+			testSetup: func(td *cliTestData) *cli.Context {
+				return clitest.NewCLIContext(
+					t,
+					td.app,
+					clitest.StringArgument(FlagDomain, testDomain),
+					clitest.StringArgument(FlagDomainID, testDomainID),
+					clitest.StringArgument(FlagWorkflowID, testWorkflowID),
+				)
+			},
+			errContains: "Invalid flag combination",
+		},
+		{
+			name: "domain_id DescribeDomain returns error",
+			testSetup: func(td *cliTestData) *cli.Context {
+				cliCtx := clitest.NewCLIContext(
+					t,
+					td.app,
+					clitest.StringArgument(FlagDomainID, testDomainID),
+					clitest.StringArgument(FlagWorkflowID, testWorkflowID),
+				)
+
+				td.mockFrontendClient.EXPECT().DescribeDomain(gomock.Any(), &types.DescribeDomainRequest{
+					UUID: common.StringPtr(testDomainID),
+				}).Return(nil, errors.New("not found"))
+
+				return cliCtx
+			},
+			errContains: "Describe domain failed",
+		},
 	}
 
 	for _, tt := range tests {
