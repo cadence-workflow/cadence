@@ -1110,6 +1110,9 @@ func (handler *taskHandlerImpl) handleDecisionReleaseSemaphore(
 	)
 	switch err.(type) {
 	case nil:
+		// The release may have deleted buffered events. Check again so a later decision that closes the
+		// workflow is blocked only by events that are still buffered.
+		handler.hasUnhandledEventsBeforeDecisions = handler.mutableState.HasBufferedEvents()
 		return nil
 	case *types.BadRequestError:
 		// A duplicate release, or one with no matching hold, fails the decision.
