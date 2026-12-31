@@ -112,3 +112,6 @@ history.enableTransferQueueV2:
 history.taskSchedulerEnableRateLimiter:
 - value: true
   constraints: {}
+system.enableDistributedSemaphore:
+- value: true
+  constraints: {}
