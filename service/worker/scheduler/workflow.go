@@ -948,7 +948,14 @@ func processMissedRunsAt(ctx workflow.Context, logger *zap.Logger, scope tally.S
 	if state.UnpauseCatchUpPolicy != types.ScheduleCatchUpPolicyInvalid {
 		effectivePolicy = state.UnpauseCatchUpPolicy
 	}
-	result := applyMissedRunPolicy(effectivePolicy, input.Policies.CatchUpWindow, fires.times, now, logger)
+	var result missedRunPolicyResult
+	if fires.truncated && effectivePolicy == types.ScheduleCatchUpPolicyOne {
+		// A truncated batch is not the end of the missed fires. Firing its last
+		// entry would start a stale run; wait until the final batch to apply One.
+		result = missedRunPolicyResult{skipped: int64(len(fires.times))}
+	} else {
+		result = applyMissedRunPolicy(effectivePolicy, input.Policies.CatchUpWindow, fires.times, now, logger)
+	}
 
 	fired := 0
 	for _, t := range result.toFire {
